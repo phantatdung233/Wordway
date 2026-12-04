@@ -17,6 +17,8 @@ Difficulty = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
 Mastery = Literal["NEW", "LEARNING", "MASTERED"]
 RecallSource = Literal["REVIEW", "MINIGAME", "PRONUNCIATION"]
 Band = Literal["GOOD", "CLOSE", "NEEDS_PRACTICE"]
+ModelPackTier = Literal["CORE_OFFLINE", "TARGET_LANGUAGE", "PRONUNCIATION_PAM"]
+CardOrigin = Literal["AI", "MANUAL", "MOMENT"]
 PartOfSpeech = Literal[
     "noun",
     "verb",

@@ -11,6 +11,7 @@ import com.wordway.shared.core.CoreResult
 import com.wordway.shared.core.IdGenerator
 import com.wordway.shared.core.Track
 import com.wordway.shared.core.streak.LearningActivityType
+import com.wordway.shared.core.streak.StreakEngine
 import com.wordway.shared.core.streak.StreakTracker
 import com.wordway.shared.db.Card_photos
 import com.wordway.shared.db.Cards
@@ -41,7 +42,7 @@ internal class CardManager(
         resolution: DuplicateResolution,
     ): CoreResult<SaveCardOutcome> {
         val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
-        if (candidate.targetLanguage.name != track.targetLanguage.name) {
+        if (candidate.targetLanguage != track.targetLanguage) {
             return CoreResult.Failure(
                 CoreError.TrackLanguageMismatch(
                     activeTrackLanguage = track.targetLanguage,
@@ -49,18 +50,16 @@ internal class CardManager(
                 ),
             )
         }
-        val normalizedPhotoUri = normalizeOptionalUri(photoUri)
-            ?: if (photoUri != null) {
-                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
-            } else {
-                null
-            }
+        val normalizedPhotoUri = when (val uriRes = validateOptionalPhotoUri(photoUri)) {
+            is CoreResult.Success -> uriRes.value
+            is CoreResult.Failure -> return uriRes
+        }
         val resolvedTripId = when (val tripRes = resolveTripIdForSave(track.id, tripId)) {
             is CoreResult.Success -> tripRes.value
             is CoreResult.Failure -> return tripRes
         }
 
-        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(candidate.canonicalTerm)
+        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(candidate.canonicalTerm, track.targetLanguage)
         if (canonicalTerm.isEmpty()) {
             return CoreResult.Failure(CoreError.InvalidCardInput("canonical_term must not be blank"))
         }
@@ -117,7 +116,7 @@ internal class CardManager(
         }
 
         val single = candidates.single()
-        if (single.targetLanguage.name != track.targetLanguage.name) {
+        if (single.targetLanguage != track.targetLanguage) {
             return CoreResult.Failure(
                 CoreError.TrackLanguageMismatch(
                     activeTrackLanguage = track.targetLanguage,
@@ -125,23 +124,21 @@ internal class CardManager(
                 ),
             )
         }
-        val normalizedPhotoUri = normalizeOptionalUri(photoUri)
-            ?: if (photoUri != null) {
-                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
-            } else {
-                null
-            }
+        val normalizedPhotoUri = when (val uriRes = validateOptionalPhotoUri(photoUri)) {
+            is CoreResult.Success -> uriRes.value
+            is CoreResult.Failure -> return uriRes
+        }
         val resolvedTripId = when (val tripRes = resolveTripIdForSave(track.id, tripId)) {
             is CoreResult.Success -> tripRes.value
             is CoreResult.Failure -> return tripRes
         }
-        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(single.canonicalTerm)
+        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(single.canonicalTerm, track.targetLanguage)
         if (canonicalTerm.isEmpty()) {
             return CoreResult.Failure(CoreError.InvalidCardInput("canonical_term must not be blank"))
         }
 
         val collisions = database.cardsQueries
-            .selectCompleteCardsByTrackAndCanonicalTerm(
+            .selectCardsByTrackAndCanonicalTerm(
                 track_id = track.id,
                 canonical_term = canonicalTerm,
             )
@@ -191,17 +188,15 @@ internal class CardManager(
         if (trimmedSense.isEmpty()) {
             return CoreResult.Failure(CoreError.InvalidCardInput("ManualCard sense must not be blank"))
         }
-        val normalizedPhotoUri = normalizeOptionalUri(input.photoUri)
-            ?: if (input.photoUri != null) {
-                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
-            } else {
-                null
-            }
+        val normalizedPhotoUri = when (val uriRes = validateOptionalPhotoUri(input.photoUri)) {
+            is CoreResult.Success -> uriRes.value
+            is CoreResult.Failure -> return uriRes
+        }
         val resolvedTripId = when (val tripRes = resolveTripIdForSave(track.id, input.tripId)) {
             is CoreResult.Success -> tripRes.value
             is CoreResult.Failure -> return tripRes
         }
-        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(trimmedTerm)
+        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(trimmedTerm, track.targetLanguage)
         if (canonicalTerm.isEmpty()) {
             return CoreResult.Failure(CoreError.InvalidCardInput("ManualCard canonical_term must not be blank"))
         }
@@ -233,17 +228,15 @@ internal class CardManager(
         if (trimmedTerm.isEmpty()) {
             return CoreResult.Failure(CoreError.InvalidCardInput("IncompleteCard term must not be blank"))
         }
-        val normalizedPhotoUri = normalizeOptionalUri(input.photoUri)
-            ?: if (input.photoUri != null) {
-                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
-            } else {
-                null
-            }
+        val normalizedPhotoUri = when (val uriRes = validateOptionalPhotoUri(input.photoUri)) {
+            is CoreResult.Success -> uriRes.value
+            is CoreResult.Failure -> return uriRes
+        }
         val resolvedTripId = when (val tripRes = resolveTripIdForSave(track.id, input.tripId)) {
             is CoreResult.Success -> tripRes.value
             is CoreResult.Failure -> return tripRes
         }
-        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(trimmedTerm)
+        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(trimmedTerm, track.targetLanguage)
         if (canonicalTerm.isEmpty()) {
             return CoreResult.Failure(CoreError.InvalidCardInput("IncompleteCard canonical_term must not be blank"))
         }
@@ -275,7 +268,7 @@ internal class CardManager(
         collisionResolution: EditCollisionResolution,
     ): CoreResult<EditCardOutcome> {
         val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
-        if (candidate.targetLanguage.name != track.targetLanguage.name) {
+        if (candidate.targetLanguage != track.targetLanguage) {
             return CoreResult.Failure(
                 CoreError.TrackLanguageMismatch(
                     activeTrackLanguage = track.targetLanguage,
@@ -284,13 +277,11 @@ internal class CardManager(
             )
         }
         val existing = card(cardId, track.id) ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
-        val normalizedPhotoUri = normalizeOptionalUri(photoUri)
-            ?: if (photoUri != null) {
-                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
-            } else {
-                null
-            }
-        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(candidate.canonicalTerm)
+        val normalizedPhotoUri = when (val uriRes = validateOptionalPhotoUri(photoUri)) {
+            is CoreResult.Success -> uriRes.value
+            is CoreResult.Failure -> return uriRes
+        }
+        val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(candidate.canonicalTerm, track.targetLanguage)
         if (canonicalTerm.isEmpty()) {
             return CoreResult.Failure(CoreError.InvalidCardInput("canonical_term must not be blank"))
         }
@@ -311,51 +302,15 @@ internal class CardManager(
             difficulty = candidate.difficulty,
         )
 
-        if (collisions.isNotEmpty()) {
-            when (collisionResolution) {
-                EditCollisionResolution.OfferMerge -> {
-                    return CoreResult.Success(
-                        EditCardOutcome.MergeOffered(
-                            sourceCard = existing,
-                            collidingCards = collisions,
-                            proposedEdit = proposedEdit,
-                        ),
-                    )
-                }
-
-                is EditCollisionResolution.ConfirmMerge -> {
-                    val target = collisions.firstOrNull { it.id == collisionResolution.targetCardId }
-                        ?: card(collisionResolution.targetCardId, track.id)
-                        ?: return CoreResult.Failure(CoreError.CardNotFound(collisionResolution.targetCardId))
-                    if (target.id == cardId) {
-                        return CoreResult.Failure(CoreError.InvalidCardInput("Cannot merge a card into itself"))
-                    }
-                    if (normalizedPhotoUri != null) {
-                        attachPhotoToCardTx(track.id, cardId, normalizedPhotoUri, setAsCover = false)
-                    }
-                    val merged = mergeCardsTx(track.id, sourceCardId = cardId, targetCardId = target.id)
-                    return CoreResult.Success(
-                        EditCardOutcome.Merged(mergedCard = merged, deletedSourceCardId = cardId),
-                    )
-                }
-
-                EditCollisionResolution.KeepSeparateSense -> {
-                    val normalizedSense = TermNormalizer.normalizeSense(candidate.sense)
-                    val exactCollision = collisions.firstOrNull { other ->
-                        other.sense != null && TermNormalizer.normalizeSense(other.sense) == normalizedSense
-                    }
-                    if (exactCollision != null) {
-                        return CoreResult.Success(
-                            EditCardOutcome.MergeOffered(
-                                sourceCard = existing,
-                                collidingCards = listOf(exactCollision),
-                                proposedEdit = proposedEdit,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
+        resolveEditCollision(
+            trackId = track.id,
+            existing = existing,
+            collisions = collisions,
+            proposedEdit = proposedEdit,
+            proposedSense = candidate.sense,
+            collisionResolution = collisionResolution,
+            attachPhotoBeforeMerge = normalizedPhotoUri,
+        )?.let { return it }
 
         val now = clock.utcMs
         database.transaction {
@@ -373,7 +328,7 @@ internal class CardManager(
                 trip_id = resolvedTripId,
                 difficulty = candidate.difficulty.name,
                 completeness = CardCompleteness.COMPLETE.name,
-                is_user_edited = if (existing.isUserEdited) 1L else 0L,
+                is_learner_edited = if (existing.isLearnerEdited) 1L else 0L,
                 updated_at_utc_ms = now,
                 id = cardId,
                 track_id = track.id,
@@ -415,7 +370,7 @@ internal class CardManager(
             existing.term
         }
         val nextCanonicalTerm = if (edit.term != null) {
-            val normalized = TermNormalizer.normalizeCanonicalTerm(nextTerm)
+            val normalized = TermNormalizer.normalizeCanonicalTerm(nextTerm, track.targetLanguage)
             if (normalized.isEmpty()) {
                 return CoreResult.Failure(CoreError.InvalidCardInput("Card canonical_term must not be blank"))
             }
@@ -479,7 +434,7 @@ internal class CardManager(
             edit.example != null ||
             edit.difficulty != null ||
             becameComplete
-        val nextIsUserEdited = existing.isUserEdited || contentEdited
+        val nextIsLearnerEdited = existing.isLearnerEdited || contentEdited
         val shouldResetMastery = edit.resetMastery && termOrSenseEdited
 
         if (nextCompleteness == CardCompleteness.COMPLETE && (identityEdited || becameComplete)) {
@@ -489,57 +444,29 @@ internal class CardManager(
                 canonicalTerm = nextCanonicalTerm,
                 partOfSpeech = nextPos,
             )
-            if (collisions.isNotEmpty()) {
-                when (collisionResolution) {
-                    EditCollisionResolution.OfferMerge -> {
-                        return CoreResult.Success(
-                            EditCardOutcome.MergeOffered(
-                                sourceCard = existing,
-                                collidingCards = collisions,
-                                proposedEdit = edit,
-                            ),
-                        )
-                    }
-
-                    is EditCollisionResolution.ConfirmMerge -> {
-                        val targetId = collisionResolution.targetCardId
-                        if (targetId == cardId) {
-                            return CoreResult.Failure(CoreError.InvalidCardInput("Cannot merge a card into itself"))
-                        }
-                        database.cardsQueries.selectCardByIdAndTrack(targetId, track.id).executeAsOneOrNull()
-                            ?: return CoreResult.Failure(CoreError.CardNotFound(targetId))
-                        val merged = mergeCardsTx(
-                            trackId = track.id,
-                            sourceCardId = cardId,
-                            targetCardId = targetId,
-                        )
-                        return CoreResult.Success(
-                            EditCardOutcome.Merged(mergedCard = merged, deletedSourceCardId = cardId),
-                        )
-                    }
-
-                    EditCollisionResolution.KeepSeparateSense -> {
-                        val normalizedSense = nextSense?.let { TermNormalizer.normalizeSense(it) }
-                        val exactCollision = collisions.firstOrNull { other ->
-                            other.sense != null &&
-                                normalizedSense != null &&
-                                TermNormalizer.normalizeSense(other.sense) == normalizedSense
-                        }
-                        if (exactCollision != null) {
-                            return CoreResult.Success(
-                                EditCardOutcome.MergeOffered(
-                                    sourceCard = existing,
-                                    collidingCards = listOf(exactCollision),
-                                    proposedEdit = edit,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
+            resolveEditCollision(
+                trackId = track.id,
+                existing = existing,
+                collisions = collisions,
+                proposedEdit = edit,
+                proposedSense = nextSense,
+                collisionResolution = collisionResolution,
+            )?.let { return it }
         }
 
         val now = clock.utcMs
+        if (shouldResetMastery) {
+            val currentStreak = streakTracker.currentStreak(observedUtcMs = now)
+            val highWater = currentStreak.highWaterUtcMs
+            if (StreakEngine.isClockRolledBack(highWaterUtcMs = highWater, observedUtcMs = now)) {
+                return CoreResult.Failure(
+                    CoreError.ClockRollbackDetected(
+                        observedUtcMs = now,
+                        highWaterUtcMs = requireNotNull(highWater),
+                    ),
+                )
+            }
+        }
         database.transaction {
             val nextTopicId = when {
                 edit.clearTopic -> null
@@ -557,7 +484,7 @@ internal class CardManager(
                 trip_id = nextTripId,
                 difficulty = nextDifficulty?.name,
                 completeness = nextCompleteness.name,
-                is_user_edited = if (nextIsUserEdited) 1L else 0L,
+                is_learner_edited = if (nextIsLearnerEdited) 1L else 0L,
                 updated_at_utc_ms = now,
                 id = cardId,
                 track_id = track.id,
@@ -1100,31 +1027,6 @@ internal class CardManager(
         return CoreResult.Success(topic.toDomain())
     }
 
-    fun applyCardSchedule(
-        activeTrackId: String?,
-        cardId: String,
-        schedule: CardSchedule,
-    ): CoreResult<Card> {
-        val trackId = activeTrackId ?: return CoreResult.Failure(CoreError.NoActiveTrack)
-        database.cardsQueries.selectCardByIdAndTrack(cardId, trackId).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
-        database.cardsQueries.updateCardSchedule(
-            stability = schedule.stability,
-            difficulty_fsrs = schedule.difficultyFsrs,
-            interval_days = schedule.intervalDays.toLong(),
-            due_local_day = schedule.dueLocalDay,
-            last_review_local_day = schedule.lastReviewLocalDay,
-            last_interval_advanced_local_day = schedule.lastIntervalAdvancedLocalDay,
-            total_recalls = schedule.totalRecalls.toLong(),
-            has_non_pronunciation_pass = if (schedule.hasNonPronunciationPass) 1L else 0L,
-            mastery = schedule.mastery.name,
-            updated_at_utc_ms = clock.utcMs,
-            id = cardId,
-            track_id = trackId,
-        )
-        return CoreResult.Success(requireNotNull(card(cardId, trackId)))
-    }
-
     private fun insertNewCard(
         trackId: String,
         term: String,
@@ -1162,7 +1064,7 @@ internal class CardManager(
                 difficulty = difficulty?.name,
                 completeness = completeness.name,
                 origin = origin.name,
-                is_user_edited = 0L,
+                is_learner_edited = 0L,
                 source_sender = sourceSender,
                 stability = initialSchedule.stability,
                 difficulty_fsrs = initialSchedule.difficultyFsrs,
@@ -1215,10 +1117,72 @@ internal class CardManager(
         return newId
     }
 
-    private fun normalizeOptionalUri(uri: String?): String? {
-        if (uri == null) return null
-        val trimmed = uri.trim()
-        return trimmed.takeIf { it.isNotEmpty() }
+    private fun resolveEditCollision(
+        trackId: String,
+        existing: Card,
+        collisions: List<Card>,
+        proposedEdit: CardEdit,
+        proposedSense: String?,
+        collisionResolution: EditCollisionResolution,
+        attachPhotoBeforeMerge: String? = null,
+    ): CoreResult<EditCardOutcome>? {
+        if (collisions.isEmpty()) return null
+        return when (collisionResolution) {
+            EditCollisionResolution.OfferMerge -> CoreResult.Success(
+                EditCardOutcome.MergeOffered(
+                    sourceCard = existing,
+                    collidingCards = collisions,
+                    proposedEdit = proposedEdit,
+                ),
+            )
+
+            is EditCollisionResolution.ConfirmMerge -> {
+                val targetId = collisionResolution.targetCardId
+                if (targetId == existing.id) {
+                    return CoreResult.Failure(CoreError.InvalidCardInput("Cannot merge a card into itself"))
+                }
+                database.cardsQueries.selectCardByIdAndTrack(targetId, trackId).executeAsOneOrNull()
+                    ?: return CoreResult.Failure(CoreError.CardNotFound(targetId))
+                if (attachPhotoBeforeMerge != null) {
+                    attachPhotoToCardTx(trackId, existing.id, attachPhotoBeforeMerge, setAsCover = false)
+                }
+                val merged = mergeCardsTx(
+                    trackId = trackId,
+                    sourceCardId = existing.id,
+                    targetCardId = targetId,
+                )
+                CoreResult.Success(
+                    EditCardOutcome.Merged(mergedCard = merged, deletedSourceCardId = existing.id),
+                )
+            }
+
+            EditCollisionResolution.KeepSeparateSense -> {
+                val normalizedSense = proposedSense?.let { TermNormalizer.normalizeSense(it) }
+                val exactCollision = collisions.firstOrNull { other ->
+                    other.sense != null &&
+                        normalizedSense != null &&
+                        TermNormalizer.normalizeSense(other.sense) == normalizedSense
+                }
+                exactCollision?.let {
+                    CoreResult.Success(
+                        EditCardOutcome.MergeOffered(
+                            sourceCard = existing,
+                            collidingCards = listOf(it),
+                            proposedEdit = proposedEdit,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun validateOptionalPhotoUri(photoUri: String?): CoreResult<String?> {
+        if (photoUri == null) return CoreResult.Success(null)
+        val trimmed = photoUri.trim()
+        if (trimmed.isEmpty()) {
+            return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
+        }
+        return CoreResult.Success(trimmed)
     }
 
     private fun encodeExample(example: CardExample?): String? =
@@ -1249,7 +1213,7 @@ internal class CardManager(
             difficulty = row.difficulty?.let { Difficulty.valueOf(it) },
             completeness = CardCompleteness.valueOf(row.completeness),
             origin = CardOrigin.valueOf(row.origin),
-            isUserEdited = row.is_user_edited != 0L,
+            isLearnerEdited = row.is_learner_edited != 0L,
             sourceSender = row.source_sender,
             schedule = CardSchedule(
                 stability = row.stability,

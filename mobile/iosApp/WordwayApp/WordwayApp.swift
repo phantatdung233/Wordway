@@ -3,11 +3,15 @@ import WordwayShared
 
 @main
 struct WordwayApp: App {
-    private let coreInfo = WordwayCoreBootstrap.shared.defaultInfo()
+    private let viewModel = WordwayIosFactory.shared.createViewModel(
+        databaseName: "wordway.db",
+        engine: nil
+    )
 
     var body: some Scene {
         WindowGroup {
-            Text("Wordway Core (\(coreInfo.nativeLanguage))")
+            let state = viewModel.uiState.value
+            Text("Wordway Core (\(state.learner.nativeLanguage.isoCode))")
                 .padding()
         }
     }

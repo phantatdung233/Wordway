@@ -108,17 +108,10 @@ internal class ReviewScheduler(
         val nextSchedule = transition.nextSchedule
         val recallId = idGenerator.nextId()
 
-        var clockRollback: StreakTransition.ClockRollbackRejected? = null
-        database.transaction {
-            val streakTransition = streakTracker.recordActivityInTx(
-                activityType = LearningActivityType.RECALL_RECORDED,
-                observedUtcMs = nowUtcMs,
-                tzOffsetMinutes = tzOffsetMinutes,
-            )
-            if (streakTransition is StreakTransition.ClockRollbackRejected) {
-                clockRollback = streakTransition
-                return@transaction
-            }
+        val clockRollback = runClockGuardedRecallTx(
+            observedUtcMs = nowUtcMs,
+            tzOffsetMinutes = tzOffsetMinutes,
+        ) {
             persistRecallAndScheduleInTx(
                 trackId = track.id,
                 cardId = cardId,
@@ -132,13 +125,8 @@ internal class ReviewScheduler(
                 todayLocalDay = todayLocalDay,
             )
         }
-        clockRollback?.let { rejected ->
-            return CoreResult.Failure(
-                CoreError.ClockRollbackDetected(
-                    observedUtcMs = rejected.observedUtcMs,
-                    highWaterUtcMs = rejected.highWaterUtcMs,
-                ),
-            )
+        if (clockRollback != null) {
+            return CoreResult.Failure(clockRollback)
         }
 
         val updatedCard = requireNotNull(cardManager.card(cardId = cardId, activeTrackId = track.id))
@@ -218,7 +206,6 @@ internal class ReviewScheduler(
                 cardId = cardId,
                 trackId = track.id,
                 band = band,
-                wordCheckPassed = null,
                 assessment = assessment,
                 modelVersion = modelVersion,
                 audioUri = normalizedAudioUri,
@@ -245,17 +232,10 @@ internal class ReviewScheduler(
         val nextSchedule = transition.nextSchedule
         val recallId = idGenerator.nextId()
 
-        var clockRollback: StreakTransition.ClockRollbackRejected? = null
-        database.transaction {
-            val streakTransition = streakTracker.recordActivityInTx(
-                activityType = LearningActivityType.RECALL_RECORDED,
-                observedUtcMs = nowUtcMs,
-                tzOffsetMinutes = tzOffsetMinutes,
-            )
-            if (streakTransition is StreakTransition.ClockRollbackRejected) {
-                clockRollback = streakTransition
-                return@transaction
-            }
+        val clockRollback = runClockGuardedRecallTx(
+            observedUtcMs = nowUtcMs,
+            tzOffsetMinutes = tzOffsetMinutes,
+        ) {
             persistRecallAndScheduleInTx(
                 trackId = track.id,
                 cardId = cardId,
@@ -281,13 +261,8 @@ internal class ReviewScheduler(
                 recorded_local_day = todayLocalDay,
             )
         }
-        clockRollback?.let { rejected ->
-            return CoreResult.Failure(
-                CoreError.ClockRollbackDetected(
-                    observedUtcMs = rejected.observedUtcMs,
-                    highWaterUtcMs = rejected.highWaterUtcMs,
-                ),
-            )
+        if (clockRollback != null) {
+            return CoreResult.Failure(clockRollback)
         }
 
         val updatedCard = requireNotNull(cardManager.card(cardId = cardId, activeTrackId = track.id))
@@ -309,7 +284,6 @@ internal class ReviewScheduler(
             cardId = cardId,
             trackId = track.id,
             band = band,
-            wordCheckPassed = null,
             assessment = assessment,
             modelVersion = modelVersion,
             audioUri = normalizedAudioUri,
@@ -352,6 +326,32 @@ internal class ReviewScheduler(
     fun masteredCardCount(activeTrackId: String?): Int {
         val trackId = activeTrackId ?: return 0
         return database.cardsQueries.countMasteredCardsByTrack(trackId).executeAsOne().toInt()
+    }
+
+    private inline fun runClockGuardedRecallTx(
+        observedUtcMs: Long,
+        tzOffsetMinutes: Int,
+        crossinline persist: () -> Unit,
+    ): CoreError.ClockRollbackDetected? {
+        var rejected: StreakTransition.ClockRollbackRejected? = null
+        database.transaction {
+            val streakTransition = streakTracker.recordActivityInTx(
+                activityType = LearningActivityType.RECALL_RECORDED,
+                observedUtcMs = observedUtcMs,
+                tzOffsetMinutes = tzOffsetMinutes,
+            )
+            if (streakTransition is StreakTransition.ClockRollbackRejected) {
+                rejected = streakTransition
+                return@transaction
+            }
+            persist()
+        }
+        return rejected?.let { rollback ->
+            CoreError.ClockRollbackDetected(
+                observedUtcMs = rollback.observedUtcMs,
+                highWaterUtcMs = rollback.highWaterUtcMs,
+            )
+        }
     }
 
     private fun persistRecallAndScheduleInTx(
@@ -410,24 +410,12 @@ private fun Recalls.toDomain(): RecallRecord = RecallRecord(
     nextMastery = Mastery.valueOf(next_mastery),
 )
 
-private fun Pronunciation_attempts.toDomain(): PronunciationAttemptRecord {
-    val parsedBand = when (band) {
-        "GOOD" -> Band.GOOD
-        "CLOSE" -> Band.CLOSE
-        "NEEDS_PRACTICE" -> Band.NEEDS_PRACTICE
-        else -> null
-    }
-    val parsedWordCheck = when (band) {
-        "WORD_CHECK_PASS" -> true
-        "WORD_CHECK_FAIL" -> false
-        else -> null
-    }
-    return PronunciationAttemptRecord(
+private fun Pronunciation_attempts.toDomain(): PronunciationAttemptRecord =
+    PronunciationAttemptRecord(
         id = id,
         cardId = card_id,
         trackId = track_id,
-        band = parsedBand,
-        wordCheckPassed = parsedWordCheck,
+        band = Band.valueOf(band),
         assessment = assessment_json?.let { ContractCodec.decodePronunciationAssessment(it) },
         modelVersion = model_version,
         audioUri = audio_uri,
@@ -435,4 +423,3 @@ private fun Pronunciation_attempts.toDomain(): PronunciationAttemptRecord {
         recordedAtUtcMs = recorded_at_utc_ms,
         recordedLocalDay = recorded_local_day,
     )
-}

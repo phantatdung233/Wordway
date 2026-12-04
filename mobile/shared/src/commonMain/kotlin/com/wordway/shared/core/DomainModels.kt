@@ -1,69 +1,17 @@
 package com.wordway.shared.core
 
-import com.wordway.shared.contracts.TargetLanguageCode
 import com.wordway.shared.core.cards.Trip
 import com.wordway.shared.core.engine.EngineFailure
 import com.wordway.shared.core.engine.QueuedAsk
 import com.wordway.shared.core.streak.StreakState
 import kotlinx.serialization.Serializable
 
-@Serializable
-enum class LanguageCode(val isoCode: String) {
-    VI("vi"),
-    EN("en"),
-    JA("ja"),
-    KO("ko"),
-    ZH("zh"),
-    FR("fr"),
-    ;
-
-    companion object {
-        fun fromIsoCode(isoCode: String): LanguageCode =
-            entries.firstOrNull { it.isoCode == isoCode }
-                ?: throw IllegalArgumentException("Unsupported language code: $isoCode")
-    }
-}
-
-@Serializable
-enum class TargetLanguage(val languageCode: LanguageCode) {
-    EN(LanguageCode.EN),
-    JA(LanguageCode.JA),
-    KO(LanguageCode.KO),
-    ZH(LanguageCode.ZH),
-    FR(LanguageCode.FR),
-    ;
-
-    val isoCode: String
-        get() = languageCode.isoCode
-
-    companion object {
-        fun fromIsoCode(isoCode: String): TargetLanguage =
-            entries.firstOrNull { it.isoCode == isoCode }
-                ?: throw IllegalArgumentException("Unsupported target language: $isoCode")
-    }
-}
-
-@Serializable
-enum class Level {
-    A1,
-    A2,
-    B1,
-    B2,
-    C1,
-}
-
-@Serializable
-enum class ProcessingMode {
-    OFFLINE,
-    CLOUD,
-}
-
-@Serializable
-enum class DeviceTier {
-    A,
-    B,
-    C,
-}
+typealias LanguageCode = com.wordway.shared.contracts.LanguageCode
+typealias TargetLanguage = com.wordway.shared.contracts.TargetLanguageCode
+typealias Level = com.wordway.shared.contracts.Level
+typealias ProcessingMode = com.wordway.shared.contracts.ProcessingMode
+typealias DeviceTier = com.wordway.shared.contracts.DeviceTier
+typealias ModelPackTier = com.wordway.shared.contracts.ModelPackTier
 
 @Serializable
 enum class ConsentType {
@@ -77,13 +25,6 @@ enum class ConsentType {
 enum class ConsentDecision {
     GRANTED,
     WITHDRAWN,
-}
-
-@Serializable
-enum class ModelPackTier {
-    CORE_OFFLINE,
-    TARGET_LANGUAGE,
-    PRONUNCIATION_PAM,
 }
 
 @Serializable
@@ -176,10 +117,12 @@ sealed interface CoreError {
     data class QueuedAskLimitReached(val maxQueuedAsks: Int = 10) : CoreError
     data class QueuedAskNotFound(val askId: String) : CoreError
     data class AskNotFound(val askId: String) : CoreError
+    data class ScenarioSessionNotFound(val sessionId: String) : CoreError
+    data class InvalidScenarioSession(val reason: String) : CoreError
     data class EngineRequestFailed(val failure: EngineFailure) : CoreError
     data class TrackLanguageMismatch(
         val activeTrackLanguage: TargetLanguage,
-        val candidateLanguage: TargetLanguageCode,
+        val candidateLanguage: TargetLanguage,
     ) : CoreError
     data class CardNotFound(val cardId: String) : CoreError
     data class PhotoNotFound(val cardId: String, val photoId: String) : CoreError

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-ExecutionMode = Literal["cpu-only", "gpu"]
+ComputeRuntime = Literal["cpu-only", "gpu"]
 
 
 @dataclass(frozen=True)
@@ -21,15 +21,15 @@ class WorkerConfig:
 class WorkerReadiness:
     ready: bool
     queue_name: str
-    execution_mode: ExecutionMode
+    compute_runtime: ComputeRuntime
     persists_learner_media: bool
 
 
 def evaluate_worker_readiness(config: WorkerConfig) -> WorkerReadiness:
-    execution_mode: ExecutionMode = "gpu" if config.require_gpu else "cpu-only"
+    compute_runtime: ComputeRuntime = "gpu" if config.require_gpu else "cpu-only"
     return WorkerReadiness(
         ready=not config.require_gpu,
         queue_name=config.queue_name.strip(),
-        execution_mode=execution_mode,
+        compute_runtime=compute_runtime,
         persists_learner_media=config.persist_learner_media,
     )
