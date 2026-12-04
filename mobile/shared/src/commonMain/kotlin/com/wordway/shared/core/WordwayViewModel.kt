@@ -1,5 +1,9 @@
 package com.wordway.shared.core
 
+import com.wordway.shared.core.engine.AskRecord
+import com.wordway.shared.core.engine.AskSubmissionOutcome
+import com.wordway.shared.core.engine.DrainQueuedAsksResult
+import com.wordway.shared.core.engine.PronunciationAssessmentContract
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,6 +88,50 @@ class WordwayViewModel(
     fun dismissError() {
         _uiState.value = _uiState.value.copy(lastError = null)
     }
+
+    suspend fun submitAsk(
+        questionText: String? = null,
+        audioUri: String? = null,
+        photoUri: String? = null,
+        scenarioId: String? = null,
+        trackId: String? = null,
+        processingMode: ProcessingMode = core.learner().processingMode,
+        isOffline: Boolean = false,
+    ): CoreResult<AskSubmissionOutcome> = core.submitAsk(
+        questionText = questionText,
+        audioUri = audioUri,
+        photoUri = photoUri,
+        scenarioId = scenarioId,
+        trackId = trackId,
+        processingMode = processingMode,
+        isOffline = isOffline,
+    ).also { result -> applyResult(result) }
+
+    suspend fun assessPronunciation(
+        referenceTerm: String,
+        audioUri: String,
+        trackId: String? = null,
+        processingMode: ProcessingMode = core.learner().processingMode,
+    ): CoreResult<PronunciationAssessmentContract> = core.assessPronunciation(
+        referenceTerm = referenceTerm,
+        audioUri = audioUri,
+        trackId = trackId,
+        processingMode = processingMode,
+    ).also { result -> applyResult(result) }
+
+    fun deleteQueuedAsk(askId: String) {
+        applyResult(core.deleteQueuedAsk(askId))
+    }
+
+    suspend fun drainQueuedAsks(): CoreResult<DrainQueuedAsksResult> =
+        core.drainQueuedAsks().also { result -> applyResult(result) }
+
+    suspend fun cancelAsk(askId: String): CoreResult<AskRecord> =
+        core.cancelAsk(askId).also { result -> applyResult(result) }
+
+    suspend fun withdrawCloudConsent(
+        policyVersion: String = WordwayCore.DEFAULT_CONSENT_POLICY_VERSION,
+    ): ConsentRecord = core.withdrawCloudConsent(policyVersion = policyVersion)
 
     override fun close() {
         unsubscribe()

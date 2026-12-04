@@ -1,6 +1,14 @@
 package com.wordway.shared.core
 
 import app.cash.sqldelight.db.SqlDriver
+import com.wordway.shared.core.engine.AskEngineCoordinator
+import com.wordway.shared.core.engine.AskRecord
+import com.wordway.shared.core.engine.AskSubmissionOutcome
+import com.wordway.shared.core.engine.DrainQueuedAsksResult
+import com.wordway.shared.core.engine.Engine
+import com.wordway.shared.core.engine.PronunciationAssessmentContract
+import com.wordway.shared.core.engine.QueuedAsk
+import com.wordway.shared.core.engine.StoredResponse
 import com.wordway.shared.db.Consents
 import com.wordway.shared.db.Learner_profile
 import com.wordway.shared.db.Model_packs
@@ -18,18 +26,22 @@ class WordwayCore(
     internal val database: WordwayDatabase,
     private val clock: Clock = systemClock(),
     private val idGenerator: IdGenerator = RandomUuidGenerator,
+    private val engine: Engine? = null,
 ) {
     constructor(
         driver: SqlDriver,
         clock: Clock = systemClock(),
         idGenerator: IdGenerator = RandomUuidGenerator,
+        engine: Engine? = null,
     ) : this(
         database = createWordwayDatabase(driver),
         clock = clock,
         idGenerator = idGenerator,
+        engine = engine,
     )
 
     private val learnerId: String
+    private val askCoordinator: AskEngineCoordinator
     private val stateListeners = mutableListOf<(WordwayUiState) -> Unit>()
     private val _state: MutableStateFlow<WordwayUiState>
     val state: StateFlow<WordwayUiState>
@@ -37,6 +49,17 @@ class WordwayCore(
 
     init {
         learnerId = ensureLearnerInitialized()
+        askCoordinator = AskEngineCoordinator(
+            database = database,
+            learnerId = learnerId,
+            clock = clock,
+            idGenerator = idGenerator,
+            engine = engine,
+            currentLearner = { learner() },
+            resolveTrack = ::resolveTrackForEngine,
+            hasActiveConsent = ::hasActiveConsent,
+            refreshState = { refreshState() },
+        )
         _state = MutableStateFlow(loadUiState())
     }
 
@@ -186,13 +209,25 @@ class WordwayCore(
         type: ConsentType,
         decision: ConsentDecision,
         policyVersion: String = DEFAULT_CONSENT_POLICY_VERSION,
-    ): ConsentRecord {
+    ): ConsentRecord = recordConsentInternal(
+        type = type,
+        decision = decision,
+        policyVersion = policyVersion,
+    ).first
+
+    private fun recordConsentInternal(
+        type: ConsentType,
+        decision: ConsentDecision,
+        policyVersion: String,
+    ): Pair<ConsentRecord, List<AskEngineCoordinator.InFlightAskHandle>> {
         val normalizedPolicyVersion = policyVersion.trim()
         require(normalizedPolicyVersion.isNotEmpty()) { "policyVersion must not be blank" }
 
         val now = clock.utcMs
         val tzOffset = clock.tzOffsetMinutes
         val recordId = idGenerator.nextId()
+        val isCloudWithdrawal =
+            type == ConsentType.CLOUD_PROCESSING && decision == ConsentDecision.WITHDRAWN
 
         database.transaction {
             database.consentsQueries.insertConsent(
@@ -204,21 +239,26 @@ class WordwayCore(
                 recorded_at_utc_ms = now,
                 recorded_tz_offset_minutes = tzOffset.toLong(),
             )
-            if (
-                type == ConsentType.CLOUD_PROCESSING &&
-                decision == ConsentDecision.WITHDRAWN &&
-                _state.value.learner.processingMode == ProcessingMode.CLOUD
-            ) {
-                database.learnerProfileQueries.updateProcessingMode(
-                    processing_mode = ProcessingMode.OFFLINE.name,
-                    updated_at_utc_ms = now,
-                    id = learnerId,
-                )
+            if (isCloudWithdrawal) {
+                if (_state.value.learner.processingMode == ProcessingMode.CLOUD) {
+                    database.learnerProfileQueries.updateProcessingMode(
+                        processing_mode = ProcessingMode.OFFLINE.name,
+                        updated_at_utc_ms = now,
+                        id = learnerId,
+                    )
+                }
+                askCoordinator.markInFlightCloudAsksCancelledInDb(now)
             }
         }
 
+        val cancelledHandles = if (isCloudWithdrawal) {
+            askCoordinator.cancelInFlightCloudHandlesSync()
+        } else {
+            emptyList()
+        }
+
         refreshState()
-        return ConsentRecord(
+        val record = ConsentRecord(
             id = recordId,
             type = type,
             decision = decision,
@@ -226,6 +266,7 @@ class WordwayCore(
             recordedAtUtcMs = now,
             recordedTzOffsetMinutes = tzOffset,
         )
+        return record to cancelledHandles
     }
 
     fun setProcessingMode(mode: ProcessingMode): CoreResult<Learner> {
@@ -314,6 +355,60 @@ class WordwayCore(
         refreshState()
     }
 
+    suspend fun submitAsk(
+        questionText: String? = null,
+        audioUri: String? = null,
+        photoUri: String? = null,
+        scenarioId: String? = null,
+        trackId: String? = null,
+        processingMode: ProcessingMode = learner().processingMode,
+        isOffline: Boolean = false,
+    ): CoreResult<AskSubmissionOutcome> = askCoordinator.submitAsk(
+        questionText = questionText,
+        audioUri = audioUri,
+        photoUri = photoUri,
+        scenarioId = scenarioId,
+        trackId = trackId,
+        processingMode = processingMode,
+        isOffline = isOffline,
+    )
+
+    suspend fun assessPronunciation(
+        referenceTerm: String,
+        audioUri: String,
+        trackId: String? = null,
+        processingMode: ProcessingMode = learner().processingMode,
+    ): CoreResult<PronunciationAssessmentContract> = askCoordinator.assessPronunciation(
+        referenceTerm = referenceTerm,
+        audioUri = audioUri,
+        trackId = trackId,
+        processingMode = processingMode,
+    )
+
+    fun askById(askId: String): AskRecord? = askCoordinator.askById(askId)
+
+    fun responseForAsk(askId: String): StoredResponse? = askCoordinator.responseForAsk(askId)
+
+    fun queuedAsks(trackId: String? = null): List<QueuedAsk> = askCoordinator.queuedAsks(trackId)
+
+    fun deleteQueuedAsk(askId: String): CoreResult<Unit> = askCoordinator.deleteQueuedAsk(askId)
+
+    suspend fun drainQueuedAsks(): CoreResult<DrainQueuedAsksResult> = askCoordinator.drainQueuedAsks()
+
+    suspend fun cancelAsk(askId: String): CoreResult<AskRecord> = askCoordinator.cancelAsk(askId)
+
+    suspend fun withdrawCloudConsent(
+        policyVersion: String = DEFAULT_CONSENT_POLICY_VERSION,
+    ): ConsentRecord {
+        val (record, cancelledHandles) = recordConsentInternal(
+            type = ConsentType.CLOUD_PROCESSING,
+            decision = ConsentDecision.WITHDRAWN,
+            policyVersion = policyVersion,
+        )
+        askCoordinator.awaitEngineCancellations(cancelledHandles)
+        return record
+    }
+
     internal fun addStateListener(listener: (WordwayUiState) -> Unit): () -> Unit {
         stateListeners.add(listener)
         return { stateListeners.remove(listener) }
@@ -373,6 +468,7 @@ class WordwayCore(
             .selectModelPacksByLearner(learner.id)
             .executeAsList()
             .map { it.toDomain() }
+        val queuedAsks = askCoordinator.loadActiveQueuedAsks()
 
         return WordwayUiState(
             learner = learner,
@@ -381,12 +477,27 @@ class WordwayCore(
             activeConsents = activeConsents,
             recommendedProcessingMode = learner.recommendedProcessingMode,
             modelPacks = modelPacks,
+            queuedAsks = queuedAsks,
         )
+    }
+
+    private fun resolveTrackForEngine(trackId: String?): CoreResult<Track> {
+        if (trackId == null) {
+            val active = activeTrack() ?: return CoreResult.Failure(CoreError.NoActiveTrack)
+            return CoreResult.Success(active)
+        }
+        val row = database.tracksQueries
+            .selectTrackById(id = trackId, learner_id = learnerId)
+            .executeAsOneOrNull()
+            ?: return CoreResult.Failure(CoreError.TrackNotFound(trackId))
+        return CoreResult.Success(row.toDomain())
     }
 
     companion object {
         const val DEFAULT_DAILY_REVIEW_CAP: Int = 20
         const val DEFAULT_CONSENT_POLICY_VERSION: String = "v1.0"
+        const val MAX_QUEUED_ASKS: Int = AskEngineCoordinator.MAX_QUEUED_ASKS
+        const val QUEUED_ASK_TTL_MS: Long = AskEngineCoordinator.QUEUED_ASK_TTL_MS
     }
 }
 
