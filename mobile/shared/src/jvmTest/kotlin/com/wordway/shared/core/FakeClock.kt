@@ -15,4 +15,21 @@ internal class FakeClock(
     fun advanceDays(days: Long) {
         utcMs += days * 86_400_000L
     }
+
+    fun rewindMillis(millis: Long) {
+        utcMs -= millis
+    }
+
+    fun rewindMinutes(minutes: Long) {
+        utcMs -= minutes * 60_000L
+    }
+
+    fun rewindDays(days: Long) {
+        utcMs -= days * 86_400_000L
+    }
+
+    fun travel(elapsedHours: Long, newTzOffsetMinutes: Int) {
+        utcMs += elapsedHours * 3_600_000L
+        tzOffsetMinutes = newTzOffsetMinutes
+    }
 }

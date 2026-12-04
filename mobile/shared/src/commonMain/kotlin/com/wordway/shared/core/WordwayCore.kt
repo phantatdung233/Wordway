@@ -34,6 +34,9 @@ import com.wordway.shared.core.review.PronunciationAttemptRecord
 import com.wordway.shared.core.review.RecallOutcome
 import com.wordway.shared.core.review.RecallRecord
 import com.wordway.shared.core.review.ReviewScheduler
+import com.wordway.shared.core.streak.LearningDay
+import com.wordway.shared.core.streak.StreakState
+import com.wordway.shared.core.streak.StreakTracker
 import com.wordway.shared.db.Consents
 import com.wordway.shared.db.Learner_profile
 import com.wordway.shared.db.Model_packs
@@ -66,17 +69,9 @@ class WordwayCore(
     )
 
     private val learnerId: String
-    private val cardManager: CardManager = CardManager(
-        database = database,
-        clock = clock,
-        idGenerator = idGenerator,
-    )
-    private val reviewScheduler: ReviewScheduler = ReviewScheduler(
-        database = database,
-        cardManager = cardManager,
-        clock = clock,
-        idGenerator = idGenerator,
-    )
+    private val streakTracker: StreakTracker
+    private val cardManager: CardManager
+    private val reviewScheduler: ReviewScheduler
     private val askCoordinator: AskEngineCoordinator
     private val stateListeners = mutableListOf<(WordwayUiState) -> Unit>()
     private val _state: MutableStateFlow<WordwayUiState>
@@ -85,6 +80,24 @@ class WordwayCore(
 
     init {
         learnerId = ensureLearnerInitialized()
+        streakTracker = StreakTracker(
+            database = database,
+            learnerId = learnerId,
+            clock = clock,
+        )
+        cardManager = CardManager(
+            database = database,
+            clock = clock,
+            idGenerator = idGenerator,
+            streakTracker = streakTracker,
+        )
+        reviewScheduler = ReviewScheduler(
+            database = database,
+            cardManager = cardManager,
+            streakTracker = streakTracker,
+            clock = clock,
+            idGenerator = idGenerator,
+        )
         askCoordinator = AskEngineCoordinator(
             database = database,
             learnerId = learnerId,
@@ -641,7 +654,9 @@ class WordwayCore(
             source = source,
             passed = passed,
         )
-        if (result is CoreResult.Success) {
+        if (result is CoreResult.Success ||
+            (result is CoreResult.Failure && result.error is CoreError.ClockRollbackDetected)
+        ) {
             refreshState()
         }
         return result
@@ -663,7 +678,9 @@ class WordwayCore(
             assessment = assessment,
             audioUri = audioUri,
         )
-        if (result is CoreResult.Success && result.value.recallOutcome != null) {
+        if ((result is CoreResult.Success && result.value.recallOutcome != null) ||
+            (result is CoreResult.Failure && result.error is CoreError.ClockRollbackDetected)
+        ) {
             refreshState()
         }
         return result
@@ -671,6 +688,10 @@ class WordwayCore(
 
     fun pronunciationHistoryForCard(cardId: String): List<PronunciationAttemptRecord> =
         reviewScheduler.pronunciationHistoryForCard(activeTrackId = activeTrack()?.id, cardId = cardId)
+
+    fun streak(): StreakState = streakTracker.currentStreak()
+
+    fun learningDays(): List<LearningDay> = streakTracker.learningDays()
 
     internal fun applyCardSchedule(cardId: String, schedule: CardSchedule): CoreResult<Card> {
         val result = cardManager.applyCardSchedule(
@@ -804,6 +825,7 @@ class WordwayCore(
         val savedCardCount = cardManager.savedCardCount(activeTrackId)
         val masteredCardCount = reviewScheduler.masteredCardCount(activeTrackId)
         val dueReviewCount = reviewScheduler.reviewQueue(activeTrack = activeTrack, limit = null).size
+        val streak = streakTracker.currentStreak()
 
         return WordwayUiState(
             learner = learner,
@@ -817,6 +839,7 @@ class WordwayCore(
             savedCardCount = savedCardCount,
             masteredCardCount = masteredCardCount,
             dueReviewCount = dueReviewCount,
+            streak = streak,
         )
     }
 

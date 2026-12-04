@@ -4,6 +4,7 @@ import com.wordway.shared.contracts.TargetLanguageCode
 import com.wordway.shared.core.cards.Trip
 import com.wordway.shared.core.engine.EngineFailure
 import com.wordway.shared.core.engine.QueuedAsk
+import com.wordway.shared.core.streak.StreakState
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -188,6 +189,10 @@ sealed interface CoreError {
     data class InvalidTopic(val reason: String) : CoreError
     data class IncompleteCardNotEligible(val cardId: String) : CoreError
     data class InvalidRecall(val reason: String) : CoreError
+    data class ClockRollbackDetected(
+        val observedUtcMs: Long,
+        val highWaterUtcMs: Long,
+    ) : CoreError
 }
 
 sealed interface CoreResult<out T> {
@@ -213,6 +218,7 @@ data class WordwayUiState(
     val savedCardCount: Int = 0,
     val masteredCardCount: Int = 0,
     val dueReviewCount: Int = 0,
+    val streak: StreakState = StreakState(),
 ) {
     val isCloudConsentActive: Boolean
         get() = ConsentType.CLOUD_PROCESSING in activeConsents
@@ -225,4 +231,16 @@ data class WordwayUiState(
 
     val queuedAskCount: Int
         get() = queuedAsks.size
+
+    val streakCount: Int
+        get() = streak.currentCount
+
+    val longestStreakCount: Int
+        get() = streak.longestCount
+
+    val lastLearningDay: String?
+        get() = streak.lastLearningDay
+
+    val clockRollbackDetected: Boolean
+        get() = streak.clockRollbackDetected
 }
