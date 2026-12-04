@@ -7,4 +7,11 @@ fun createNativeSqlDriver(databaseName: String = "wordway.db"): SqlDriver =
     NativeSqliteDriver(
         schema = WordwayDatabase.Schema,
         name = databaseName,
+        onConfiguration = { config ->
+            config.copy(
+                extendedConfig = config.extendedConfig.copy(
+                    foreignKeyConstraints = true,
+                ),
+            )
+        },
     )
