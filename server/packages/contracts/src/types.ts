@@ -16,6 +16,10 @@ export type RecallSource = "REVIEW" | "MINIGAME" | "PRONUNCIATION";
 
 export type Band = "GOOD" | "CLOSE" | "NEEDS_PRACTICE";
 
+export type ModelPackTier = "CORE_OFFLINE" | "TARGET_LANGUAGE" | "PRONUNCIATION_PAM";
+
+export type CardOrigin = "AI" | "MANUAL" | "MOMENT";
+
 export type PartOfSpeech =
   | "noun"
   | "verb"

@@ -35,6 +35,15 @@ describe("Seam 2: Canonical JSON Schemas & Golden Fixtures (TypeScript)", () => 
 
     expect(report.valid, report.errors.join("\n")).toBe(true);
     expect(report.errors).toEqual([]);
+
+    const responseSchemaRaw = readFileSync(
+      path.join(validator.contractsRoot, "schemas", "response.schema.json"),
+      "utf8",
+    );
+    expect(responseSchemaRaw).not.toContain("image/text");
+    expect(responseSchemaRaw).not.toContain("follow-up prompt");
+    expect(responseSchemaRaw).toContain("photo/text");
+    expect(responseSchemaRaw).toContain("follow-up Ask");
   });
 
   for (const contract of CONTRACTS) {

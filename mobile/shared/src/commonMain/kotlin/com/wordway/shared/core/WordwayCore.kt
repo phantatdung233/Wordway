@@ -11,7 +11,6 @@ import com.wordway.shared.core.cards.CardEdit
 import com.wordway.shared.core.cards.CardManager
 import com.wordway.shared.core.cards.CardOrigin
 import com.wordway.shared.core.cards.CardPhoto
-import com.wordway.shared.core.cards.CardSchedule
 import com.wordway.shared.core.cards.CollectionFilter
 import com.wordway.shared.core.cards.DuplicateResolution
 import com.wordway.shared.core.cards.EditCardOutcome
@@ -23,11 +22,14 @@ import com.wordway.shared.core.cards.Topic
 import com.wordway.shared.core.cards.Trip
 import com.wordway.shared.core.engine.AskEngineCoordinator
 import com.wordway.shared.core.engine.AskRecord
+import com.wordway.shared.core.engine.AskStreamEvent
 import com.wordway.shared.core.engine.AskSubmissionOutcome
 import com.wordway.shared.core.engine.DrainQueuedAsksResult
 import com.wordway.shared.core.engine.Engine
 import com.wordway.shared.core.engine.PronunciationAssessmentContract
 import com.wordway.shared.core.engine.QueuedAsk
+import com.wordway.shared.core.engine.ScenarioSession
+import com.wordway.shared.core.engine.ScenarioSessionStatus
 import com.wordway.shared.core.engine.StoredResponse
 import com.wordway.shared.core.review.PronunciationAttemptOutcome
 import com.wordway.shared.core.review.PronunciationAttemptRecord
@@ -43,6 +45,7 @@ import com.wordway.shared.db.Model_packs
 import com.wordway.shared.db.Tracks
 import com.wordway.shared.db.WordwayDatabase
 import com.wordway.shared.db.createWordwayDatabase
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -107,6 +110,20 @@ class WordwayCore(
             currentLearner = { learner() },
             resolveTrack = ::resolveTrackForEngine,
             hasActiveConsent = ::hasActiveConsent,
+            evaluateAutoSaveForTrack = { track, candidates, photoUri ->
+                when (
+                    val res = cardManager.evaluateAutoSave(
+                        activeTrack = track,
+                        autoSaveEnabled = true,
+                        candidates = candidates,
+                        photoUri = photoUri,
+                        tripId = null,
+                    )
+                ) {
+                    is CoreResult.Success -> res.value
+                    is CoreResult.Failure -> null
+                }
+            },
             refreshState = { refreshState() },
         )
         _state = MutableStateFlow(loadUiState())
@@ -130,7 +147,7 @@ class WordwayCore(
 
         val nativeLanguage = _state.value.learner.nativeLanguage
         val existing = database.tracksQueries
-            .selectTrackByLanguagePair(
+            .selectTrackByLanguages(
                 learner_id = learnerId,
                 native_language = nativeLanguage.isoCode,
                 target_language = targetLanguage.isoCode,
@@ -268,7 +285,7 @@ class WordwayCore(
         type: ConsentType,
         decision: ConsentDecision,
         policyVersion: String,
-    ): Pair<ConsentRecord, List<AskEngineCoordinator.InFlightAskHandle>> {
+    ): Pair<ConsentRecord, List<AskEngineCoordinator.InFlightRequestHandle>> {
         val normalizedPolicyVersion = policyVersion.trim()
         require(normalizedPolicyVersion.isNotEmpty()) { "policyVersion must not be blank" }
 
@@ -484,7 +501,9 @@ class WordwayCore(
             photoUri = photoUri,
             collisionResolution = collisionResolution,
         )
-        if (result is CoreResult.Success && result.value !is EditCardOutcome.MergeOffered) {
+        if ((result is CoreResult.Success && result.value !is EditCardOutcome.MergeOffered) ||
+            (result is CoreResult.Failure && result.error is CoreError.ClockRollbackDetected)
+        ) {
             refreshState()
         }
         return result
@@ -501,7 +520,9 @@ class WordwayCore(
             edit = edit,
             collisionResolution = collisionResolution,
         )
-        if (result is CoreResult.Success && result.value !is EditCardOutcome.MergeOffered) {
+        if ((result is CoreResult.Success && result.value !is EditCardOutcome.MergeOffered) ||
+            (result is CoreResult.Failure && result.error is CoreError.ClockRollbackDetected)
+        ) {
             refreshState()
         }
         return result
@@ -693,18 +714,6 @@ class WordwayCore(
 
     fun learningDays(): List<LearningDay> = streakTracker.learningDays()
 
-    internal fun applyCardSchedule(cardId: String, schedule: CardSchedule): CoreResult<Card> {
-        val result = cardManager.applyCardSchedule(
-            activeTrackId = activeTrack()?.id,
-            cardId = cardId,
-            schedule = schedule,
-        )
-        if (result is CoreResult.Success) {
-            refreshState()
-        }
-        return result
-    }
-
     suspend fun submitAsk(
         questionText: String? = null,
         audioUri: String? = null,
@@ -714,6 +723,24 @@ class WordwayCore(
         processingMode: ProcessingMode = learner().processingMode,
         isOffline: Boolean = false,
     ): CoreResult<AskSubmissionOutcome> = askCoordinator.submitAsk(
+        questionText = questionText,
+        audioUri = audioUri,
+        photoUri = photoUri,
+        scenarioId = scenarioId,
+        trackId = trackId,
+        processingMode = processingMode,
+        isOffline = isOffline,
+    )
+
+    fun streamAsk(
+        questionText: String? = null,
+        audioUri: String? = null,
+        photoUri: String? = null,
+        scenarioId: String? = null,
+        trackId: String? = null,
+        processingMode: ProcessingMode = learner().processingMode,
+        isOffline: Boolean = false,
+    ): Flow<AskStreamEvent> = askCoordinator.streamAsk(
         questionText = questionText,
         audioUri = audioUri,
         photoUri = photoUri,
@@ -734,6 +761,26 @@ class WordwayCore(
         trackId = trackId,
         processingMode = processingMode,
     )
+
+    fun startScenarioSession(
+        scenarioCode: String,
+        trackId: String? = null,
+    ): CoreResult<ScenarioSession> = askCoordinator.startScenarioSession(
+        scenarioCode = scenarioCode,
+        trackId = trackId,
+    )
+
+    fun scenarioSession(sessionId: String): ScenarioSession? =
+        askCoordinator.scenarioSession(sessionId)
+
+    fun scenarioSessions(trackId: String? = null): List<ScenarioSession> =
+        askCoordinator.scenarioSessions(trackId)
+
+    fun completeScenarioSession(sessionId: String): CoreResult<ScenarioSession> =
+        askCoordinator.updateScenarioSessionStatus(sessionId, ScenarioSessionStatus.COMPLETED)
+
+    fun abandonScenarioSession(sessionId: String): CoreResult<ScenarioSession> =
+        askCoordinator.updateScenarioSessionStatus(sessionId, ScenarioSessionStatus.ABANDONED)
 
     fun askById(askId: String): AskRecord? = askCoordinator.askById(askId)
 

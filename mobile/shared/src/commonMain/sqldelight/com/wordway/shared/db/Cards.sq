@@ -26,7 +26,7 @@ CREATE TABLE cards (
     difficulty TEXT CHECK (difficulty IS NULL OR difficulty IN ('A1', 'A2', 'B1', 'B2', 'C1', 'C2')),
     completeness TEXT NOT NULL CHECK (completeness IN ('COMPLETE', 'INCOMPLETE')),
     origin TEXT NOT NULL CHECK (origin IN ('AI', 'MANUAL', 'MOMENT')),
-    is_user_edited INTEGER NOT NULL DEFAULT 0 CHECK (is_user_edited IN (0, 1)),
+    is_learner_edited INTEGER NOT NULL DEFAULT 0 CHECK (is_learner_edited IN (0, 1)),
     source_sender TEXT,
     stability REAL NOT NULL DEFAULT 0.0 CHECK (stability >= 0.0),
     difficulty_fsrs REAL NOT NULL DEFAULT 0.0 CHECK (difficulty_fsrs >= 0.0),
@@ -64,7 +64,7 @@ INSERT INTO cards (
     difficulty,
     completeness,
     origin,
-    is_user_edited,
+    is_learner_edited,
     source_sender,
     stability,
     difficulty_fsrs,
@@ -117,12 +117,11 @@ WHERE track_id = ?
   AND completeness = 'COMPLETE'
   AND mastery = 'MASTERED';
 
-selectCompleteCardsByTrackAndCanonicalTerm:
+selectCardsByTrackAndCanonicalTerm:
 SELECT *
 FROM cards
 WHERE track_id = ?
   AND canonical_term = ?
-  AND completeness = 'COMPLETE'
 ORDER BY created_at_utc_ms ASC, id ASC;
 
 selectCompleteCardsByTrackCanonicalAndPos:
@@ -169,7 +168,7 @@ SET term = ?,
     trip_id = ?,
     difficulty = ?,
     completeness = ?,
-    is_user_edited = ?,
+    is_learner_edited = ?,
     updated_at_utc_ms = ?
 WHERE id = ? AND track_id = ?;
 

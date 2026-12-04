@@ -3,16 +3,14 @@ package com.wordway.shared.core
 import com.wordway.shared.contracts.CardCandidate
 import com.wordway.shared.contracts.CardExample
 import com.wordway.shared.contracts.Difficulty
-import com.wordway.shared.contracts.LanguageCode as ContractLanguageCode
 import com.wordway.shared.contracts.Mastery
 import com.wordway.shared.contracts.PartOfSpeech
-import com.wordway.shared.contracts.TargetLanguageCode
+import com.wordway.shared.contracts.RecallSource
 import com.wordway.shared.core.cards.AutoSaveOutcome
 import com.wordway.shared.core.cards.AutoSaveSkipReason
 import com.wordway.shared.core.cards.CardCompleteness
 import com.wordway.shared.core.cards.CardEdit
 import com.wordway.shared.core.cards.CardOrigin
-import com.wordway.shared.core.cards.CardSchedule
 import com.wordway.shared.core.cards.CollectionFilter
 import com.wordway.shared.core.cards.DuplicateResolution
 import com.wordway.shared.core.cards.EditCardOutcome
@@ -37,7 +35,7 @@ class WordwayCoreCardsTest {
         sense: String = "cái cốc",
         topic: String = "Dining",
         difficulty: Difficulty = Difficulty.A1,
-        targetLanguage: TargetLanguageCode = TargetLanguageCode.EN,
+        targetLanguage: TargetLanguage = TargetLanguage.EN,
     ): CardCandidate = CardCandidate(
         term = term,
         canonicalTerm = canonicalTerm,
@@ -51,9 +49,17 @@ class WordwayCoreCardsTest {
         topic = topic,
         difficulty = difficulty,
         targetLanguage = targetLanguage,
-        nativeLanguage = ContractLanguageCode.VI,
+        nativeLanguage = LanguageCode.VI,
         confidence = 0.96,
     )
+
+    private fun graduateCardToMastered(core: WordwayCore, clock: FakeClock, cardId: String) {
+        var current = core.recordRecall(cardId, RecallSource.REVIEW, passed = true).getOrThrow().card
+        while (current.mastery != Mastery.MASTERED) {
+            clock.advanceDays(current.schedule.intervalDays.toLong())
+            current = core.recordRecall(cardId, RecallSource.REVIEW, passed = true).getOrThrow().card
+        }
+    }
 
     @Test
     fun savesCardCandidateWithPhotoAndTopicPersistsAcrossRestartAndIsolatesPerTrack() {
@@ -72,10 +78,10 @@ class WordwayCoreCardsTest {
 
             // Language mismatch against active EN track fails cleanly.
             val wrongLang = core.saveCardCandidate(
-                cupCandidate(term = "カップ", canonicalTerm = "カップ", targetLanguage = TargetLanguageCode.JA),
+                cupCandidate(term = "カップ", canonicalTerm = "カップ", targetLanguage = TargetLanguage.JA),
             )
             assertEquals(
-                CoreResult.Failure(CoreError.TrackLanguageMismatch(TargetLanguage.EN, TargetLanguageCode.JA)),
+                CoreResult.Failure(CoreError.TrackLanguageMismatch(TargetLanguage.EN, TargetLanguage.JA)),
                 wrongLang,
             )
 
@@ -97,7 +103,7 @@ class WordwayCoreCardsTest {
             assertEquals(Difficulty.A1, created.difficulty)
             assertEquals(CardCompleteness.COMPLETE, created.completeness)
             assertEquals(CardOrigin.AI, created.origin)
-            assertFalse(created.isUserEdited)
+            assertFalse(created.isLearnerEdited)
             assertNull(created.sourceSender)
             assertEquals(Mastery.NEW, created.mastery)
             assertEquals("2026-12-04", created.dueLocalDay)
@@ -143,19 +149,11 @@ class WordwayCoreCardsTest {
                 ).getOrThrow(),
             ).card
 
-            // Simulate card scheduled due in 4 days (AC-02.1).
-            val fourDaySchedule = CardSchedule(
-                stability = 4.2,
-                difficultyFsrs = 5.1,
-                intervalDays = 4,
-                dueLocalDay = "2026-12-08",
-                lastReviewLocalDay = "2026-12-04",
-                lastIntervalAdvancedLocalDay = "2026-12-04",
-                totalRecalls = 2,
-                hasNonPronunciationPass = true,
-                mastery = Mastery.LEARNING,
-            )
-            core.applyCardSchedule(first.id, fourDaySchedule).getOrThrow()
+            // Advance card to LEARNING via real public REVIEW recall (due in 3 days: 2026-12-07).
+            val scheduledCard = core.recordRecall(first.id, RecallSource.REVIEW, passed = true).getOrThrow().card
+            val scheduleBeforeMerge = scheduledCard.schedule
+            assertEquals(Mastery.LEARNING, scheduleBeforeMerge.mastery)
+            assertEquals("2026-12-07", scheduleBeforeMerge.dueLocalDay)
 
             // Re-capture with leading article, extra whitespace, and differently cased same sense.
             clock.advanceHours(2)
@@ -181,8 +179,8 @@ class WordwayCoreCardsTest {
             assertEquals("file:///photos/cup-2.jpg", merged.card.coverPhoto?.uri)
             assertEquals(1, merged.card.photos.count { photo -> photo.isCover })
             // Review due date and FSRS schedule remain completely preserved.
-            assertEquals(fourDaySchedule, merged.card.schedule)
-            assertEquals("2026-12-08", merged.card.dueLocalDay)
+            assertEquals(scheduleBeforeMerge, merged.card.schedule)
+            assertEquals("2026-12-07", merged.card.dueLocalDay)
             assertEquals(Mastery.LEARNING, merged.card.mastery)
         }
     }
@@ -456,21 +454,13 @@ class WordwayCoreCardsTest {
                 ).getOrThrow(),
             ).card
 
-            val masteredSchedule = CardSchedule(
-                stability = 30.0,
-                difficultyFsrs = 4.2,
-                intervalDays = 25,
-                dueLocalDay = "2026-12-29",
-                lastReviewLocalDay = "2026-12-04",
-                lastIntervalAdvancedLocalDay = "2026-12-04",
-                totalRecalls = 6,
-                hasNonPronunciationPass = true,
-                mastery = Mastery.MASTERED,
-            )
-            core.applyCardSchedule(card.id, masteredSchedule).getOrThrow()
+            // Graduate card to MASTERED strictly via public REVIEW recalls (2026-12-04 -> 12-07 -> 12-18).
+            graduateCardToMastered(core, clock, card.id)
+            val masteredSchedule = core.card(card.id)!!.schedule
+            assertEquals(Mastery.MASTERED, masteredSchedule.mastery)
 
             // Editing Topic, Difficulty, Example, Phonetic NEVER alters Mastery (even if resetMastery = true).
-            clock.advanceDays(2) // 2026-12-06
+            clock.advanceDays(2) // 2026-12-20
             val afterMetaEdit = assertIs<EditCardOutcome.Updated>(
                 core.editCard(
                     cardId = card.id,
@@ -489,7 +479,7 @@ class WordwayCoreCardsTest {
             assertEquals("Pass me the cup.", afterMetaEdit.example?.target)
             assertEquals(masteredSchedule, afterMetaEdit.schedule)
             assertEquals(Mastery.MASTERED, afterMetaEdit.mastery)
-            assertTrue(afterMetaEdit.isUserEdited)
+            assertTrue(afterMetaEdit.isLearnerEdited)
 
             // Editing Sense with resetMastery = false preserves schedule.
             val afterSenseKeep = assertIs<EditCardOutcome.Updated>(
@@ -501,7 +491,7 @@ class WordwayCoreCardsTest {
             assertEquals("cái tách uống trà", afterSenseKeep.sense)
             assertEquals(masteredSchedule, afterSenseKeep.schedule)
 
-            // Editing Term with resetMastery = true resets Mastery to NEW and schedule to initial (today = 2026-12-06).
+            // Editing Term with resetMastery = true resets Mastery to NEW and schedule to initial (today = 2026-12-20).
             val afterTermReset = assertIs<EditCardOutcome.Updated>(
                 core.editCard(
                     cardId = card.id,
@@ -514,7 +504,7 @@ class WordwayCoreCardsTest {
             assertEquals(0, afterTermReset.schedule.intervalDays)
             assertEquals(0, afterTermReset.schedule.totalRecalls)
             assertFalse(afterTermReset.schedule.hasNonPronunciationPass)
-            assertEquals("2026-12-06", afterTermReset.dueLocalDay)
+            assertEquals("2026-12-20", afterTermReset.dueLocalDay)
 
             // Manually editing an IncompleteCard: topic-only edit keeps INCOMPLETE; adding sense completes it.
             val incomplete = core.saveIncompleteCard(
@@ -530,7 +520,7 @@ class WordwayCoreCardsTest {
                 core.editCard(incomplete.id, CardEdit(sense = "thực đơn")).getOrThrow(),
             ).card
             assertEquals(CardCompleteness.COMPLETE, manuallyCompleted.completeness)
-            assertTrue(manuallyCompleted.isUserEdited)
+            assertTrue(manuallyCompleted.isLearnerEdited)
             assertTrue(core.reviewEligibleCards().any { it.id == incomplete.id })
         }
     }
@@ -543,7 +533,18 @@ class WordwayCoreCardsTest {
             val core = WordwayCore(driver = it, clock = clock)
             core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
 
-            // Given: "mug" (2 photos, LEARNING) and "cup" (1 photo, MASTERED), both sense "cái cốc".
+            // Given: "cup" (1 photo, MASTERED) and "mug" (2 photos, LEARNING), both sense "cái cốc".
+            val cup = assertIs<SaveCardOutcome.Created>(
+                core.saveCardCandidate(
+                    candidate = cupCandidate(term = "cup", canonicalTerm = "cup", sense = "cái cốc"),
+                    photoUri = "file:///photos/cup-1.jpg",
+                ).getOrThrow(),
+            ).card
+            graduateCardToMastered(core, clock, cup.id)
+            val masteredSchedule = core.card(cup.id)!!.schedule
+            assertEquals(Mastery.MASTERED, masteredSchedule.mastery)
+
+            clock.advanceMinutes(1)
             val mug = assertIs<SaveCardOutcome.Created>(
                 core.saveCardCandidate(
                     candidate = cupCandidate(term = "mug", canonicalTerm = "mug", sense = "cái cốc"),
@@ -555,38 +556,8 @@ class WordwayCoreCardsTest {
                 candidate = cupCandidate(term = "mug", canonicalTerm = "mug", sense = "cái cốc"),
                 photoUri = "file:///photos/mug-2.jpg",
             ).getOrThrow()
-            val learningSchedule = CardSchedule(
-                stability = 5.0,
-                difficultyFsrs = 5.2,
-                intervalDays = 5,
-                dueLocalDay = "2026-12-09",
-                lastReviewLocalDay = "2026-12-04",
-                lastIntervalAdvancedLocalDay = "2026-12-04",
-                totalRecalls = 2,
-                hasNonPronunciationPass = true,
-                mastery = Mastery.LEARNING,
-            )
-            core.applyCardSchedule(mug.id, learningSchedule).getOrThrow()
-
-            clock.advanceMinutes(1)
-            val cup = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(
-                    candidate = cupCandidate(term = "cup", canonicalTerm = "cup", sense = "cái cốc"),
-                    photoUri = "file:///photos/cup-1.jpg",
-                ).getOrThrow(),
-            ).card
-            val masteredSchedule = CardSchedule(
-                stability = 32.0,
-                difficultyFsrs = 4.0,
-                intervalDays = 28,
-                dueLocalDay = "2027-01-01",
-                lastReviewLocalDay = "2026-12-04",
-                lastIntervalAdvancedLocalDay = "2026-12-04",
-                totalRecalls = 7,
-                hasNonPronunciationPass = true,
-                mastery = Mastery.MASTERED,
-            )
-            core.applyCardSchedule(cup.id, masteredSchedule).getOrThrow()
+            val mugAfterRecall = core.recordRecall(mug.id, RecallSource.REVIEW, passed = true).getOrThrow().card
+            assertEquals(Mastery.LEARNING, mugAfterRecall.mastery)
 
             // When: Learner edits "mug" Term to "The Cup" -> offers merge without mutating DB yet.
             clock.advanceMinutes(5)
@@ -623,7 +594,7 @@ class WordwayCoreCardsTest {
             assertEquals(1, mergedOutcome.mergedCard.photos.count { it.isCover })
             assertEquals(masteredSchedule, mergedOutcome.mergedCard.schedule)
             assertEquals(Mastery.MASTERED, mergedOutcome.mergedCard.mastery)
-            assertEquals("2027-01-01", mergedOutcome.mergedCard.dueLocalDay)
+            assertEquals(masteredSchedule.dueLocalDay, mergedOutcome.mergedCard.dueLocalDay)
 
             // Verify merge tie-breaking: same Mastery keeps longer intervalDays, and deleteCard removes card.
             val bowl1 = assertIs<SaveCardOutcome.Created>(
@@ -632,22 +603,29 @@ class WordwayCoreCardsTest {
                     photoUri = "file:///photos/bowl-1.jpg",
                 ).getOrThrow(),
             ).card
+            // Advance bowl1 via 2 REVIEW passes -> LEARNING at 11d.
+            core.recordRecall(bowl1.id, RecallSource.REVIEW, passed = true).getOrThrow()
+            clock.advanceDays(3)
+            val bowl1Stronger = core.recordRecall(bowl1.id, RecallSource.REVIEW, passed = true).getOrThrow().card
+            assertEquals(Mastery.LEARNING, bowl1Stronger.mastery)
+            assertEquals(11, bowl1Stronger.schedule.intervalDays)
+
             val bowl2 = assertIs<SaveCardOutcome.Created>(
                 core.saveCardCandidate(
                     candidate = cupCandidate(term = "dish", canonicalTerm = "dish", sense = "cái tô"),
                     photoUri = "file:///photos/bowl-2.jpg",
                 ).getOrThrow(),
             ).card
-            val strongerLearning = learningSchedule.copy(intervalDays = 12, dueLocalDay = "2026-12-16")
-            val weakerLearning = learningSchedule.copy(intervalDays = 4, dueLocalDay = "2026-12-08")
-            core.applyCardSchedule(bowl1.id, strongerLearning).getOrThrow()
-            core.applyCardSchedule(bowl2.id, weakerLearning).getOrThrow()
+            // Advance bowl2 via 1 REVIEW pass -> LEARNING at 3d.
+            val bowl2Weaker = core.recordRecall(bowl2.id, RecallSource.REVIEW, passed = true).getOrThrow().card
+            assertEquals(Mastery.LEARNING, bowl2Weaker.mastery)
+            assertEquals(3, bowl2Weaker.schedule.intervalDays)
 
             val mergedBowl = core.mergeCards(sourceCardId = bowl1.id, targetCardId = bowl2.id).getOrThrow()
             assertEquals(bowl2.id, mergedBowl.id)
             assertEquals(2, mergedBowl.photos.size)
-            assertEquals(12, mergedBowl.schedule.intervalDays)
-            assertEquals("2026-12-16", mergedBowl.dueLocalDay)
+            assertEquals(11, mergedBowl.schedule.intervalDays)
+            assertEquals(bowl1Stronger.dueLocalDay, mergedBowl.dueLocalDay)
 
             core.deleteCard(mergedBowl.id).getOrThrow()
             assertNull(core.card(mergedBowl.id))
@@ -815,35 +793,9 @@ class WordwayCoreCardsTest {
             ).card
             assertNull(noTripCard.tripId)
 
-            // Promote teaCard to MASTERED and subwayCard to LEARNING to verify Mastery & combined filters.
-            core.applyCardSchedule(
-                teaCard.id,
-                CardSchedule(
-                    stability = 25.0,
-                    difficultyFsrs = 4.0,
-                    intervalDays = 22,
-                    dueLocalDay = "2026-12-26",
-                    lastReviewLocalDay = "2026-12-04",
-                    lastIntervalAdvancedLocalDay = "2026-12-04",
-                    totalRecalls = 5,
-                    hasNonPronunciationPass = true,
-                    mastery = Mastery.MASTERED,
-                ),
-            ).getOrThrow()
-            core.applyCardSchedule(
-                subwayCard.id,
-                CardSchedule(
-                    stability = 3.0,
-                    difficultyFsrs = 5.0,
-                    intervalDays = 3,
-                    dueLocalDay = "2026-12-07",
-                    lastReviewLocalDay = "2026-12-04",
-                    lastIntervalAdvancedLocalDay = "2026-12-04",
-                    totalRecalls = 1,
-                    hasNonPronunciationPass = true,
-                    mastery = Mastery.LEARNING,
-                ),
-            ).getOrThrow()
+            // Promote teaCard to MASTERED and subwayCard to LEARNING strictly through public recordRecall APIs.
+            graduateCardToMastered(core, clock, teaCard.id)
+            core.recordRecall(subwayCard.id, RecallSource.REVIEW, passed = true).getOrThrow()
 
             val diningTopic = core.createTopic("Dining").getOrThrow()
             assertEquals(teaCard.topic?.id, diningTopic.id)
@@ -981,14 +933,10 @@ class WordwayCoreCardsTest {
             assertEquals(trip.id, momentCard.tripId)
             assertTrue(momentCard.isEligibleForPublicMoment)
 
-            core.applyCardSchedule(
-                momentCard.id,
-                CardSchedule.initial(dueLocalDay = "2026-12-05").copy(
-                    intervalDays = 1,
-                    totalRecalls = 1,
-                    mastery = Mastery.LEARNING,
-                ),
-            ).getOrThrow()
+            // Failing a REVIEW recall schedules the card due tomorrow (2026-12-05, interval = 1d, LEARNING).
+            val scheduled = core.recordRecall(momentCard.id, RecallSource.REVIEW, passed = false).getOrThrow().card
+            assertEquals("2026-12-05", scheduled.dueLocalDay)
+            assertEquals(Mastery.LEARNING, scheduled.mastery)
 
             // At 23:30 local on 2026-12-04: not due yet, but review-eligible.
             assertEquals(emptyList(), core.dueReviewCards())
@@ -1036,7 +984,7 @@ class WordwayCoreCardsTest {
                         term = "波",
                         canonicalTerm = "波",
                         sense = "con sóng",
-                        targetLanguage = TargetLanguageCode.JA,
+                        targetLanguage = TargetLanguage.JA,
                     ),
                     tripId = trip.id,
                 ),
@@ -1044,6 +992,96 @@ class WordwayCoreCardsTest {
             // Switching back to EN confirms EN card is intact.
             core.switchActiveTrack(enTrack.id).getOrThrow()
             assertNotNull(core.card(momentCard.id))
+        }
+    }
+
+    @Test
+    fun ec11StripsArticlesByTargetLanguageOnlyAndNeverCorruptsFrenchOrJapaneseTerms() {
+        val driver = createInMemorySqlDriver()
+        driver.use {
+            val clock = FakeClock(utcMs = 1_796_349_600_000L, tzOffsetMinutes = 420)
+            val core = WordwayCore(driver = it, clock = clock)
+
+            // English track strips a/an/the, never French articles.
+            core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
+            val enCup = assertIs<SaveCardOutcome.Created>(
+                core.saveCardCandidate(cupCandidate(term = "a cup", canonicalTerm = "a cup", sense = "cái cốc")).getOrThrow(),
+            ).card
+            assertEquals("cup", enCup.canonicalTerm)
+            val enLoanword = assertIs<SaveCardOutcome.Created>(
+                core.createManualCard(ManualCardInput(term = "le café", sense = "quán cà phê kiểu Pháp")).getOrThrow(),
+            ).card
+            assertEquals("le café", enLoanword.canonicalTerm)
+
+            // French track strips le/la/les/l'/un/une/des and NEVER strips English "an" or "a".
+            core.createTrack(TargetLanguage.FR, Level.A2).getOrThrow()
+            val frCafe = assertIs<SaveCardOutcome.Created>(
+                core.saveCardCandidate(
+                    cupCandidate(
+                        term = "le café",
+                        canonicalTerm = "le café",
+                        sense = "cà phê",
+                        targetLanguage = TargetLanguage.FR,
+                    ),
+                ).getOrThrow(),
+            ).card
+            assertEquals("café", frCafe.canonicalTerm)
+
+            val frWater = assertIs<SaveCardOutcome.Created>(
+                core.createManualCard(ManualCardInput(term = "L'eau", sense = "nước")).getOrThrow(),
+            ).card
+            assertEquals("eau", frWater.canonicalTerm)
+
+            val frCroissant = assertIs<SaveCardOutcome.Created>(
+                core.createManualCard(ManualCardInput(term = "un croissant", sense = "bánh sừng bò")).getOrThrow(),
+            ).card
+            assertEquals("croissant", frCroissant.canonicalTerm)
+
+            val frFlowers = assertIs<SaveCardOutcome.Created>(
+                core.createManualCard(ManualCardInput(term = "les fleurs", sense = "những bông hoa")).getOrThrow(),
+            ).card
+            assertEquals("fleurs", frFlowers.canonicalTerm)
+
+            val frAnNouveau = assertIs<SaveCardOutcome.Created>(
+                core.createManualCard(ManualCardInput(term = "an nouveau", sense = "năm mới")).getOrThrow(),
+            ).card
+            assertEquals("an nouveau", frAnNouveau.canonicalTerm)
+
+            val frAPriori = assertIs<SaveCardOutcome.Created>(
+                core.createManualCard(ManualCardInput(term = "a priori", sense = "tiên nghiệm")).getOrThrow(),
+            ).card
+            assertEquals("a priori", frAPriori.canonicalTerm)
+
+            // Japanese track never strips English or French articles.
+            core.createTrack(TargetLanguage.JA, Level.A1).getOrThrow()
+            val jaTerm = assertIs<SaveCardOutcome.Created>(
+                core.createManualCard(ManualCardInput(term = "a カップ", sense = "cái cốc")).getOrThrow(),
+            ).card
+            assertEquals("a カップ", jaTerm.canonicalTerm)
+        }
+    }
+
+    @Test
+    fun f25AutoSaveDetectsCollisionAgainstExistingIncompleteCardAndNeverCreatesDuplicate() {
+        val driver = createInMemorySqlDriver()
+        driver.use {
+            val clock = FakeClock(utcMs = 1_796_349_600_000L, tzOffsetMinutes = 420)
+            val core = WordwayCore(driver = it, clock = clock)
+            core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
+            core.updateSettings(autoSave = true)
+
+            val incomplete = core.saveIncompleteCard(
+                IncompleteCardInput(term = "The Menu", photoUri = "file:///photos/menu-incomplete.jpg"),
+            ).getOrThrow()
+            assertEquals(1, core.savedCardCount())
+
+            val candidate = cupCandidate(term = "a menu", canonicalTerm = "a menu", sense = "thực đơn")
+            val outcome = assertIs<AutoSaveOutcome.ManualConfirmationRequired>(
+                core.evaluateAutoSave(listOf(candidate), photoUri = "file:///photos/menu-2.jpg").getOrThrow(),
+            )
+            assertEquals(AutoSaveSkipReason.CANONICAL_TERM_COLLISION, outcome.reason)
+            assertEquals(listOf(incomplete.id), outcome.collidingCards.map { c -> c.id })
+            assertEquals(1, core.savedCardCount())
         }
     }
 }

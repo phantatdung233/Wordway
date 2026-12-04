@@ -783,7 +783,8 @@ components:
       enum: ["DIRECT", "PUBLIC"]
     CardOrigin:
       type: string
-      enum: ["AI_EXTRACTED", "MANUAL"]
+      enum: ["AI", "MANUAL", "MOMENT"]
+      description: Card origin matching KMP CardOrigin (AI, MANUAL, MOMENT). POST /moments with visibility=PUBLIC rejects MANUAL per F-86.
     DirectMomentTtl:
       type: string
       enum: ["24h", "7d", "30d"]
@@ -859,7 +860,7 @@ components:
           type: string
           minLength: 1
 
-    AccountProfile:
+    AccountSummary:
       type: object
       additionalProperties: false
       required:
@@ -906,7 +907,7 @@ components:
           type: string
           format: date-time
         account:
-          $ref: "#/components/schemas/AccountProfile"
+          $ref: "#/components/schemas/AccountSummary"
 
     DeleteAccountResponse:
       type: object
@@ -1033,7 +1034,7 @@ components:
       required:
         - visibility
         - card_origin
-        - is_user_edited
+        - is_learner_edited
         - term
         - sense
         - part_of_speech
@@ -1048,7 +1049,7 @@ components:
           $ref: "#/components/schemas/MomentVisibility"
         card_origin:
           $ref: "#/components/schemas/CardOrigin"
-        is_user_edited:
+        is_learner_edited:
           type: boolean
         term:
           type: string

@@ -1,6 +1,10 @@
 package com.wordway.shared.core.engine
 
 import com.wordway.shared.contracts.Band
+import com.wordway.shared.contracts.CardExample
+import com.wordway.shared.contracts.Difficulty
+import com.wordway.shared.contracts.LanguageCode
+import com.wordway.shared.contracts.PartOfSpeech
 import com.wordway.shared.core.ConsentDecision
 import com.wordway.shared.core.ConsentType
 import com.wordway.shared.core.CoreError
@@ -12,11 +16,14 @@ import com.wordway.shared.core.TargetLanguage
 import com.wordway.shared.core.WordwayCore
 import com.wordway.shared.core.WordwayUiState
 import com.wordway.shared.core.WordwayViewModel
+import com.wordway.shared.core.cards.AutoSaveOutcome
+import com.wordway.shared.core.cards.AutoSaveSkipReason
 import com.wordway.shared.core.getOrThrow
 import com.wordway.shared.db.createInMemorySqlDriver
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -718,6 +725,375 @@ class WordwayEngineQueueTest {
                 collectJob.cancel()
                 viewModel.close()
             }
+        }
+    }
+
+    @Test
+    fun tracksScenarioSessionLifecycleLinksAsksViaForeignKeyAndIncrementsTurnCount() = runTest {
+        val driver = createInMemorySqlDriver()
+        driver.use {
+            val clock = FakeClock(utcMs = 1_765_700_000_000L, tzOffsetMinutes = 420)
+            val engine = FakeEngine()
+            val core = WordwayCore(driver = it, clock = clock, engine = engine)
+            val enTrack = core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
+            val jaTrack = core.createTrack(TargetLanguage.JA, Level.A1, activate = false).getOrThrow()
+
+            // Blank scenario_code is rejected cleanly.
+            assertIs<CoreError.InvalidScenarioSession>(
+                assertIs<CoreResult.Failure>(core.startScenarioSession("   ")).error,
+            )
+
+            // Start an active ScenarioSession on EN track.
+            val session = core.startScenarioSession("cafe_order").getOrThrow()
+            assertEquals(enTrack.id, session.trackId)
+            assertEquals("cafe_order", session.scenarioCode)
+            assertEquals(0, session.turnCount)
+            assertEquals(ScenarioSessionStatus.ACTIVE, session.status)
+
+            // Unknown scenarioId fails cleanly instead of leaking raw FK error.
+            assertEquals(
+                CoreResult.Failure(CoreError.ScenarioSessionNotFound("unknown-scenario")),
+                core.submitAsk(questionText = "Hello", scenarioId = "unknown-scenario"),
+            )
+
+            // Using EN scenario session on JA track is also rejected cleanly.
+            assertEquals(
+                CoreResult.Failure(CoreError.ScenarioSessionNotFound(session.id)),
+                core.submitAsk(questionText = "こんにちは", scenarioId = session.id, trackId = jaTrack.id),
+            )
+
+            // Submitting an Ask linked to the ScenarioSession succeeds and increments turnCount.
+            clock.advanceMinutes(1)
+            val turn1 = assertIs<AskSubmissionOutcome.Completed>(
+                core.submitAsk(
+                    questionText = "Can I order a latte?",
+                    scenarioId = session.id,
+                ).getOrThrow(),
+            )
+            assertEquals(session.id, turn1.ask.scenarioId)
+            assertEquals(session.id, engine.submittedAsks.single().scenarioId)
+            assertEquals(1, core.scenarioSession(session.id)?.turnCount)
+
+            // Complete session and verify persistence across restart.
+            clock.advanceMinutes(2)
+            val completed = core.completeScenarioSession(session.id).getOrThrow()
+            assertEquals(ScenarioSessionStatus.COMPLETED, completed.status)
+            assertEquals(1, completed.turnCount)
+
+            val restarted = WordwayCore(driver = it, clock = clock, engine = engine)
+            val persisted = assertNotNull(restarted.scenarioSession(session.id))
+            assertEquals(ScenarioSessionStatus.COMPLETED, persisted.status)
+            assertEquals(1, persisted.turnCount)
+            assertEquals(session.id, restarted.askById(turn1.ask.id)?.scenarioId)
+
+            // Abandoning a second session persists ABANDONED status cleanly.
+            val second = restarted.startScenarioSession("hotel_checkin").getOrThrow()
+            val abandoned = restarted.abandonScenarioSession(second.id).getOrThrow()
+            assertEquals(ScenarioSessionStatus.ABANDONED, abandoned.status)
+            assertEquals(2, restarted.scenarioSessions(enTrack.id).size)
+        }
+    }
+
+    @Test
+    fun streamsLanguageSegmentedResponsesProgressivelyRespectsConsentPersistsAndTriggersAutoSave() = runTest {
+        val driver = createInMemorySqlDriver()
+        driver.use {
+            val clock = FakeClock(utcMs = 1_765_800_000_000L, tzOffsetMinutes = 420)
+            val firstSegmentObserved = CompletableDeferred<Unit>()
+            val releaseRemainingSegments = CompletableDeferred<Unit>()
+            val engine = FakeStreamingEngine(
+                onStreamAsk = { req ->
+                    flow {
+                        val success = FakeEngine.defaultAskSuccess(req, term = "kettle", sense = "ấm đun nước")
+                        // Emit segment 0 immediately and pause before segment 1 to prove progressive streaming!
+                        emit(EngineAskEvent.Segment(req.askId, success.response.responseId, success.response.segments[0]))
+                        releaseRemainingSegments.await()
+                        emit(EngineAskEvent.Segment(req.askId, success.response.responseId, success.response.segments[1]))
+                        emit(EngineAskEvent.Segment(req.askId, success.response.responseId, success.response.segments[2]))
+                        emit(EngineAskEvent.ResponseCompleted(success.response))
+                        emit(
+                            EngineAskEvent.CardCandidatesReady(
+                                req.askId,
+                                success.response.responseId,
+                                success.cardCandidates,
+                            ),
+                        )
+                    }
+                },
+            )
+            val core = WordwayCore(driver = it, clock = clock, engine = engine)
+            core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
+            core.updateSettings(autoSave = true)
+
+            // 1. AC-03.1: Cloud streamAsk without consent fails immediately with ZERO engine calls.
+            val blockedEvents = core.streamAsk(
+                questionText = "Cái này là gì?",
+                processingMode = ProcessingMode.CLOUD,
+            ).toList()
+            assertEquals(listOf(AskStreamEvent.Failed(CoreError.CloudConsentRequired)), blockedEvents)
+            assertEquals(0, engine.streamedAsks.size)
+
+            // 2. Offline streamAsk emits Segment 0 progressively BEFORE stream completes, then persists & auto-saves!
+            val observed = mutableListOf<AskStreamEvent>()
+            val collectorJob = async {
+                core.streamAsk(
+                    questionText = "Cái ấm này gọi là gì?",
+                    photoUri = "file:///photos/kettle.jpg",
+                ).collect { event ->
+                    observed.add(event)
+                    if (event is AskStreamEvent.Segment && event.segment.seq == 0) {
+                        firstSegmentObserved.complete(Unit)
+                    }
+                }
+            }
+
+            // Prove Segment 0 reached caller BEFORE remaining segments were even produced!
+            firstSegmentObserved.await()
+            assertEquals(1, observed.size)
+            val seg0 = assertIs<AskStreamEvent.Segment>(observed.single())
+            assertEquals(LanguageCode.VI, seg0.segment.lang)
+            assertNull(core.responseForAsk(seg0.askId))
+
+            // Release remaining segments and await stream completion.
+            releaseRemainingSegments.complete(Unit)
+            collectorJob.await()
+
+            assertEquals(6, observed.size)
+            assertEquals(
+                listOf(LanguageCode.VI, LanguageCode.EN, LanguageCode.VI),
+                observed.take(3).map { (it as AskStreamEvent.Segment).segment.lang },
+            )
+            assertIs<AskStreamEvent.ResponseCompleted>(observed[3])
+            assertIs<AskStreamEvent.CardCandidatesReady>(observed[4])
+            val completedEvent = assertIs<AskStreamEvent.Completed>(observed[5])
+            assertEquals(AskStatus.COMPLETED, completedEvent.outcome.ask.status)
+            val autoSaved = assertIs<AutoSaveOutcome.AutoSaved>(completedEvent.outcome.autoSaveOutcome)
+            assertEquals("kettle", autoSaved.card.canonicalTerm)
+            assertEquals("file:///photos/kettle.jpg", autoSaved.card.coverPhoto?.uri)
+            assertEquals(1, core.savedCardCount())
+            assertNotNull(core.responseForAsk(completedEvent.outcome.ask.id))
+
+            // 3. EC-27: Withdrawing Cloud consent mid-stream cancels engine and persists ZERO Response!
+            core.recordConsent(ConsentType.CLOUD_PROCESSING, ConsentDecision.GRANTED)
+            core.setProcessingMode(ProcessingMode.CLOUD).getOrThrow()
+
+            val cloudSeg0Observed = CompletableDeferred<String>()
+            val neverRelease = CompletableDeferred<Unit>()
+            engine.onStreamAsk = { req ->
+                flow {
+                    val success = FakeEngine.defaultAskSuccess(req, term = "mug", sense = "ca uống nước")
+                    emit(EngineAskEvent.Segment(req.askId, success.response.responseId, success.response.segments[0]))
+                    neverRelease.await()
+                }
+            }
+
+            val cloudEvents = mutableListOf<AskStreamEvent>()
+            val cloudStreamJob = async {
+                core.streamAsk(questionText = "In-flight streaming Cloud ask").collect { event ->
+                    cloudEvents.add(event)
+                    if (event is AskStreamEvent.Segment) {
+                        cloudSeg0Observed.complete(event.askId)
+                    }
+                }
+            }
+
+            val inFlightStreamAskId = cloudSeg0Observed.await()
+            core.withdrawCloudConsent()
+            cloudStreamJob.await()
+
+            assertEquals(listOf(inFlightStreamAskId), engine.cancelledAskIds)
+            assertEquals(AskStatus.CANCELLED, core.askById(inFlightStreamAskId)?.status)
+            assertNull(core.responseForAsk(inFlightStreamAskId))
+            assertEquals(AskStreamEvent.Failed(CoreError.CloudConsentRequired), cloudEvents.last())
+            assertEquals(1, core.savedCardCount())
+        }
+    }
+
+    @Test
+    fun autoSavesSingleUniqueCandidateOnSubmitAskAndDrainQueuedAsksWhenEnabled() = runTest {
+        val driver = createInMemorySqlDriver()
+        driver.use {
+            val clock = FakeClock(utcMs = 1_765_900_000_000L, tzOffsetMinutes = 420)
+            var nextCandidates: (EngineAskRequest) -> List<CardCandidateContract> = { req ->
+                FakeEngine.defaultAskSuccess(req, term = "teapot", sense = "ấm trà").cardCandidates
+            }
+            val engine = FakeEngine(
+                onSubmitAsk = { req ->
+                    val base = FakeEngine.defaultAskSuccess(req, term = "teapot", sense = "ấm trà")
+                    base.copy(cardCandidates = nextCandidates(req))
+                },
+            )
+            val core = WordwayCore(driver = it, clock = clock, engine = engine)
+            val enTrack = core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
+            val jaTrack = core.createTrack(TargetLanguage.JA, Level.A1, activate = false).getOrThrow()
+            val enTrip = core.createTrip("Hanoi Walk", "2026-12-01", "2026-12-10").getOrThrow()
+
+            // 1. With autoSave OFF (default), submitAsk completes with autoSaveOutcome = null and saves 0 cards.
+            val manualOutcome = assertIs<AskSubmissionOutcome.Completed>(
+                core.submitAsk(questionText = "What is this?", photoUri = "file:///photos/teapot-0.jpg").getOrThrow(),
+            )
+            assertNull(manualOutcome.autoSaveOutcome)
+            assertEquals(0, core.savedCardCount())
+
+            // 2. Enable autoSave -> single unique candidate auto-saves with Photo & active Trip!
+            core.updateSettings(autoSave = true)
+            val autoOutcome = assertIs<AskSubmissionOutcome.Completed>(
+                core.submitAsk(questionText = "What is this?", photoUri = "file:///photos/teapot-1.jpg").getOrThrow(),
+            )
+            val saved = assertIs<AutoSaveOutcome.AutoSaved>(autoOutcome.autoSaveOutcome).card
+            assertEquals("teapot", saved.canonicalTerm)
+            assertEquals("file:///photos/teapot-1.jpg", saved.coverPhoto?.uri)
+            assertEquals(enTrip.id, saved.tripId)
+            assertEquals(1, core.savedCardCount())
+            assertEquals(1, core.state.value.savedCardCount)
+            assertEquals(1, core.streak().currentCount)
+
+            // 3. Repeating same term collides -> ManualConfirmationRequired, no duplicate created.
+            val collisionOutcome = assertIs<AskSubmissionOutcome.Completed>(
+                core.submitAsk(questionText = "Another teapot", photoUri = "file:///photos/teapot-2.jpg").getOrThrow(),
+            )
+            val collision = assertIs<AutoSaveOutcome.ManualConfirmationRequired>(collisionOutcome.autoSaveOutcome)
+            assertEquals(AutoSaveSkipReason.CANONICAL_TERM_COLLISION, collision.reason)
+            assertEquals(1, core.savedCardCount())
+
+            // 4. Multi-candidate response -> ManualConfirmationRequired (MULTIPLE_CANDIDATES), never auto-saves.
+            nextCandidates = { req ->
+                listOf(
+                    CardCandidateContract(
+                        term = "pho",
+                        canonicalTerm = "pho",
+                        partOfSpeech = PartOfSpeech.NOUN,
+                        sense = "phở",
+                        phonetic = "/fɜː/",
+                        example = CardExample("I love pho.", "Tôi thích phở."),
+                        topic = "Food",
+                        difficulty = Difficulty.A1,
+                        targetLanguage = req.targetLanguage,
+                        nativeLanguage = LanguageCode.VI,
+                    ),
+                    CardCandidateContract(
+                        term = "banh mi",
+                        canonicalTerm = "banh mi",
+                        partOfSpeech = PartOfSpeech.NOUN,
+                        sense = "bánh mì",
+                        phonetic = "/bɑːn miː/",
+                        example = CardExample("This banh mi is crisp.", "Ổ bánh mì này giòn."),
+                        topic = "Food",
+                        difficulty = Difficulty.A1,
+                        targetLanguage = req.targetLanguage,
+                        nativeLanguage = LanguageCode.VI,
+                    ),
+                )
+            }
+            val multiOutcome = assertIs<AskSubmissionOutcome.Completed>(
+                core.submitAsk(questionText = "Read menu").getOrThrow(),
+            )
+            val multiSkip = assertIs<AutoSaveOutcome.ManualConfirmationRequired>(multiOutcome.autoSaveOutcome)
+            assertEquals(AutoSaveSkipReason.MULTIPLE_CANDIDATES, multiSkip.reason)
+            assertEquals(1, core.savedCardCount())
+
+            // 5. Draining a QueuedAsk captured on JA track while EN is active auto-saves onto JA track!
+            core.recordConsent(ConsentType.CLOUD_PROCESSING, ConsentDecision.GRANTED)
+            core.setProcessingMode(ProcessingMode.CLOUD).getOrThrow()
+            core.switchActiveTrack(jaTrack.id).getOrThrow()
+            core.submitAsk(
+                questionText = "これは何ですか",
+                photoUri = "file:///photos/ocha.jpg",
+                isOffline = true,
+            ).getOrThrow()
+
+            // Switch back to EN before draining!
+            core.switchActiveTrack(enTrack.id).getOrThrow()
+            nextCandidates = { req ->
+                FakeEngine.defaultAskSuccess(req, term = "お茶", sense = "trà").cardCandidates
+            }
+            val drainResult = core.drainQueuedAsks().getOrThrow()
+            assertEquals(1, drainResult.completed.size)
+            val drainedAutoSave = assertIs<AutoSaveOutcome.AutoSaved>(drainResult.completed.single().autoSaveOutcome)
+            assertEquals(jaTrack.id, drainedAutoSave.card.trackId)
+            assertEquals("お茶", drainedAutoSave.card.canonicalTerm)
+            assertEquals("file:///photos/ocha.jpg", drainedAutoSave.card.coverPhoto?.uri)
+            assertEquals(listOf(drainedAutoSave.card), drainResult.autoSavedCards)
+            // EN track still has only 1 card; JA track has the auto-saved card!
+            assertEquals(1, core.savedCardCount())
+            core.switchActiveTrack(jaTrack.id).getOrThrow()
+            assertEquals(1, core.savedCardCount())
+        }
+    }
+
+    @Test
+    fun withdrawingCloudConsentCancelsInFlightCloudPronunciationAssessmentImmediately() = runTest {
+        val driver = createInMemorySqlDriver()
+        driver.use {
+            val clock = FakeClock(utcMs = 1_765_950_000_000L, tzOffsetMinutes = 420)
+            var pronStarted = CompletableDeferred<EnginePronunciationRequest>()
+            var pronRelease = CompletableDeferred<Unit>()
+            val engine = FakeEngine(
+                onAssessPronunciation = { req ->
+                    pronStarted.complete(req)
+                    pronRelease.await()
+                    FakeEngine.defaultPronunciationSuccess(req)
+                },
+            )
+            val core = WordwayCore(driver = it, clock = clock, engine = engine)
+            core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
+            core.recordConsent(ConsentType.CLOUD_PROCESSING, ConsentDecision.GRANTED)
+            core.setProcessingMode(ProcessingMode.CLOUD).getOrThrow()
+
+            // Case 1: suspend withdrawCloudConsent() cancels in-flight Cloud assessPronunciation immediately (EC-27).
+            val pronDeferred1 = async {
+                core.assessPronunciation(
+                    referenceTerm = "three",
+                    audioUri = "file:///audio/three-cloud-1.wav",
+                )
+            }
+            val inFlightPron1 = pronStarted.await()
+            core.withdrawCloudConsent()
+
+            val pronResult1 = pronDeferred1.await()
+            assertEquals(CoreResult.Failure(CoreError.CloudConsentRequired), pronResult1)
+            assertEquals(listOf(inFlightPron1.attemptId), engine.cancelledPronunciationIds)
+            assertEquals(ProcessingMode.OFFLINE, core.state.value.processingMode)
+
+            // Case 2: synchronous recordConsent(CLOUD_PROCESSING, WITHDRAWN) also cancels in-flight Cloud pronunciation!
+            core.recordConsent(ConsentType.CLOUD_PROCESSING, ConsentDecision.GRANTED)
+            core.setProcessingMode(ProcessingMode.CLOUD).getOrThrow()
+            pronStarted = CompletableDeferred()
+            pronRelease = CompletableDeferred()
+
+            val pronDeferred2 = async {
+                core.assessPronunciation(
+                    referenceTerm = "cup",
+                    audioUri = "file:///audio/cup-cloud-2.wav",
+                )
+            }
+            val inFlightPron2 = pronStarted.await()
+            core.recordConsent(ConsentType.CLOUD_PROCESSING, ConsentDecision.WITHDRAWN)
+
+            val pronResult2 = pronDeferred2.await()
+            assertEquals(CoreResult.Failure(CoreError.CloudConsentRequired), pronResult2)
+            assertEquals(listOf(inFlightPron1.attemptId, inFlightPron2.attemptId), engine.cancelledPronunciationIds)
+
+            // Case 3: Withdrawing Cloud consent does NOT cancel an in-flight OFFLINE pronunciation assessment!
+            core.recordConsent(ConsentType.CLOUD_PROCESSING, ConsentDecision.GRANTED)
+            pronStarted = CompletableDeferred()
+            pronRelease = CompletableDeferred()
+            engine.cancelledPronunciationIds.clear()
+
+            val offlinePronDeferred = async {
+                core.assessPronunciation(
+                    referenceTerm = "cup",
+                    audioUri = "file:///audio/cup-offline.wav",
+                    processingMode = ProcessingMode.OFFLINE,
+                )
+            }
+            pronStarted.await()
+            core.withdrawCloudConsent()
+            pronRelease.complete(Unit)
+
+            val offlineResult = offlinePronDeferred.await().getOrThrow()
+            assertEquals(Band.GOOD, offlineResult.band)
+            assertEquals(emptyList(), engine.cancelledPronunciationIds)
         }
     }
 }

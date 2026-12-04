@@ -52,9 +52,25 @@ describe("Seam 2: Canonical OpenAPI 3.1 Specifications (TypeScript)", () => {
     );
 
     const asksPost = asRecord(asRecord(paths["/asks"])["post"]);
+    expect(String(asksPost["description"])).not.toContain("language pair");
+    expect(String(asksPost["description"])).toContain("Track languages");
     const asksResponses = asRecord(asksPost["responses"]);
     const asks200Content = asRecord(asRecord(asksResponses["200"])["content"]);
     expect(asks200Content["text/event-stream"]).toBeDefined();
+
+    // ADR-0005: ModelPackTier & ModelPackManifest align cleanly with KMP ModelPacks.sq / DomainModels.kt
+    const cloudSchemas = asRecord(components["schemas"]);
+    const modelPackTier = asRecord(cloudSchemas["ModelPackTier"]);
+    expect(modelPackTier["enum"]).toEqual(["CORE_OFFLINE", "TARGET_LANGUAGE", "PRONUNCIATION_PAM"]);
+
+    const modelPackManifest = asRecord(cloudSchemas["ModelPackManifest"]);
+    const manifestProps = asRecord(modelPackManifest["properties"]);
+    expect(manifestProps["id"]).toBeDefined();
+    expect(manifestProps["tier"]).toBeDefined();
+    expect(manifestProps["checksum_sha256"]).toBeDefined();
+    expect(manifestProps["pack_id"]).toBeUndefined();
+    expect(manifestProps["layer"]).toBeUndefined();
+    expect(manifestProps["sha256"]).toBeUndefined();
   });
 
   it("validates moments-v1.yaml against OpenAPI 3.1 with zero errors and required Moments/Discover/Moderator contract surface", async () => {
@@ -120,5 +136,17 @@ describe("Seam 2: Canonical OpenAPI 3.1 Specifications (TypeScript)", () => {
     const mediaUploadProps = asRecord(mediaUploadSchema["properties"]);
     const contentTypeSchema = asRecord(mediaUploadProps["content_type"]);
     expect(contentTypeSchema["enum"]).toEqual(["image/webp", "image/jpeg"]);
+
+    // GLOSSARY.md & ADR-0005 alignment: AccountSummary, CardOrigin, is_learner_edited
+    expect(schemas["AccountSummary"]).toBeDefined();
+    expect(schemas["AccountProfile"]).toBeUndefined();
+
+    const cardOriginSchema = asRecord(schemas["CardOrigin"]);
+    expect(cardOriginSchema["enum"]).toEqual(["AI", "MANUAL", "MOMENT"]);
+
+    const createMomentSchema = asRecord(schemas["CreateMomentRequest"]);
+    const createMomentProps = asRecord(createMomentSchema["properties"]);
+    expect(createMomentProps["is_learner_edited"]).toBeDefined();
+    expect(createMomentProps["is_user_edited"]).toBeUndefined();
   });
 });

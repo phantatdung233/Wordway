@@ -27,8 +27,11 @@
     "canonical_term": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^[^\\sA-Z](?:[^A-Z]*[^\\sA-Z])?$",
-      "description": "Trimmed, lowercased normalized Term (with leading articles such as a/an/the stripped) used with part_of_speech for Track-scoped deduplication (EC-11)."
+      "pattern": "^\\S(?:.*\\S)?$",
+      "not": {
+        "pattern": "[A-ZÀ-ÖØ-ÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮİĲĴĶĹĻĽĿŁŃŅŇŊŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽƁƂƄƆƇƉ-ƋƎ-ƑƓƔƖ-ƘƜƝƟƠƢƤƦƧƩƬƮƯƱ-ƳƵƷƸƼǄǇǊǍǏǑǓǕǗǙǛǞǠǢǤǦǨǪǬǮǱǴǶ-ǸǺǼǾȀȂȄȆȈȊȌȎȐȒȔȖȘȚȜȞȠȢȤȦȨȪȬȮȰȲȺȻȽȾɁɃ-ɆɈɊɌɎḀḂḄḆḈḊḌḎḐḒḔḖḘḚḜḞḠḢḤḦḨḪḬḮḰḲḴḶḸḺḼḾṀṂṄṆṈṊṌṎṐṒṔṖṘṚṜṞṠṢṤṦṨṪṬṮṰṲṴṶṸṺṼṾẀẂẄẆẈẊẌẎẐẒẔẞẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỴỶỸỺỼỾＡ-Ｚ]"
+      },
+      "description": "Trimmed, lowercased normalized Term (with language-appropriate leading articles stripped) used with part_of_speech for Track-scoped deduplication (EC-11)."
     },
     "part_of_speech": {
       "$ref": "#/$defs/PartOfSpeech",

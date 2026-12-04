@@ -49,7 +49,7 @@
     },
     "is_low_confidence": {
       "type": "boolean",
-      "description": "True when image/text is unclear and the model communicates uncertainty instead of fabricating an answer (F-11, EC-02)."
+      "description": "True when photo/text is unclear and the model communicates uncertainty instead of fabricating an answer (F-11, EC-02)."
     },
     "model_version": {
       "type": "string",
@@ -69,7 +69,7 @@
       "type": ["string", "null"],
       "minLength": 1,
       "pattern": "\\S",
-      "description": "Optional recapture hint on low confidence (F-11/EC-02) or contextual follow-up prompt (F-13)."
+      "description": "Optional recapture hint on low confidence (F-11/EC-02) or contextual follow-up Ask (F-13)."
     }
   },
   "$defs": {

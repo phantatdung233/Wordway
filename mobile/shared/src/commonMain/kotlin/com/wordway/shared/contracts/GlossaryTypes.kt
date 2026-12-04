@@ -8,42 +8,59 @@ import kotlinx.serialization.Serializable
  */
 
 @Serializable
-enum class LanguageCode {
+enum class LanguageCode(val isoCode: String) {
     @SerialName("vi")
-    VI,
+    VI("vi"),
 
     @SerialName("en")
-    EN,
+    EN("en"),
 
     @SerialName("ja")
-    JA,
+    JA("ja"),
 
     @SerialName("ko")
-    KO,
+    KO("ko"),
 
     @SerialName("zh")
-    ZH,
+    ZH("zh"),
 
     @SerialName("fr")
-    FR,
+    FR("fr"),
+    ;
+
+    companion object {
+        fun fromIsoCode(isoCode: String): LanguageCode =
+            entries.firstOrNull { it.isoCode == isoCode }
+                ?: throw IllegalArgumentException("Unsupported language code: $isoCode")
+    }
 }
 
 @Serializable
-enum class TargetLanguageCode {
+enum class TargetLanguageCode(val languageCode: LanguageCode) {
     @SerialName("en")
-    EN,
+    EN(LanguageCode.EN),
 
     @SerialName("ja")
-    JA,
+    JA(LanguageCode.JA),
 
     @SerialName("ko")
-    KO,
+    KO(LanguageCode.KO),
 
     @SerialName("zh")
-    ZH,
+    ZH(LanguageCode.ZH),
 
     @SerialName("fr")
-    FR,
+    FR(LanguageCode.FR),
+    ;
+
+    val isoCode: String
+        get() = languageCode.isoCode
+
+    companion object {
+        fun fromIsoCode(isoCode: String): TargetLanguageCode =
+            entries.firstOrNull { it.isoCode == isoCode }
+                ?: throw IllegalArgumentException("Unsupported target language: $isoCode")
+    }
 }
 
 @Serializable
@@ -188,4 +205,28 @@ enum class PhonemeErrorType {
 
     @SerialName("insertion")
     INSERTION,
+}
+
+@Serializable
+enum class ModelPackTier {
+    @SerialName("CORE_OFFLINE")
+    CORE_OFFLINE,
+
+    @SerialName("TARGET_LANGUAGE")
+    TARGET_LANGUAGE,
+
+    @SerialName("PRONUNCIATION_PAM")
+    PRONUNCIATION_PAM,
+}
+
+@Serializable
+enum class CardOrigin {
+    @SerialName("AI")
+    AI,
+
+    @SerialName("MANUAL")
+    MANUAL,
+
+    @SerialName("MOMENT")
+    MOMENT,
 }

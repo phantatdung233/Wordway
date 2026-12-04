@@ -13,12 +13,7 @@ enum class CardCompleteness {
     INCOMPLETE,
 }
 
-@Serializable
-enum class CardOrigin {
-    AI,
-    MANUAL,
-    MOMENT,
-}
+typealias CardOrigin = com.wordway.shared.contracts.CardOrigin
 
 @Serializable
 data class Topic(
@@ -115,7 +110,7 @@ data class Card(
     val difficulty: Difficulty?,
     val completeness: CardCompleteness,
     val origin: CardOrigin,
-    val isUserEdited: Boolean,
+    val isLearnerEdited: Boolean,
     val sourceSender: String?,
     val schedule: CardSchedule,
     val photos: List<CardPhoto>,

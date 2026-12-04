@@ -4,10 +4,8 @@ import com.wordway.shared.contracts.Band
 import com.wordway.shared.contracts.CardCandidate
 import com.wordway.shared.contracts.CardExample
 import com.wordway.shared.contracts.Difficulty
-import com.wordway.shared.contracts.LanguageCode as ContractLanguageCode
 import com.wordway.shared.contracts.PartOfSpeech
 import com.wordway.shared.contracts.RecallSource
-import com.wordway.shared.contracts.TargetLanguageCode
 import com.wordway.shared.core.cards.AutoSaveOutcome
 import com.wordway.shared.core.cards.CardEdit
 import com.wordway.shared.core.cards.DuplicateResolution
@@ -35,7 +33,7 @@ class WordwayCoreStreakTest {
         term: String = "cup",
         canonicalTerm: String = term.lowercase(),
         sense: String = "cái cốc",
-        targetLanguage: TargetLanguageCode = TargetLanguageCode.EN,
+        targetLanguage: TargetLanguage = TargetLanguage.EN,
     ): CardCandidate = CardCandidate(
         term = term,
         canonicalTerm = canonicalTerm,
@@ -49,7 +47,7 @@ class WordwayCoreStreakTest {
         topic = "Dining",
         difficulty = Difficulty.A1,
         targetLanguage = targetLanguage,
-        nativeLanguage = ContractLanguageCode.VI,
+        nativeLanguage = LanguageCode.VI,
         confidence = 0.95,
     )
 
@@ -84,7 +82,7 @@ class WordwayCoreStreakTest {
             val day1Utc = clock.utcMs
             val enCard = assertIs<SaveCardOutcome.Created>(
                 core.saveCardCandidate(
-                    candidate(term = "cup", sense = "cái cốc", targetLanguage = TargetLanguageCode.EN),
+                    candidate(term = "cup", sense = "cái cốc", targetLanguage = TargetLanguage.EN),
                     photoUri = "file:///photos/cup-1.jpg",
                 ).getOrThrow(),
             ).card
@@ -101,7 +99,7 @@ class WordwayCoreStreakTest {
             clock.advanceMinutes(5)
             assertIs<SaveCardOutcome.DuplicateMatch>(
                 core.saveCardCandidate(
-                    candidate(term = "cup", sense = "chiếc cúp vô địch", targetLanguage = TargetLanguageCode.EN),
+                    candidate(term = "cup", sense = "chiếc cúp vô địch", targetLanguage = TargetLanguage.EN),
                 ).getOrThrow(),
             )
             assertEquals(
@@ -122,7 +120,7 @@ class WordwayCoreStreakTest {
             val mergeUtc = clock.utcMs
             assertIs<SaveCardOutcome.AutoMerged>(
                 core.saveCardCandidate(
-                    candidate(term = "a cup", sense = "cái cốc", targetLanguage = TargetLanguageCode.EN),
+                    candidate(term = "a cup", sense = "cái cốc", targetLanguage = TargetLanguage.EN),
                     photoUri = "file:///photos/cup-2.jpg",
                 ).getOrThrow(),
             )
@@ -135,7 +133,7 @@ class WordwayCoreStreakTest {
             core.switchActiveTrack(jaTrack.id).getOrThrow()
             val jaCard = assertIs<SaveCardOutcome.Created>(
                 core.saveCardCandidate(
-                    candidate(term = "お茶", canonicalTerm = "お茶", sense = "trà", targetLanguage = TargetLanguageCode.JA),
+                    candidate(term = "お茶", canonicalTerm = "お茶", sense = "trà", targetLanguage = TargetLanguage.JA),
                 ).getOrThrow(),
             ).card
             assertEquals(2, core.streak().currentCount)
@@ -168,7 +166,7 @@ class WordwayCoreStreakTest {
             core.updateSettings(autoSave = true)
             assertIs<AutoSaveOutcome.AutoSaved>(
                 core.evaluateAutoSave(
-                    listOf(candidate(term = "spoon", sense = "cái thìa", targetLanguage = TargetLanguageCode.EN)),
+                    listOf(candidate(term = "spoon", sense = "cái thìa", targetLanguage = TargetLanguage.EN)),
                 ).getOrThrow(),
             )
             assertEquals(6, core.streak().currentCount)
@@ -192,7 +190,7 @@ class WordwayCoreStreakTest {
             core.updateSettings(autoSave = false)
             assertIs<AutoSaveOutcome.ManualConfirmationRequired>(
                 core.evaluateAutoSave(
-                    listOf(candidate(term = "fork", sense = "cái nĩa", targetLanguage = TargetLanguageCode.EN)),
+                    listOf(candidate(term = "fork", sense = "cái nĩa", targetLanguage = TargetLanguage.EN)),
                 ).getOrThrow(),
             )
 
@@ -507,6 +505,21 @@ class WordwayCoreStreakTest {
                 assertEquals(scheduleBeforeRollback, core.card(card.id)!!.schedule)
                 assertEquals(daysBeforeRollback, core.learningDays())
                 assertEquals(highWaterUtc, core.streak().highWaterUtcMs)
+
+                // 3b. EC-28: editCard(resetMastery = true) on Term/Sense is rejected under clock rollback
+                //     so past due_local_day schedules are never written!
+                val resetEditRejected = core.editCard(
+                    cardId = card.id,
+                    edit = CardEdit(term = "teacup", resetMastery = true),
+                )
+                assertEquals(CoreResult.Failure(expectedRollbackErr), resetEditRejected)
+                assertEquals("cup", core.card(card.id)!!.term)
+                assertEquals(scheduleBeforeRollback, core.card(card.id)!!.schedule)
+
+                // Metadata-only edit (even with resetMastery = true) and Term/Sense edit with resetMastery = false
+                // do not rewrite due_local_day and remain allowed.
+                core.editCard(card.id, CardEdit(topicName = "Dining", resetMastery = true)).getOrThrow()
+                assertEquals(scheduleBeforeRollback, core.card(card.id)!!.schedule)
 
                 // 4. Card saves during clock rollback keep the Card while NEVER overwriting Streak or prior learning_days,
                 //    even when rolled back to a day before history (2026-11-28)!

@@ -6,9 +6,7 @@ CREATE TABLE pronunciation_attempts (
         band IN (
             'GOOD',
             'CLOSE',
-            'NEEDS_PRACTICE',
-            'WORD_CHECK_PASS',
-            'WORD_CHECK_FAIL'
+            'NEEDS_PRACTICE'
         )
     ),
     assessment_json TEXT,

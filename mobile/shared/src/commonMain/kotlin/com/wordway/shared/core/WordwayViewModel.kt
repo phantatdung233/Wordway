@@ -1,22 +1,40 @@
 package com.wordway.shared.core
 
 import com.wordway.shared.contracts.Band
+import com.wordway.shared.contracts.CardCandidate
 import com.wordway.shared.contracts.PronunciationAssessment
 import com.wordway.shared.contracts.RecallSource
+import com.wordway.shared.core.cards.AutoSaveOutcome
 import com.wordway.shared.core.cards.Card
+import com.wordway.shared.core.cards.CardEdit
+import com.wordway.shared.core.cards.CardOrigin
+import com.wordway.shared.core.cards.CardPhoto
+import com.wordway.shared.core.cards.CollectionFilter
+import com.wordway.shared.core.cards.DuplicateResolution
+import com.wordway.shared.core.cards.EditCardOutcome
+import com.wordway.shared.core.cards.EditCollisionResolution
+import com.wordway.shared.core.cards.IncompleteCardInput
+import com.wordway.shared.core.cards.ManualCardInput
+import com.wordway.shared.core.cards.SaveCardOutcome
+import com.wordway.shared.core.cards.Topic
+import com.wordway.shared.core.cards.Trip
 import com.wordway.shared.core.engine.AskRecord
+import com.wordway.shared.core.engine.AskStreamEvent
 import com.wordway.shared.core.engine.AskSubmissionOutcome
 import com.wordway.shared.core.engine.DrainQueuedAsksResult
 import com.wordway.shared.core.engine.PronunciationAssessmentContract
+import com.wordway.shared.core.engine.ScenarioSession
 import com.wordway.shared.core.review.PronunciationAttemptOutcome
 import com.wordway.shared.core.review.PronunciationAttemptRecord
 import com.wordway.shared.core.review.RecallOutcome
 import com.wordway.shared.core.review.RecallRecord
 import com.wordway.shared.core.streak.LearningDay
 import com.wordway.shared.core.streak.StreakState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onEach
 
 /**
  * Shared KMP ViewModel exposing SKIE-friendly StateFlow<WordwayUiState>
@@ -99,6 +117,137 @@ class WordwayViewModel(
         _uiState.value = _uiState.value.copy(lastError = null)
     }
 
+    fun saveCardCandidate(
+        candidate: CardCandidate,
+        photoUri: String? = null,
+        tripId: String? = null,
+        origin: CardOrigin = CardOrigin.AI,
+        sourceSender: String? = null,
+        resolution: DuplicateResolution = DuplicateResolution.PromptOnSenseMismatch,
+    ): CoreResult<SaveCardOutcome> = core.saveCardCandidate(
+        candidate = candidate,
+        photoUri = photoUri,
+        tripId = tripId,
+        origin = origin,
+        sourceSender = sourceSender,
+        resolution = resolution,
+    ).also { result -> applyResult(result) }
+
+    fun evaluateAutoSave(
+        candidates: List<CardCandidate>,
+        photoUri: String? = null,
+        tripId: String? = null,
+    ): CoreResult<AutoSaveOutcome> = core.evaluateAutoSave(
+        candidates = candidates,
+        photoUri = photoUri,
+        tripId = tripId,
+    ).also { result -> applyResult(result) }
+
+    fun createManualCard(
+        input: ManualCardInput,
+        resolution: DuplicateResolution = DuplicateResolution.PromptOnSenseMismatch,
+    ): CoreResult<SaveCardOutcome> = core.createManualCard(
+        input = input,
+        resolution = resolution,
+    ).also { result -> applyResult(result) }
+
+    fun saveIncompleteCard(input: IncompleteCardInput): CoreResult<Card> =
+        core.saveIncompleteCard(input).also { result -> applyResult(result) }
+
+    fun completeIncompleteCard(
+        cardId: String,
+        candidate: CardCandidate,
+        photoUri: String? = null,
+        collisionResolution: EditCollisionResolution = EditCollisionResolution.OfferMerge,
+    ): CoreResult<EditCardOutcome> = core.completeIncompleteCard(
+        cardId = cardId,
+        candidate = candidate,
+        photoUri = photoUri,
+        collisionResolution = collisionResolution,
+    ).also { result -> applyResult(result) }
+
+    fun editCard(
+        cardId: String,
+        edit: CardEdit,
+        collisionResolution: EditCollisionResolution = EditCollisionResolution.OfferMerge,
+    ): CoreResult<EditCardOutcome> = core.editCard(
+        cardId = cardId,
+        edit = edit,
+        collisionResolution = collisionResolution,
+    ).also { result -> applyResult(result) }
+
+    fun mergeCards(sourceCardId: String, targetCardId: String): CoreResult<Card> =
+        core.mergeCards(sourceCardId = sourceCardId, targetCardId = targetCardId)
+            .also { result -> applyResult(result) }
+
+    fun deleteCard(cardId: String): CoreResult<Unit> =
+        core.deleteCard(cardId).also { result -> applyResult(result) }
+
+    fun addPhotoToCard(
+        cardId: String,
+        uri: String,
+        setAsCover: Boolean = true,
+    ): CoreResult<Card> = core.addPhotoToCard(
+        cardId = cardId,
+        uri = uri,
+        setAsCover = setAsCover,
+    ).also { result -> applyResult(result) }
+
+    fun setCoverPhoto(cardId: String, photoId: String): CoreResult<Card> =
+        core.setCoverPhoto(cardId = cardId, photoId = photoId)
+            .also { result -> applyResult(result) }
+
+    fun removePhotoFromCard(cardId: String, photoId: String): CoreResult<Card> =
+        core.removePhotoFromCard(cardId = cardId, photoId = photoId)
+            .also { result -> applyResult(result) }
+
+    fun nextReviewPhoto(cardId: String): CoreResult<CardPhoto?> =
+        core.nextReviewPhoto(cardId).also { result -> applyResult(result) }
+
+    fun trips(): List<Trip> = core.trips()
+
+    fun activeTrip(): Trip? = core.activeTrip()
+
+    fun createTrip(
+        name: String,
+        startDate: String,
+        endDate: String? = null,
+        activate: Boolean = true,
+    ): CoreResult<Trip> = core.createTrip(
+        name = name,
+        startDate = startDate,
+        endDate = endDate,
+        activate = activate,
+    ).also { result -> applyResult(result) }
+
+    fun setTripActive(tripId: String, active: Boolean): CoreResult<Trip> =
+        core.setTripActive(tripId = tripId, active = active)
+            .also { result -> applyResult(result) }
+
+    fun deleteTrip(tripId: String): CoreResult<Unit> =
+        core.deleteTrip(tripId).also { result -> applyResult(result) }
+
+    fun topics(): List<Topic> = core.topics()
+
+    fun createTopic(name: String): CoreResult<Topic> =
+        core.createTopic(name).also { result -> applyResult(result) }
+
+    fun dueReviewCards(): List<Card> = core.dueReviewCards()
+
+    fun reviewEligibleCards(): List<Card> = core.reviewEligibleCards()
+
+    fun minigameEligibleCards(): List<Card> = core.minigameEligibleCards()
+
+    fun momentEligibleCards(publicOnly: Boolean = false): List<Card> =
+        core.momentEligibleCards(publicOnly = publicOnly)
+
+    fun card(cardId: String): Card? = core.card(cardId)
+
+    fun collection(filter: CollectionFilter = CollectionFilter()): List<Card> =
+        core.collection(filter)
+
+    fun savedCardCount(): Int = core.savedCardCount()
+
     fun reviewQueue(limit: Int? = null): List<Card> = core.reviewQueue(limit)
 
     fun recordRecall(
@@ -132,6 +281,24 @@ class WordwayViewModel(
 
     fun learningDays(): List<LearningDay> = core.learningDays()
 
+    fun startScenarioSession(
+        scenarioCode: String,
+        trackId: String? = null,
+    ): CoreResult<ScenarioSession> = core.startScenarioSession(
+        scenarioCode = scenarioCode,
+        trackId = trackId,
+    ).also { result -> applyResult(result) }
+
+    fun scenarioSession(sessionId: String): ScenarioSession? = core.scenarioSession(sessionId)
+
+    fun scenarioSessions(trackId: String? = null): List<ScenarioSession> = core.scenarioSessions(trackId)
+
+    fun completeScenarioSession(sessionId: String): CoreResult<ScenarioSession> =
+        core.completeScenarioSession(sessionId).also { result -> applyResult(result) }
+
+    fun abandonScenarioSession(sessionId: String): CoreResult<ScenarioSession> =
+        core.abandonScenarioSession(sessionId).also { result -> applyResult(result) }
+
     suspend fun submitAsk(
         questionText: String? = null,
         audioUri: String? = null,
@@ -149,6 +316,34 @@ class WordwayViewModel(
         processingMode = processingMode,
         isOffline = isOffline,
     ).also { result -> applyResult(result) }
+
+    fun streamAsk(
+        questionText: String? = null,
+        audioUri: String? = null,
+        photoUri: String? = null,
+        scenarioId: String? = null,
+        trackId: String? = null,
+        processingMode: ProcessingMode = core.learner().processingMode,
+        isOffline: Boolean = false,
+    ): Flow<AskStreamEvent> = core.streamAsk(
+        questionText = questionText,
+        audioUri = audioUri,
+        photoUri = photoUri,
+        scenarioId = scenarioId,
+        trackId = trackId,
+        processingMode = processingMode,
+        isOffline = isOffline,
+    ).onEach { event ->
+        when (event) {
+            is AskStreamEvent.Failed -> {
+                _uiState.value = core.state.value.copy(lastError = event.error)
+            }
+            is AskStreamEvent.Completed, is AskStreamEvent.Queued -> {
+                _uiState.value = core.state.value.copy(lastError = null)
+            }
+            else -> Unit
+        }
+    }
 
     suspend fun assessPronunciation(
         referenceTerm: String,
