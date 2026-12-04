@@ -1,6 +1,23 @@
 package com.wordway.shared.core
 
 import app.cash.sqldelight.db.SqlDriver
+import com.wordway.shared.contracts.CardCandidate
+import com.wordway.shared.core.cards.AutoSaveOutcome
+import com.wordway.shared.core.cards.Card
+import com.wordway.shared.core.cards.CardEdit
+import com.wordway.shared.core.cards.CardManager
+import com.wordway.shared.core.cards.CardOrigin
+import com.wordway.shared.core.cards.CardPhoto
+import com.wordway.shared.core.cards.CardSchedule
+import com.wordway.shared.core.cards.CollectionFilter
+import com.wordway.shared.core.cards.DuplicateResolution
+import com.wordway.shared.core.cards.EditCardOutcome
+import com.wordway.shared.core.cards.EditCollisionResolution
+import com.wordway.shared.core.cards.IncompleteCardInput
+import com.wordway.shared.core.cards.ManualCardInput
+import com.wordway.shared.core.cards.SaveCardOutcome
+import com.wordway.shared.core.cards.Topic
+import com.wordway.shared.core.cards.Trip
 import com.wordway.shared.db.Consents
 import com.wordway.shared.db.Learner_profile
 import com.wordway.shared.db.Model_packs
@@ -30,6 +47,11 @@ class WordwayCore(
     )
 
     private val learnerId: String
+    private val cardManager: CardManager = CardManager(
+        database = database,
+        clock = clock,
+        idGenerator = idGenerator,
+    )
     private val stateListeners = mutableListOf<(WordwayUiState) -> Unit>()
     private val _state: MutableStateFlow<WordwayUiState>
     val state: StateFlow<WordwayUiState>
@@ -314,6 +336,254 @@ class WordwayCore(
         refreshState()
     }
 
+    fun saveCardCandidate(
+        candidate: CardCandidate,
+        photoUri: String? = null,
+        tripId: String? = null,
+        origin: CardOrigin = CardOrigin.AI,
+        sourceSender: String? = null,
+        resolution: DuplicateResolution = DuplicateResolution.PromptOnSenseMismatch,
+    ): CoreResult<SaveCardOutcome> {
+        val result = cardManager.saveCardCandidate(
+            activeTrack = activeTrack(),
+            candidate = candidate,
+            photoUri = photoUri,
+            tripId = tripId,
+            origin = origin,
+            sourceSender = sourceSender,
+            resolution = resolution,
+        )
+        if (result is CoreResult.Success && result.value !is SaveCardOutcome.DuplicateMatch) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun evaluateAutoSave(
+        candidates: List<CardCandidate>,
+        photoUri: String? = null,
+        tripId: String? = null,
+    ): CoreResult<AutoSaveOutcome> {
+        val result = cardManager.evaluateAutoSave(
+            activeTrack = activeTrack(),
+            autoSaveEnabled = learner().autoSave,
+            candidates = candidates,
+            photoUri = photoUri,
+            tripId = tripId,
+        )
+        if (result is CoreResult.Success && result.value is AutoSaveOutcome.AutoSaved) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun createManualCard(
+        input: ManualCardInput,
+        resolution: DuplicateResolution = DuplicateResolution.PromptOnSenseMismatch,
+    ): CoreResult<SaveCardOutcome> {
+        val result = cardManager.createManualCard(
+            activeTrack = activeTrack(),
+            input = input,
+            resolution = resolution,
+        )
+        if (result is CoreResult.Success && result.value !is SaveCardOutcome.DuplicateMatch) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun saveIncompleteCard(input: IncompleteCardInput): CoreResult<Card> {
+        val result = cardManager.saveIncompleteCard(
+            activeTrack = activeTrack(),
+            input = input,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun completeIncompleteCard(
+        cardId: String,
+        candidate: CardCandidate,
+        photoUri: String? = null,
+        collisionResolution: EditCollisionResolution = EditCollisionResolution.OfferMerge,
+    ): CoreResult<EditCardOutcome> {
+        val result = cardManager.completeIncompleteCard(
+            activeTrack = activeTrack(),
+            cardId = cardId,
+            candidate = candidate,
+            photoUri = photoUri,
+            collisionResolution = collisionResolution,
+        )
+        if (result is CoreResult.Success && result.value !is EditCardOutcome.MergeOffered) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun editCard(
+        cardId: String,
+        edit: CardEdit,
+        collisionResolution: EditCollisionResolution = EditCollisionResolution.OfferMerge,
+    ): CoreResult<EditCardOutcome> {
+        val result = cardManager.editCard(
+            activeTrack = activeTrack(),
+            cardId = cardId,
+            edit = edit,
+            collisionResolution = collisionResolution,
+        )
+        if (result is CoreResult.Success && result.value !is EditCardOutcome.MergeOffered) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun mergeCards(sourceCardId: String, targetCardId: String): CoreResult<Card> {
+        val result = cardManager.mergeCards(
+            activeTrack = activeTrack(),
+            sourceCardId = sourceCardId,
+            targetCardId = targetCardId,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun deleteCard(cardId: String): CoreResult<Unit> {
+        val result = cardManager.deleteCard(
+            activeTrack = activeTrack(),
+            cardId = cardId,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun addPhotoToCard(
+        cardId: String,
+        uri: String,
+        setAsCover: Boolean = true,
+    ): CoreResult<Card> {
+        val result = cardManager.addPhotoToCard(
+            activeTrack = activeTrack(),
+            cardId = cardId,
+            uri = uri,
+            setAsCover = setAsCover,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun setCoverPhoto(cardId: String, photoId: String): CoreResult<Card> {
+        val result = cardManager.setCoverPhoto(
+            activeTrack = activeTrack(),
+            cardId = cardId,
+            photoId = photoId,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun removePhotoFromCard(cardId: String, photoId: String): CoreResult<Card> {
+        val result = cardManager.removePhotoFromCard(
+            activeTrack = activeTrack(),
+            cardId = cardId,
+            photoId = photoId,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun nextReviewPhoto(cardId: String): CoreResult<CardPhoto?> =
+        cardManager.nextReviewPhoto(activeTrack = activeTrack(), cardId = cardId)
+
+    fun trips(): List<Trip> = cardManager.trips(activeTrackId = activeTrack()?.id)
+
+    fun activeTrip(): Trip? = cardManager.activeTrip(activeTrackId = activeTrack()?.id)
+
+    fun createTrip(
+        name: String,
+        startDate: String,
+        endDate: String? = null,
+        activate: Boolean = true,
+    ): CoreResult<Trip> {
+        val result = cardManager.createTrip(
+            activeTrack = activeTrack(),
+            name = name,
+            startDate = startDate,
+            endDate = endDate,
+            activate = activate,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun setTripActive(tripId: String, active: Boolean): CoreResult<Trip> {
+        val result = cardManager.setTripActive(
+            activeTrack = activeTrack(),
+            tripId = tripId,
+            active = active,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun deleteTrip(tripId: String): CoreResult<Unit> {
+        val result = cardManager.deleteTrip(
+            activeTrack = activeTrack(),
+            tripId = tripId,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun topics(): List<Topic> = cardManager.topics()
+
+    fun createTopic(name: String): CoreResult<Topic> = cardManager.createTopic(name)
+
+    fun dueReviewCards(): List<Card> = cardManager.dueReviewCards(activeTrackId = activeTrack()?.id)
+
+    fun reviewEligibleCards(): List<Card> = cardManager.reviewEligibleCards(activeTrackId = activeTrack()?.id)
+
+    fun minigameEligibleCards(): List<Card> = cardManager.minigameEligibleCards(activeTrackId = activeTrack()?.id)
+
+    fun momentEligibleCards(publicOnly: Boolean = false): List<Card> =
+        cardManager.momentEligibleCards(activeTrackId = activeTrack()?.id, publicOnly = publicOnly)
+
+    fun card(cardId: String): Card? = cardManager.card(cardId = cardId, activeTrackId = activeTrack()?.id)
+
+    fun collection(filter: CollectionFilter = CollectionFilter()): List<Card> =
+        cardManager.collection(activeTrackId = activeTrack()?.id, filter = filter)
+
+    fun savedCardCount(): Int = cardManager.savedCardCount(activeTrackId = activeTrack()?.id)
+
+    internal fun applyCardSchedule(cardId: String, schedule: CardSchedule): CoreResult<Card> {
+        val result = cardManager.applyCardSchedule(
+            activeTrackId = activeTrack()?.id,
+            cardId = cardId,
+            schedule = schedule,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
     internal fun addStateListener(listener: (WordwayUiState) -> Unit): () -> Unit {
         stateListeners.add(listener)
         return { stateListeners.remove(listener) }
@@ -374,6 +644,10 @@ class WordwayCore(
             .executeAsList()
             .map { it.toDomain() }
 
+        val activeTrackId = activeTrack?.id
+        val activeTrip = cardManager.activeTrip(activeTrackId)
+        val savedCardCount = cardManager.savedCardCount(activeTrackId)
+
         return WordwayUiState(
             learner = learner,
             tracks = tracks,
@@ -381,6 +655,8 @@ class WordwayCore(
             activeConsents = activeConsents,
             recommendedProcessingMode = learner.recommendedProcessingMode,
             modelPacks = modelPacks,
+            activeTrip = activeTrip,
+            savedCardCount = savedCardCount,
         )
     }
 

@@ -1,5 +1,6 @@
 package com.wordway.shared.core
 
+import com.wordway.shared.core.cards.Trip
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -184,6 +185,8 @@ data class WordwayUiState(
     val recommendedProcessingMode: ProcessingMode,
     val modelPacks: List<ModelPack> = emptyList(),
     val lastError: CoreError? = null,
+    val activeTrip: Trip? = null,
+    val savedCardCount: Int = 0,
 ) {
     val isCloudConsentActive: Boolean
         get() = ConsentType.CLOUD_PROCESSING in activeConsents
