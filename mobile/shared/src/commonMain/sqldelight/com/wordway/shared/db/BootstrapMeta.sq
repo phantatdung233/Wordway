@@ -1,0 +1,13 @@
+CREATE TABLE bootstrap_meta (
+    meta_key TEXT NOT NULL PRIMARY KEY,
+    meta_value TEXT NOT NULL
+);
+
+upsertMeta:
+INSERT OR REPLACE INTO bootstrap_meta (meta_key, meta_value)
+VALUES (?, ?);
+
+selectMetaByKey:
+SELECT meta_value
+FROM bootstrap_meta
+WHERE meta_key = ?;
