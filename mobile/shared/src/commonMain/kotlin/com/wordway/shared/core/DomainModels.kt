@@ -1,5 +1,7 @@
 package com.wordway.shared.core
 
+import com.wordway.shared.contracts.TargetLanguageCode
+import com.wordway.shared.core.cards.Trip
 import com.wordway.shared.core.engine.EngineFailure
 import com.wordway.shared.core.engine.QueuedAsk
 import kotlinx.serialization.Serializable
@@ -174,6 +176,16 @@ sealed interface CoreError {
     data class QueuedAskNotFound(val askId: String) : CoreError
     data class AskNotFound(val askId: String) : CoreError
     data class EngineRequestFailed(val failure: EngineFailure) : CoreError
+    data class TrackLanguageMismatch(
+        val activeTrackLanguage: TargetLanguage,
+        val candidateLanguage: TargetLanguageCode,
+    ) : CoreError
+    data class CardNotFound(val cardId: String) : CoreError
+    data class PhotoNotFound(val cardId: String, val photoId: String) : CoreError
+    data class TripNotFound(val tripId: String) : CoreError
+    data class InvalidCardInput(val reason: String) : CoreError
+    data class InvalidTrip(val reason: String) : CoreError
+    data class InvalidTopic(val reason: String) : CoreError
 }
 
 sealed interface CoreResult<out T> {
@@ -195,6 +207,8 @@ data class WordwayUiState(
     val modelPacks: List<ModelPack> = emptyList(),
     val queuedAsks: List<QueuedAsk> = emptyList(),
     val lastError: CoreError? = null,
+    val activeTrip: Trip? = null,
+    val savedCardCount: Int = 0,
 ) {
     val isCloudConsentActive: Boolean
         get() = ConsentType.CLOUD_PROCESSING in activeConsents
