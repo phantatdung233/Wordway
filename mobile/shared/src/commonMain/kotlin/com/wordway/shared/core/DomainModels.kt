@@ -1,6 +1,9 @@
 package com.wordway.shared.core
 
+import com.wordway.shared.contracts.TargetLanguageCode
 import com.wordway.shared.core.cards.Trip
+import com.wordway.shared.core.engine.EngineFailure
+import com.wordway.shared.core.engine.QueuedAsk
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -165,6 +168,24 @@ sealed interface CoreError {
     data class TrackNotFound(val trackId: String) : CoreError
     data class InvalidDailyReviewCap(val dailyReviewCap: Int) : CoreError
     data class InvalidModelPack(val reason: String) : CoreError
+    data object NoActiveTrack : CoreError
+    data object EngineNotConfigured : CoreError
+    data class InvalidAsk(val reason: String) : CoreError
+    data class InvalidPronunciationAttempt(val reason: String) : CoreError
+    data class QueuedAskLimitReached(val maxQueuedAsks: Int = 10) : CoreError
+    data class QueuedAskNotFound(val askId: String) : CoreError
+    data class AskNotFound(val askId: String) : CoreError
+    data class EngineRequestFailed(val failure: EngineFailure) : CoreError
+    data class TrackLanguageMismatch(
+        val activeTrackLanguage: TargetLanguage,
+        val candidateLanguage: TargetLanguageCode,
+    ) : CoreError
+    data class CardNotFound(val cardId: String) : CoreError
+    data class PhotoNotFound(val cardId: String, val photoId: String) : CoreError
+    data class TripNotFound(val tripId: String) : CoreError
+    data class InvalidCardInput(val reason: String) : CoreError
+    data class InvalidTrip(val reason: String) : CoreError
+    data class InvalidTopic(val reason: String) : CoreError
 }
 
 sealed interface CoreResult<out T> {
@@ -184,6 +205,7 @@ data class WordwayUiState(
     val activeConsents: Set<ConsentType>,
     val recommendedProcessingMode: ProcessingMode,
     val modelPacks: List<ModelPack> = emptyList(),
+    val queuedAsks: List<QueuedAsk> = emptyList(),
     val lastError: CoreError? = null,
     val activeTrip: Trip? = null,
     val savedCardCount: Int = 0,
@@ -196,4 +218,7 @@ data class WordwayUiState(
 
     val deviceTier: DeviceTier?
         get() = learner.deviceTier
+
+    val queuedAskCount: Int
+        get() = queuedAsks.size
 }

@@ -5,18 +5,11 @@ import com.wordway.shared.contracts.CardExample
 import com.wordway.shared.contracts.Difficulty
 import com.wordway.shared.contracts.Mastery
 import com.wordway.shared.contracts.PartOfSpeech
-import com.wordway.shared.core.CardNotFound
 import com.wordway.shared.core.Clock
+import com.wordway.shared.core.CoreError
 import com.wordway.shared.core.CoreResult
 import com.wordway.shared.core.IdGenerator
-import com.wordway.shared.core.InvalidCardInput
-import com.wordway.shared.core.InvalidTopic
-import com.wordway.shared.core.InvalidTrip
-import com.wordway.shared.core.NoActiveTrack
-import com.wordway.shared.core.PhotoNotFound
 import com.wordway.shared.core.Track
-import com.wordway.shared.core.TrackLanguageMismatch
-import com.wordway.shared.core.TripNotFound
 import com.wordway.shared.db.Card_photos
 import com.wordway.shared.db.Cards
 import com.wordway.shared.db.Topics
@@ -44,10 +37,10 @@ internal class CardManager(
         sourceSender: String?,
         resolution: DuplicateResolution,
     ): CoreResult<SaveCardOutcome> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         if (candidate.targetLanguage.name != track.targetLanguage.name) {
             return CoreResult.Failure(
-                TrackLanguageMismatch(
+                CoreError.TrackLanguageMismatch(
                     activeTrackLanguage = track.targetLanguage,
                     candidateLanguage = candidate.targetLanguage,
                 ),
@@ -55,7 +48,7 @@ internal class CardManager(
         }
         val normalizedPhotoUri = normalizeOptionalUri(photoUri)
             ?: if (photoUri != null) {
-                return CoreResult.Failure(InvalidCardInput("Photo uri must not be blank"))
+                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
             } else {
                 null
             }
@@ -66,7 +59,7 @@ internal class CardManager(
 
         val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(candidate.canonicalTerm)
         if (canonicalTerm.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("canonical_term must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("canonical_term must not be blank"))
         }
 
         return saveCompleteCardWithDeduplication(
@@ -94,7 +87,7 @@ internal class CardManager(
         photoUri: String?,
         tripId: String?,
     ): CoreResult<AutoSaveOutcome> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         if (!autoSaveEnabled) {
             return CoreResult.Success(
                 AutoSaveOutcome.ManualConfirmationRequired(
@@ -123,7 +116,7 @@ internal class CardManager(
         val single = candidates.single()
         if (single.targetLanguage.name != track.targetLanguage.name) {
             return CoreResult.Failure(
-                TrackLanguageMismatch(
+                CoreError.TrackLanguageMismatch(
                     activeTrackLanguage = track.targetLanguage,
                     candidateLanguage = single.targetLanguage,
                 ),
@@ -131,7 +124,7 @@ internal class CardManager(
         }
         val normalizedPhotoUri = normalizeOptionalUri(photoUri)
             ?: if (photoUri != null) {
-                return CoreResult.Failure(InvalidCardInput("Photo uri must not be blank"))
+                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
             } else {
                 null
             }
@@ -141,7 +134,7 @@ internal class CardManager(
         }
         val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(single.canonicalTerm)
         if (canonicalTerm.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("canonical_term must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("canonical_term must not be blank"))
         }
 
         val collisions = database.cardsQueries
@@ -186,18 +179,18 @@ internal class CardManager(
         input: ManualCardInput,
         resolution: DuplicateResolution,
     ): CoreResult<SaveCardOutcome> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         val trimmedTerm = input.term.trim()
         if (trimmedTerm.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("ManualCard term must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("ManualCard term must not be blank"))
         }
         val trimmedSense = input.sense.trim()
         if (trimmedSense.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("ManualCard sense must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("ManualCard sense must not be blank"))
         }
         val normalizedPhotoUri = normalizeOptionalUri(input.photoUri)
             ?: if (input.photoUri != null) {
-                return CoreResult.Failure(InvalidCardInput("Photo uri must not be blank"))
+                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
             } else {
                 null
             }
@@ -207,7 +200,7 @@ internal class CardManager(
         }
         val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(trimmedTerm)
         if (canonicalTerm.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("ManualCard canonical_term must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("ManualCard canonical_term must not be blank"))
         }
 
         return saveCompleteCardWithDeduplication(
@@ -232,14 +225,14 @@ internal class CardManager(
         activeTrack: Track?,
         input: IncompleteCardInput,
     ): CoreResult<Card> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         val trimmedTerm = input.term.trim()
         if (trimmedTerm.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("IncompleteCard term must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("IncompleteCard term must not be blank"))
         }
         val normalizedPhotoUri = normalizeOptionalUri(input.photoUri)
             ?: if (input.photoUri != null) {
-                return CoreResult.Failure(InvalidCardInput("Photo uri must not be blank"))
+                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
             } else {
                 null
             }
@@ -249,7 +242,7 @@ internal class CardManager(
         }
         val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(trimmedTerm)
         if (canonicalTerm.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("IncompleteCard canonical_term must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("IncompleteCard canonical_term must not be blank"))
         }
 
         val created = insertNewCard(
@@ -278,25 +271,25 @@ internal class CardManager(
         photoUri: String?,
         collisionResolution: EditCollisionResolution,
     ): CoreResult<EditCardOutcome> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         if (candidate.targetLanguage.name != track.targetLanguage.name) {
             return CoreResult.Failure(
-                TrackLanguageMismatch(
+                CoreError.TrackLanguageMismatch(
                     activeTrackLanguage = track.targetLanguage,
                     candidateLanguage = candidate.targetLanguage,
                 ),
             )
         }
-        val existing = card(cardId, track.id) ?: return CoreResult.Failure(CardNotFound(cardId))
+        val existing = card(cardId, track.id) ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
         val normalizedPhotoUri = normalizeOptionalUri(photoUri)
             ?: if (photoUri != null) {
-                return CoreResult.Failure(InvalidCardInput("Photo uri must not be blank"))
+                return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
             } else {
                 null
             }
         val canonicalTerm = TermNormalizer.normalizeCanonicalTerm(candidate.canonicalTerm)
         if (canonicalTerm.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("canonical_term must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("canonical_term must not be blank"))
         }
 
         val collisions = findCollidingCompleteCards(
@@ -330,9 +323,9 @@ internal class CardManager(
                 is EditCollisionResolution.ConfirmMerge -> {
                     val target = collisions.firstOrNull { it.id == collisionResolution.targetCardId }
                         ?: card(collisionResolution.targetCardId, track.id)
-                        ?: return CoreResult.Failure(CardNotFound(collisionResolution.targetCardId))
+                        ?: return CoreResult.Failure(CoreError.CardNotFound(collisionResolution.targetCardId))
                     if (target.id == cardId) {
-                        return CoreResult.Failure(InvalidCardInput("Cannot merge a card into itself"))
+                        return CoreResult.Failure(CoreError.InvalidCardInput("Cannot merge a card into itself"))
                     }
                     if (normalizedPhotoUri != null) {
                         attachPhotoToCardTx(track.id, cardId, normalizedPhotoUri, setAsCover = false)
@@ -406,13 +399,13 @@ internal class CardManager(
         edit: CardEdit,
         collisionResolution: EditCollisionResolution,
     ): CoreResult<EditCardOutcome> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
-        val existing = card(cardId, track.id) ?: return CoreResult.Failure(CardNotFound(cardId))
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
+        val existing = card(cardId, track.id) ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
 
         val nextTerm = if (edit.term != null) {
             val trimmed = edit.term.trim()
             if (trimmed.isEmpty()) {
-                return CoreResult.Failure(InvalidCardInput("Card term must not be blank"))
+                return CoreResult.Failure(CoreError.InvalidCardInput("Card term must not be blank"))
             }
             trimmed
         } else {
@@ -421,7 +414,7 @@ internal class CardManager(
         val nextCanonicalTerm = if (edit.term != null) {
             val normalized = TermNormalizer.normalizeCanonicalTerm(nextTerm)
             if (normalized.isEmpty()) {
-                return CoreResult.Failure(InvalidCardInput("Card canonical_term must not be blank"))
+                return CoreResult.Failure(CoreError.InvalidCardInput("Card canonical_term must not be blank"))
             }
             normalized
         } else {
@@ -431,7 +424,7 @@ internal class CardManager(
         val nextSense = if (edit.sense != null) {
             val trimmed = edit.sense.trim()
             if (trimmed.isEmpty()) {
-                return CoreResult.Failure(InvalidCardInput("Card sense must not be blank"))
+                return CoreResult.Failure(CoreError.InvalidCardInput("Card sense must not be blank"))
             }
             trimmed
         } else {
@@ -439,14 +432,14 @@ internal class CardManager(
         }
 
         if (!edit.clearTopic && edit.topicName != null && edit.topicName.trim().isEmpty()) {
-            return CoreResult.Failure(InvalidTopic("Topic name must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidTopic("Topic name must not be blank"))
         }
 
         val nextTripId = when {
             edit.clearTrip -> null
             edit.tripId != null -> {
                 database.tripsQueries.selectTripById(edit.tripId, track.id).executeAsOneOrNull()
-                    ?: return CoreResult.Failure(TripNotFound(edit.tripId))
+                    ?: return CoreResult.Failure(CoreError.TripNotFound(edit.tripId))
                 edit.tripId
             }
             else -> existing.tripId
@@ -508,10 +501,10 @@ internal class CardManager(
                     is EditCollisionResolution.ConfirmMerge -> {
                         val targetId = collisionResolution.targetCardId
                         if (targetId == cardId) {
-                            return CoreResult.Failure(InvalidCardInput("Cannot merge a card into itself"))
+                            return CoreResult.Failure(CoreError.InvalidCardInput("Cannot merge a card into itself"))
                         }
                         database.cardsQueries.selectCardByIdAndTrack(targetId, track.id).executeAsOneOrNull()
-                            ?: return CoreResult.Failure(CardNotFound(targetId))
+                            ?: return CoreResult.Failure(CoreError.CardNotFound(targetId))
                         val merged = mergeCardsTx(
                             trackId = track.id,
                             sourceCardId = cardId,
@@ -593,14 +586,14 @@ internal class CardManager(
         sourceCardId: String,
         targetCardId: String,
     ): CoreResult<Card> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         if (sourceCardId == targetCardId) {
-            return CoreResult.Failure(InvalidCardInput("Cannot merge a card into itself"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("Cannot merge a card into itself"))
         }
         database.cardsQueries.selectCardByIdAndTrack(sourceCardId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CardNotFound(sourceCardId))
+            ?: return CoreResult.Failure(CoreError.CardNotFound(sourceCardId))
         database.cardsQueries.selectCardByIdAndTrack(targetCardId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CardNotFound(targetCardId))
+            ?: return CoreResult.Failure(CoreError.CardNotFound(targetCardId))
         return CoreResult.Success(mergeCardsTx(track.id, sourceCardId, targetCardId))
     }
 
@@ -608,9 +601,9 @@ internal class CardManager(
         activeTrack: Track?,
         cardId: String,
     ): CoreResult<Unit> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         database.cardsQueries.selectCardByIdAndTrack(cardId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CardNotFound(cardId))
+            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
         database.cardsQueries.deleteCardById(id = cardId, track_id = track.id)
         return CoreResult.Success(Unit)
     }
@@ -621,13 +614,13 @@ internal class CardManager(
         uri: String,
         setAsCover: Boolean,
     ): CoreResult<Card> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         val trimmedUri = uri.trim()
         if (trimmedUri.isEmpty()) {
-            return CoreResult.Failure(InvalidCardInput("Photo uri must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidCardInput("Photo uri must not be blank"))
         }
         database.cardsQueries.selectCardByIdAndTrack(cardId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CardNotFound(cardId))
+            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
         attachPhotoToCardTx(
             trackId = track.id,
             cardId = cardId,
@@ -642,11 +635,11 @@ internal class CardManager(
         cardId: String,
         photoId: String,
     ): CoreResult<Card> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         database.cardsQueries.selectCardByIdAndTrack(cardId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CardNotFound(cardId))
+            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
         database.cardPhotosQueries.selectPhotoByIdAndCardId(photoId, cardId).executeAsOneOrNull()
-            ?: return CoreResult.Failure(PhotoNotFound(cardId = cardId, photoId = photoId))
+            ?: return CoreResult.Failure(CoreError.PhotoNotFound(cardId = cardId, photoId = photoId))
 
         database.transaction {
             database.cardPhotosQueries.clearCoverForCard(cardId)
@@ -665,13 +658,13 @@ internal class CardManager(
         cardId: String,
         photoId: String,
     ): CoreResult<Card> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         database.cardsQueries.selectCardByIdAndTrack(cardId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CardNotFound(cardId))
+            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
         val target = database.cardPhotosQueries
             .selectPhotoByIdAndCardId(photoId, cardId)
             .executeAsOneOrNull()
-            ?: return CoreResult.Failure(PhotoNotFound(cardId = cardId, photoId = photoId))
+            ?: return CoreResult.Failure(CoreError.PhotoNotFound(cardId = cardId, photoId = photoId))
 
         database.transaction {
             database.cardPhotosQueries.deletePhotoById(id = photoId, card_id = cardId)
@@ -696,9 +689,9 @@ internal class CardManager(
         activeTrack: Track?,
         cardId: String,
     ): CoreResult<CardPhoto?> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         database.cardsQueries.selectCardByIdAndTrack(cardId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CardNotFound(cardId))
+            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
 
         val selected = database.cardPhotosQueries
             .selectNextReviewPhotoByCardId(cardId)
@@ -825,7 +818,7 @@ internal class CardManager(
                 database.cardsQueries
                     .selectCardByIdAndTrack(resolution.existingCardId, trackId)
                     .executeAsOneOrNull()
-                    ?: return CoreResult.Failure(CardNotFound(resolution.existingCardId))
+                    ?: return CoreResult.Failure(CoreError.CardNotFound(resolution.existingCardId))
                 val addedPhoto = attachPhotoToCardTx(
                     trackId = trackId,
                     cardId = resolution.existingCardId,
@@ -997,22 +990,22 @@ internal class CardManager(
         endDate: String?,
         activate: Boolean,
     ): CoreResult<Trip> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) {
-            return CoreResult.Failure(InvalidTrip("Trip name must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidTrip("Trip name must not be blank"))
         }
         val trimmedStart = startDate.trim()
         if (!LocalDateCodec.isValidIsoDate(trimmedStart)) {
-            return CoreResult.Failure(InvalidTrip("Invalid startDate: $startDate"))
+            return CoreResult.Failure(CoreError.InvalidTrip("Invalid startDate: $startDate"))
         }
         val trimmedEnd = endDate?.trim()
         if (trimmedEnd != null) {
             if (!LocalDateCodec.isValidIsoDate(trimmedEnd)) {
-                return CoreResult.Failure(InvalidTrip("Invalid endDate: $endDate"))
+                return CoreResult.Failure(CoreError.InvalidTrip("Invalid endDate: $endDate"))
             }
             if (trimmedEnd < trimmedStart) {
-                return CoreResult.Failure(InvalidTrip("endDate ($trimmedEnd) must be >= startDate ($trimmedStart)"))
+                return CoreResult.Failure(CoreError.InvalidTrip("endDate ($trimmedEnd) must be >= startDate ($trimmedStart)"))
             }
         }
 
@@ -1041,9 +1034,9 @@ internal class CardManager(
         tripId: String,
         active: Boolean,
     ): CoreResult<Trip> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         database.tripsQueries.selectTripById(tripId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(TripNotFound(tripId))
+            ?: return CoreResult.Failure(CoreError.TripNotFound(tripId))
 
         database.transaction {
             if (active) {
@@ -1065,9 +1058,9 @@ internal class CardManager(
         activeTrack: Track?,
         tripId: String,
     ): CoreResult<Unit> {
-        val track = activeTrack ?: return CoreResult.Failure(NoActiveTrack)
+        val track = activeTrack ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         database.tripsQueries.selectTripById(tripId, track.id).executeAsOneOrNull()
-            ?: return CoreResult.Failure(TripNotFound(tripId))
+            ?: return CoreResult.Failure(CoreError.TripNotFound(tripId))
         database.tripsQueries.deleteTripById(id = tripId, track_id = track.id)
         return CoreResult.Success(Unit)
     }
@@ -1078,7 +1071,7 @@ internal class CardManager(
     fun createTopic(name: String): CoreResult<Topic> {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) {
-            return CoreResult.Failure(InvalidTopic("Topic name must not be blank"))
+            return CoreResult.Failure(CoreError.InvalidTopic("Topic name must not be blank"))
         }
         val topicId = ensureTopicId(trimmed)
         val topic = requireNotNull(database.topicsQueries.selectTopicById(topicId).executeAsOneOrNull())
@@ -1090,9 +1083,9 @@ internal class CardManager(
         cardId: String,
         schedule: CardSchedule,
     ): CoreResult<Card> {
-        val trackId = activeTrackId ?: return CoreResult.Failure(NoActiveTrack)
+        val trackId = activeTrackId ?: return CoreResult.Failure(CoreError.NoActiveTrack)
         database.cardsQueries.selectCardByIdAndTrack(cardId, trackId).executeAsOneOrNull()
-            ?: return CoreResult.Failure(CardNotFound(cardId))
+            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
         database.cardsQueries.updateCardSchedule(
             stability = schedule.stability,
             difficulty_fsrs = schedule.difficultyFsrs,
@@ -1179,7 +1172,7 @@ internal class CardManager(
     private fun resolveTripIdForSave(trackId: String, explicitTripId: String?): CoreResult<String?> {
         if (explicitTripId != null) {
             val trip = database.tripsQueries.selectTripById(explicitTripId, trackId).executeAsOneOrNull()
-                ?: return CoreResult.Failure(TripNotFound(explicitTripId))
+                ?: return CoreResult.Failure(CoreError.TripNotFound(explicitTripId))
             return CoreResult.Success(trip.id)
         }
         val activeTrip = database.tripsQueries.selectActiveTripByTrack(trackId).executeAsOneOrNull()

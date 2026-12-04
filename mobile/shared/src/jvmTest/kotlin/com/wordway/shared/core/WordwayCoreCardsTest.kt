@@ -65,7 +65,7 @@ class WordwayCoreCardsTest {
 
             // Saving without an active Track fails cleanly.
             val noTrack = core.saveCardCandidate(cupCandidate(), photoUri = "file:///photos/cup-1.jpg")
-            assertEquals(CoreResult.Failure(NoActiveTrack), noTrack)
+            assertEquals(CoreResult.Failure(CoreError.NoActiveTrack), noTrack)
 
             val enTrack = core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
             val jaTrack = core.createTrack(TargetLanguage.JA, Level.A1, activate = false).getOrThrow()
@@ -75,7 +75,7 @@ class WordwayCoreCardsTest {
                 cupCandidate(term = "カップ", canonicalTerm = "カップ", targetLanguage = TargetLanguageCode.JA),
             )
             assertEquals(
-                CoreResult.Failure(TrackLanguageMismatch(TargetLanguage.EN, TargetLanguageCode.JA)),
+                CoreResult.Failure(CoreError.TrackLanguageMismatch(TargetLanguage.EN, TargetLanguageCode.JA)),
                 wrongLang,
             )
 
@@ -1027,10 +1027,10 @@ class WordwayCoreCardsTest {
 
             // Cross-track guards: switching to JA prevents editing/deleting/photo-rotating EN's card or using EN's trip.
             core.switchActiveTrack(jaTrack.id).getOrThrow()
-            assertEquals(CoreResult.Failure(CardNotFound(momentCard.id)), core.deleteCard(momentCard.id))
-            assertEquals(CoreResult.Failure(CardNotFound(momentCard.id)), core.nextReviewPhoto(momentCard.id))
+            assertEquals(CoreResult.Failure(CoreError.CardNotFound(momentCard.id)), core.deleteCard(momentCard.id))
+            assertEquals(CoreResult.Failure(CoreError.CardNotFound(momentCard.id)), core.nextReviewPhoto(momentCard.id))
             assertEquals(
-                CoreResult.Failure(TripNotFound(trip.id)),
+                CoreResult.Failure(CoreError.TripNotFound(trip.id)),
                 core.saveCardCandidate(
                     candidate = cupCandidate(
                         term = "波",
