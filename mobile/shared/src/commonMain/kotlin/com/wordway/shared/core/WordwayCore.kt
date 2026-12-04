@@ -1,7 +1,10 @@
 package com.wordway.shared.core
 
 import app.cash.sqldelight.db.SqlDriver
+import com.wordway.shared.contracts.Band
 import com.wordway.shared.contracts.CardCandidate
+import com.wordway.shared.contracts.PronunciationAssessment
+import com.wordway.shared.contracts.RecallSource
 import com.wordway.shared.core.cards.AutoSaveOutcome
 import com.wordway.shared.core.cards.Card
 import com.wordway.shared.core.cards.CardEdit
@@ -26,6 +29,11 @@ import com.wordway.shared.core.engine.Engine
 import com.wordway.shared.core.engine.PronunciationAssessmentContract
 import com.wordway.shared.core.engine.QueuedAsk
 import com.wordway.shared.core.engine.StoredResponse
+import com.wordway.shared.core.review.PronunciationAttemptOutcome
+import com.wordway.shared.core.review.PronunciationAttemptRecord
+import com.wordway.shared.core.review.RecallOutcome
+import com.wordway.shared.core.review.RecallRecord
+import com.wordway.shared.core.review.ReviewScheduler
 import com.wordway.shared.db.Consents
 import com.wordway.shared.db.Learner_profile
 import com.wordway.shared.db.Model_packs
@@ -60,6 +68,12 @@ class WordwayCore(
     private val learnerId: String
     private val cardManager: CardManager = CardManager(
         database = database,
+        clock = clock,
+        idGenerator = idGenerator,
+    )
+    private val reviewScheduler: ReviewScheduler = ReviewScheduler(
+        database = database,
+        cardManager = cardManager,
         clock = clock,
         idGenerator = idGenerator,
     )
@@ -613,6 +627,51 @@ class WordwayCore(
 
     fun savedCardCount(): Int = cardManager.savedCardCount(activeTrackId = activeTrack()?.id)
 
+    fun reviewQueue(limit: Int? = null): List<Card> =
+        reviewScheduler.reviewQueue(activeTrack = activeTrack(), limit = limit)
+
+    fun recordRecall(
+        cardId: String,
+        source: RecallSource,
+        passed: Boolean,
+    ): CoreResult<RecallOutcome> {
+        val result = reviewScheduler.recordRecall(
+            activeTrack = activeTrack(),
+            cardId = cardId,
+            source = source,
+            passed = passed,
+        )
+        if (result is CoreResult.Success) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun recallsForCard(cardId: String): List<RecallRecord> =
+        reviewScheduler.recallsForCard(activeTrackId = activeTrack()?.id, cardId = cardId)
+
+    fun recordPronunciationAttempt(
+        cardId: String,
+        band: Band,
+        assessment: PronunciationAssessment? = null,
+        audioUri: String? = null,
+    ): CoreResult<PronunciationAttemptOutcome> {
+        val result = reviewScheduler.recordPronunciationAttempt(
+            activeTrack = activeTrack(),
+            cardId = cardId,
+            band = band,
+            assessment = assessment,
+            audioUri = audioUri,
+        )
+        if (result is CoreResult.Success && result.value.recallOutcome != null) {
+            refreshState()
+        }
+        return result
+    }
+
+    fun pronunciationHistoryForCard(cardId: String): List<PronunciationAttemptRecord> =
+        reviewScheduler.pronunciationHistoryForCard(activeTrackId = activeTrack()?.id, cardId = cardId)
+
     internal fun applyCardSchedule(cardId: String, schedule: CardSchedule): CoreResult<Card> {
         val result = cardManager.applyCardSchedule(
             activeTrackId = activeTrack()?.id,
@@ -743,6 +802,8 @@ class WordwayCore(
         val activeTrackId = activeTrack?.id
         val activeTrip = cardManager.activeTrip(activeTrackId)
         val savedCardCount = cardManager.savedCardCount(activeTrackId)
+        val masteredCardCount = reviewScheduler.masteredCardCount(activeTrackId)
+        val dueReviewCount = reviewScheduler.reviewQueue(activeTrack = activeTrack, limit = null).size
 
         return WordwayUiState(
             learner = learner,
@@ -754,6 +815,8 @@ class WordwayCore(
             queuedAsks = queuedAsks,
             activeTrip = activeTrip,
             savedCardCount = savedCardCount,
+            masteredCardCount = masteredCardCount,
+            dueReviewCount = dueReviewCount,
         )
     }
 

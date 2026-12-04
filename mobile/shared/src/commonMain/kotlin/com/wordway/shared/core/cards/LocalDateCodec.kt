@@ -11,10 +11,33 @@ internal object LocalDateCodec {
         localDateString(clock.utcMs, clock.tzOffsetMinutes)
 
     fun localDateString(utcMs: Long, tzOffsetMinutes: Int): String {
-        val localMs = utcMs + tzOffsetMinutes.toLong() * MILLIS_PER_MINUTE
-        val epochDay = localMs.floorDiv(MILLIS_PER_DAY)
+        val epochDay = localEpochDay(utcMs, tzOffsetMinutes)
         return epochDayToIsoDate(epochDay)
     }
+
+    fun localEpochDay(clock: Clock): Long =
+        localEpochDay(clock.utcMs, clock.tzOffsetMinutes)
+
+    fun localEpochDay(utcMs: Long, tzOffsetMinutes: Int): Long {
+        val localMs = utcMs + tzOffsetMinutes.toLong() * MILLIS_PER_MINUTE
+        return localMs.floorDiv(MILLIS_PER_DAY)
+    }
+
+    fun isoDateToEpochDay(isoDate: String): Long {
+        require(isValidIsoDate(isoDate)) { "Invalid ISO date: $isoDate" }
+        val year = isoDate.substring(0, 4).toLong()
+        val month = isoDate.substring(5, 7).toLong()
+        val day = isoDate.substring(8, 10).toLong()
+        val y = if (month <= 2L) year - 1L else year
+        val era = (if (y >= 0L) y else y - 399L) / 400L
+        val yoe = y - era * 400L
+        val doy = (153L * (month + if (month > 2L) -3L else 9L) + 2L) / 5L + day - 1L
+        val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
+        return era * 146_097L + doe - 719_468L
+    }
+
+    fun addDays(isoDate: String, days: Int): String =
+        epochDayToIsoDate(isoDateToEpochDay(isoDate) + days.toLong())
 
     fun isValidIsoDate(value: String): Boolean {
         if (!ISO_DATE_REGEX.matches(value)) return false

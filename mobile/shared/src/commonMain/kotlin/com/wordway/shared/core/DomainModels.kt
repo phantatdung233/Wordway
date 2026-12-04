@@ -186,6 +186,8 @@ sealed interface CoreError {
     data class InvalidCardInput(val reason: String) : CoreError
     data class InvalidTrip(val reason: String) : CoreError
     data class InvalidTopic(val reason: String) : CoreError
+    data class IncompleteCardNotEligible(val cardId: String) : CoreError
+    data class InvalidRecall(val reason: String) : CoreError
 }
 
 sealed interface CoreResult<out T> {
@@ -209,6 +211,8 @@ data class WordwayUiState(
     val lastError: CoreError? = null,
     val activeTrip: Trip? = null,
     val savedCardCount: Int = 0,
+    val masteredCardCount: Int = 0,
+    val dueReviewCount: Int = 0,
 ) {
     val isCloudConsentActive: Boolean
         get() = ConsentType.CLOUD_PROCESSING in activeConsents
