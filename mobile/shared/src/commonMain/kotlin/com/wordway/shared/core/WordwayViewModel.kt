@@ -1,9 +1,17 @@
 package com.wordway.shared.core
 
+import com.wordway.shared.contracts.Band
+import com.wordway.shared.contracts.PronunciationAssessment
+import com.wordway.shared.contracts.RecallSource
+import com.wordway.shared.core.cards.Card
 import com.wordway.shared.core.engine.AskRecord
 import com.wordway.shared.core.engine.AskSubmissionOutcome
 import com.wordway.shared.core.engine.DrainQueuedAsksResult
 import com.wordway.shared.core.engine.PronunciationAssessmentContract
+import com.wordway.shared.core.review.PronunciationAttemptOutcome
+import com.wordway.shared.core.review.PronunciationAttemptRecord
+import com.wordway.shared.core.review.RecallOutcome
+import com.wordway.shared.core.review.RecallRecord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,6 +96,35 @@ class WordwayViewModel(
     fun dismissError() {
         _uiState.value = _uiState.value.copy(lastError = null)
     }
+
+    fun reviewQueue(limit: Int? = null): List<Card> = core.reviewQueue(limit)
+
+    fun recordRecall(
+        cardId: String,
+        source: RecallSource,
+        passed: Boolean,
+    ): CoreResult<RecallOutcome> = core.recordRecall(
+        cardId = cardId,
+        source = source,
+        passed = passed,
+    ).also { result -> applyResult(result) }
+
+    fun recordPronunciationAttempt(
+        cardId: String,
+        band: Band,
+        assessment: PronunciationAssessment? = null,
+        audioUri: String? = null,
+    ): CoreResult<PronunciationAttemptOutcome> = core.recordPronunciationAttempt(
+        cardId = cardId,
+        band = band,
+        assessment = assessment,
+        audioUri = audioUri,
+    ).also { result -> applyResult(result) }
+
+    fun recallsForCard(cardId: String): List<RecallRecord> = core.recallsForCard(cardId)
+
+    fun pronunciationHistoryForCard(cardId: String): List<PronunciationAttemptRecord> =
+        core.pronunciationHistoryForCard(cardId)
 
     suspend fun submitAsk(
         questionText: String? = null,

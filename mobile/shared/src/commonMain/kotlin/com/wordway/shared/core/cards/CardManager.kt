@@ -770,6 +770,14 @@ internal class CardManager(
                 card_id = targetCardId,
                 card_id_ = sourceCardId,
             )
+            database.recallsQueries.reassignRecallsToCard(
+                card_id = targetCardId,
+                card_id_ = sourceCardId,
+            )
+            database.pronunciationAttemptsQueries.reassignPronunciationAttemptsToCard(
+                card_id = targetCardId,
+                card_id_ = sourceCardId,
+            )
             val remainingPhotos = database.cardPhotosQueries.selectPhotosByCardId(targetCardId).executeAsList()
             if (remainingPhotos.isNotEmpty() && remainingPhotos.none { it.is_cover != 0L }) {
                 val newest = database.cardPhotosQueries.selectNewestPhotoByCardId(targetCardId).executeAsOneOrNull()
