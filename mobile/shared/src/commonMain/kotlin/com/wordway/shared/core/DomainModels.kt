@@ -1,5 +1,7 @@
 package com.wordway.shared.core
 
+import com.wordway.shared.core.engine.EngineFailure
+import com.wordway.shared.core.engine.QueuedAsk
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -164,6 +166,14 @@ sealed interface CoreError {
     data class TrackNotFound(val trackId: String) : CoreError
     data class InvalidDailyReviewCap(val dailyReviewCap: Int) : CoreError
     data class InvalidModelPack(val reason: String) : CoreError
+    data object NoActiveTrack : CoreError
+    data object EngineNotConfigured : CoreError
+    data class InvalidAsk(val reason: String) : CoreError
+    data class InvalidPronunciationAttempt(val reason: String) : CoreError
+    data class QueuedAskLimitReached(val maxQueuedAsks: Int = 10) : CoreError
+    data class QueuedAskNotFound(val askId: String) : CoreError
+    data class AskNotFound(val askId: String) : CoreError
+    data class EngineRequestFailed(val failure: EngineFailure) : CoreError
 }
 
 sealed interface CoreResult<out T> {
@@ -183,6 +193,7 @@ data class WordwayUiState(
     val activeConsents: Set<ConsentType>,
     val recommendedProcessingMode: ProcessingMode,
     val modelPacks: List<ModelPack> = emptyList(),
+    val queuedAsks: List<QueuedAsk> = emptyList(),
     val lastError: CoreError? = null,
 ) {
     val isCloudConsentActive: Boolean
@@ -193,4 +204,7 @@ data class WordwayUiState(
 
     val deviceTier: DeviceTier?
         get() = learner.deviceTier
+
+    val queuedAskCount: Int
+        get() = queuedAsks.size
 }
