@@ -12,6 +12,8 @@ import com.wordway.shared.core.review.PronunciationAttemptOutcome
 import com.wordway.shared.core.review.PronunciationAttemptRecord
 import com.wordway.shared.core.review.RecallOutcome
 import com.wordway.shared.core.review.RecallRecord
+import com.wordway.shared.core.streak.LearningDay
+import com.wordway.shared.core.streak.StreakState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -125,6 +127,10 @@ class WordwayViewModel(
 
     fun pronunciationHistoryForCard(cardId: String): List<PronunciationAttemptRecord> =
         core.pronunciationHistoryForCard(cardId)
+
+    fun streak(): StreakState = core.streak()
+
+    fun learningDays(): List<LearningDay> = core.learningDays()
 
     suspend fun submitAsk(
         questionText: String? = null,

@@ -13,6 +13,9 @@ import com.wordway.shared.core.Track
 import com.wordway.shared.core.cards.Card
 import com.wordway.shared.core.cards.CardManager
 import com.wordway.shared.core.cards.LocalDateCodec
+import com.wordway.shared.core.streak.LearningActivityType
+import com.wordway.shared.core.streak.StreakTracker
+import com.wordway.shared.core.streak.StreakTransition
 import com.wordway.shared.db.Pronunciation_attempts
 import com.wordway.shared.db.Recalls
 import com.wordway.shared.db.WordwayDatabase
@@ -20,6 +23,7 @@ import com.wordway.shared.db.WordwayDatabase
 internal class ReviewScheduler(
     private val database: WordwayDatabase,
     private val cardManager: CardManager,
+    private val streakTracker: StreakTracker,
     private val clock: Clock,
     private val idGenerator: IdGenerator,
 ) {
@@ -93,7 +97,8 @@ internal class ReviewScheduler(
         }
 
         val nowUtcMs = clock.utcMs
-        val todayLocalDay = LocalDateCodec.localDateString(clock)
+        val tzOffsetMinutes = clock.tzOffsetMinutes
+        val todayLocalDay = LocalDateCodec.localDateString(nowUtcMs, tzOffsetMinutes)
         val transition = Fsrs5Scheduler.computeNextSchedule(
             current = existingCard.schedule,
             source = source,
@@ -103,7 +108,17 @@ internal class ReviewScheduler(
         val nextSchedule = transition.nextSchedule
         val recallId = idGenerator.nextId()
 
+        var clockRollback: StreakTransition.ClockRollbackRejected? = null
         database.transaction {
+            val streakTransition = streakTracker.recordActivityInTx(
+                activityType = LearningActivityType.RECALL_RECORDED,
+                observedUtcMs = nowUtcMs,
+                tzOffsetMinutes = tzOffsetMinutes,
+            )
+            if (streakTransition is StreakTransition.ClockRollbackRejected) {
+                clockRollback = streakTransition
+                return@transaction
+            }
             persistRecallAndScheduleInTx(
                 trackId = track.id,
                 cardId = cardId,
@@ -115,6 +130,14 @@ internal class ReviewScheduler(
                 nextSchedule = nextSchedule,
                 nowUtcMs = nowUtcMs,
                 todayLocalDay = todayLocalDay,
+            )
+        }
+        clockRollback?.let { rejected ->
+            return CoreResult.Failure(
+                CoreError.ClockRollbackDetected(
+                    observedUtcMs = rejected.observedUtcMs,
+                    highWaterUtcMs = rejected.highWaterUtcMs,
+                ),
             )
         }
 
@@ -170,7 +193,8 @@ internal class ReviewScheduler(
         }
 
         val nowUtcMs = clock.utcMs
-        val todayLocalDay = LocalDateCodec.localDateString(clock)
+        val tzOffsetMinutes = clock.tzOffsetMinutes
+        val todayLocalDay = LocalDateCodec.localDateString(nowUtcMs, tzOffsetMinutes)
         val attemptId = idGenerator.nextId()
         val encodedAssessment = assessment?.let { ContractCodec.encodePronunciationAssessment(it) }
         val modelVersion = assessment?.modelVersion
@@ -221,7 +245,17 @@ internal class ReviewScheduler(
         val nextSchedule = transition.nextSchedule
         val recallId = idGenerator.nextId()
 
+        var clockRollback: StreakTransition.ClockRollbackRejected? = null
         database.transaction {
+            val streakTransition = streakTracker.recordActivityInTx(
+                activityType = LearningActivityType.RECALL_RECORDED,
+                observedUtcMs = nowUtcMs,
+                tzOffsetMinutes = tzOffsetMinutes,
+            )
+            if (streakTransition is StreakTransition.ClockRollbackRejected) {
+                clockRollback = streakTransition
+                return@transaction
+            }
             persistRecallAndScheduleInTx(
                 trackId = track.id,
                 cardId = cardId,
@@ -245,6 +279,14 @@ internal class ReviewScheduler(
                 recall_id = recallId,
                 recorded_at_utc_ms = nowUtcMs,
                 recorded_local_day = todayLocalDay,
+            )
+        }
+        clockRollback?.let { rejected ->
+            return CoreResult.Failure(
+                CoreError.ClockRollbackDetected(
+                    observedUtcMs = rejected.observedUtcMs,
+                    highWaterUtcMs = rejected.highWaterUtcMs,
+                ),
             )
         }
 

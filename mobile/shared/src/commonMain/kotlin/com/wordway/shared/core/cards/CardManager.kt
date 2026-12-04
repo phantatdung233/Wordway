@@ -10,6 +10,8 @@ import com.wordway.shared.core.CoreError
 import com.wordway.shared.core.CoreResult
 import com.wordway.shared.core.IdGenerator
 import com.wordway.shared.core.Track
+import com.wordway.shared.core.streak.LearningActivityType
+import com.wordway.shared.core.streak.StreakTracker
 import com.wordway.shared.db.Card_photos
 import com.wordway.shared.db.Cards
 import com.wordway.shared.db.Topics
@@ -22,6 +24,7 @@ internal class CardManager(
     private val database: WordwayDatabase,
     private val clock: Clock,
     private val idGenerator: IdGenerator,
+    private val streakTracker: StreakTracker,
 ) {
     private val exampleJson = Json {
         ignoreUnknownKeys = false
@@ -832,6 +835,7 @@ internal class CardManager(
                     cardId = resolution.existingCardId,
                     photoUri = photoUri,
                     setAsCover = true,
+                    recordCardSaveActivity = true,
                 )
                 val updatedCard = requireNotNull(card(resolution.existingCardId, trackId))
                 return CoreResult.Success(SaveCardOutcome.MergedIntoExisting(updatedCard, addedPhoto))
@@ -898,6 +902,7 @@ internal class CardManager(
                         cardId = exactSenseMatch.id,
                         photoUri = photoUri,
                         setAsCover = true,
+                        recordCardSaveActivity = true,
                     )
                     val updatedCard = requireNotNull(card(exactSenseMatch.id, trackId))
                     return CoreResult.Success(SaveCardOutcome.AutoMerged(updatedCard, addedPhoto))
@@ -920,8 +925,10 @@ internal class CardManager(
         cardId: String,
         photoUri: String?,
         setAsCover: Boolean,
+        recordCardSaveActivity: Boolean = false,
     ): CardPhoto? {
         val now = clock.utcMs
+        val tzOffsetMinutes = clock.tzOffsetMinutes
         var addedPhotoId: String? = null
         database.transaction {
             if (photoUri != null) {
@@ -947,6 +954,13 @@ internal class CardManager(
                 id = cardId,
                 track_id = trackId,
             )
+            if (recordCardSaveActivity) {
+                streakTracker.recordActivityInTx(
+                    activityType = LearningActivityType.CARD_SAVED,
+                    observedUtcMs = now,
+                    tzOffsetMinutes = tzOffsetMinutes,
+                )
+            }
         }
         return addedPhotoId?.let { id ->
             database.cardPhotosQueries.selectPhotoByIdAndCardId(id, cardId).executeAsOneOrNull()?.toDomain()
@@ -1128,8 +1142,9 @@ internal class CardManager(
         photoUri: String?,
     ): Card {
         val now = clock.utcMs
+        val tzOffsetMinutes = clock.tzOffsetMinutes
         val cardId = idGenerator.nextId()
-        val initialSchedule = CardSchedule.initial(LocalDateCodec.localDateString(clock))
+        val initialSchedule = CardSchedule.initial(LocalDateCodec.localDateString(now, tzOffsetMinutes))
 
         database.transaction {
             val resolvedTopicId = topicName?.trim()?.takeIf { it.isNotEmpty() }?.let { ensureTopicId(it) }
@@ -1172,6 +1187,11 @@ internal class CardManager(
                     shown_count = 0L,
                 )
             }
+            streakTracker.recordActivityInTx(
+                activityType = LearningActivityType.CARD_SAVED,
+                observedUtcMs = now,
+                tzOffsetMinutes = tzOffsetMinutes,
+            )
         }
 
         return requireNotNull(card(cardId, trackId)) { "Inserted card $cardId missing" }
