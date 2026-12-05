@@ -58,10 +58,16 @@ kotlin {
 
 android {
     namespace = "com.wordway.shared"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk =
+        libs.versions.android.compileSdk
+            .get()
+            .toInt()
 
     defaultConfig {
-        minSdk = libs.versions.android.minSdk.get().toInt()
+        minSdk =
+            libs.versions.android.minSdk
+                .get()
+                .toInt()
     }
 
     compileOptions {
@@ -82,4 +88,10 @@ skie {
     // SKIE runs during Apple framework generation on macOS with Xcode;
     // disabling on non-macOS hosts keeps Linux CI JVM checks clean.
     isEnabled.set(System.getProperty("os.name").lowercase().contains("mac"))
+}
+
+tasks.named("jvmTest") {
+    // Declare canonical cross-stack contracts as task inputs so Gradle re-runs
+    // contract tests whenever schemas, OpenAPI specs, or fixtures change without --rerun.
+    inputs.dir(rootProject.file("../contracts"))
 }
