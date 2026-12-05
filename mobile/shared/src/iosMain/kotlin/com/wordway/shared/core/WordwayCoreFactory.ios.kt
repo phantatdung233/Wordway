@@ -7,15 +7,17 @@ object WordwayIosFactory {
     fun createCore(
         databaseName: String = "wordway.db",
         engine: Engine? = null,
-    ): WordwayCore = WordwayCore(
-        driver = createNativeSqlDriver(databaseName = databaseName),
-        engine = engine,
-    )
+    ): WordwayCore =
+        WordwayCore(
+            driver = createNativeSqlDriver(databaseName = databaseName),
+            engine = engine,
+        )
 
     fun createViewModel(
         databaseName: String = "wordway.db",
         engine: Engine? = null,
-    ): WordwayViewModel = WordwayViewModel(
-        core = createCore(databaseName = databaseName, engine = engine),
-    )
+    ): WordwayViewModel =
+        WordwayViewModel(
+            core = createCore(databaseName = databaseName, engine = engine),
+        )
 }

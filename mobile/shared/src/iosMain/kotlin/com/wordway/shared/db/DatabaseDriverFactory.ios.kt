@@ -9,9 +9,10 @@ fun createNativeSqlDriver(databaseName: String = "wordway.db"): SqlDriver =
         name = databaseName,
         onConfiguration = { config ->
             config.copy(
-                extendedConfig = config.extendedConfig.copy(
-                    foreignKeyConstraints = true,
-                ),
+                extendedConfig =
+                    config.extendedConfig.copy(
+                        foreignKeyConstraints = true,
+                    ),
             )
         },
     )

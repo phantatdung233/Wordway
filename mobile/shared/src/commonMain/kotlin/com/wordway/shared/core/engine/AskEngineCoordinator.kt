@@ -63,8 +63,12 @@ internal class AskEngineCoordinator(
     )
 
     private sealed interface DispatchOutcome<out T> {
-        data class Result<T>(val result: T) : DispatchOutcome<T>
+        data class Result<T>(
+            val result: T,
+        ) : DispatchOutcome<T>
+
         data object CancelledByConsentWithdrawal : DispatchOutcome<Nothing>
+
         data object CancelledExplicitly : DispatchOutcome<Nothing>
     }
 
@@ -98,16 +102,18 @@ internal class AskEngineCoordinator(
             )
         }
 
-        val track = when (val resolved = resolveTrack(trackId)) {
-            is CoreResult.Success -> resolved.value
-            is CoreResult.Failure -> return resolved
-        }
+        val track =
+            when (val resolved = resolveTrack(trackId)) {
+                is CoreResult.Success -> resolved.value
+                is CoreResult.Failure -> return resolved
+            }
 
         if (normalizedScenario != null) {
-            val scenarioRow = database.scenarioSessionsQueries
-                .selectScenarioSessionByIdAndTrack(id = normalizedScenario, track_id = track.id)
-                .executeAsOneOrNull()
-                ?: return CoreResult.Failure(CoreError.ScenarioSessionNotFound(normalizedScenario))
+            val scenarioRow =
+                database.scenarioSessionsQueries
+                    .selectScenarioSessionByIdAndTrack(id = normalizedScenario, track_id = track.id)
+                    .executeAsOneOrNull()
+                    ?: return CoreResult.Failure(CoreError.ScenarioSessionNotFound(normalizedScenario))
             if (scenarioRow.status != ScenarioSessionStatus.ACTIVE.name) {
                 return CoreResult.Failure(
                     CoreError.InvalidScenarioSession("ScenarioSession $normalizedScenario is ${scenarioRow.status}"),
@@ -135,19 +141,21 @@ internal class AskEngineCoordinator(
         processingMode: ProcessingMode,
         isOffline: Boolean,
     ): CoreResult<AskSubmissionOutcome> {
-        val prepared = when (
-            val prep = prepareAskInput(
-                questionText = questionText,
-                audioUri = audioUri,
-                photoUri = photoUri,
-                scenarioId = scenarioId,
-                trackId = trackId,
-                processingMode = processingMode,
-            )
-        ) {
-            is CoreResult.Success -> prep.value
-            is CoreResult.Failure -> return prep
-        }
+        val prepared =
+            when (
+                val prep =
+                    prepareAskInput(
+                        questionText = questionText,
+                        audioUri = audioUri,
+                        photoUri = photoUri,
+                        scenarioId = scenarioId,
+                        trackId = trackId,
+                        processingMode = processingMode,
+                    )
+            ) {
+                is CoreResult.Success -> prep.value
+                is CoreResult.Failure -> return prep
+            }
 
         if (processingMode == ProcessingMode.CLOUD && isOffline) {
             return enqueueNewCloudAsk(
@@ -179,20 +187,21 @@ internal class AskEngineCoordinator(
             updated_at_utc_ms = createdAt,
         )
 
-        val request = EngineAskRequest(
-            askId = askId,
-            idempotencyKey = idempotencyKey,
-            trackId = prepared.track.id,
-            processingMode = processingMode,
-            nativeLanguage = prepared.track.nativeLanguage,
-            targetLanguage = prepared.track.targetLanguage,
-            level = prepared.track.level,
-            questionText = prepared.questionText,
-            audioUri = prepared.audioUri,
-            photoUri = prepared.photoUri,
-            scenarioId = prepared.scenarioId,
-            batterySaver = currentLearner().batterySaver,
-        )
+        val request =
+            EngineAskRequest(
+                askId = askId,
+                idempotencyKey = idempotencyKey,
+                trackId = prepared.track.id,
+                processingMode = processingMode,
+                nativeLanguage = prepared.track.nativeLanguage,
+                targetLanguage = prepared.track.targetLanguage,
+                level = prepared.track.level,
+                questionText = prepared.questionText,
+                audioUri = prepared.audioUri,
+                photoUri = prepared.photoUri,
+                scenarioId = prepared.scenarioId,
+                batterySaver = currentLearner().batterySaver,
+            )
 
         return when (val dispatch = dispatchEngineAsk(activeEngine, request)) {
             DispatchOutcome.CancelledByConsentWithdrawal -> {
@@ -213,25 +222,28 @@ internal class AskEngineCoordinator(
                 refreshState()
                 CoreResult.Failure(CoreError.EngineRequestFailed(EngineFailure.Cancelled()))
             }
-            is DispatchOutcome.Result -> when (val result = dispatch.result) {
-                is EngineAskResult.Success -> {
-                    val outcome = completeAskWithAutoSave(
-                        askId = askId,
-                        track = prepared.track,
-                        scenarioId = prepared.scenarioId,
-                        photoUri = prepared.photoUri,
-                        response = result.response,
-                        cardCandidates = result.cardCandidates,
-                    )
-                    CoreResult.Success(outcome)
+            is DispatchOutcome.Result ->
+                when (val result = dispatch.result) {
+                    is EngineAskResult.Success -> {
+                        val outcome =
+                            completeAskWithAutoSave(
+                                askId = askId,
+                                track = prepared.track,
+                                scenarioId = prepared.scenarioId,
+                                photoUri = prepared.photoUri,
+                                response = result.response,
+                                cardCandidates = result.cardCandidates,
+                            )
+                        CoreResult.Success(outcome)
+                    }
+                    is EngineAskResult.Failure ->
+                        handleAskEngineFailure(
+                            askId = askId,
+                            createdAtUtcMs = createdAt,
+                            processingMode = processingMode,
+                            failure = result.failure,
+                        )
                 }
-                is EngineAskResult.Failure -> handleAskEngineFailure(
-                    askId = askId,
-                    createdAtUtcMs = createdAt,
-                    processingMode = processingMode,
-                    failure = result.failure,
-                )
-            }
         }
     }
 
@@ -243,234 +255,247 @@ internal class AskEngineCoordinator(
         trackId: String?,
         processingMode: ProcessingMode,
         isOffline: Boolean,
-    ): Flow<AskStreamEvent> = channelFlow {
-        val prepared = when (
-            val prep = prepareAskInput(
-                questionText = questionText,
-                audioUri = audioUri,
-                photoUri = photoUri,
-                scenarioId = scenarioId,
-                trackId = trackId,
-                processingMode = processingMode,
-            )
-        ) {
-            is CoreResult.Success -> prep.value
-            is CoreResult.Failure -> {
-                send(AskStreamEvent.Failed(prep.error))
+    ): Flow<AskStreamEvent> =
+        channelFlow {
+            val prepared =
+                when (
+                    val prep =
+                        prepareAskInput(
+                            questionText = questionText,
+                            audioUri = audioUri,
+                            photoUri = photoUri,
+                            scenarioId = scenarioId,
+                            trackId = trackId,
+                            processingMode = processingMode,
+                        )
+                ) {
+                    is CoreResult.Success -> prep.value
+                    is CoreResult.Failure -> {
+                        send(AskStreamEvent.Failed(prep.error))
+                        return@channelFlow
+                    }
+                }
+
+            if (processingMode == ProcessingMode.CLOUD && isOffline) {
+                when (
+                    val queued =
+                        enqueueNewCloudAsk(
+                            track = prepared.track,
+                            questionText = prepared.questionText,
+                            audioUri = prepared.audioUri,
+                            photoUri = prepared.photoUri,
+                            scenarioId = prepared.scenarioId,
+                        )
+                ) {
+                    is CoreResult.Success -> send(AskStreamEvent.Queued(queued.value as AskSubmissionOutcome.Queued))
+                    is CoreResult.Failure -> send(AskStreamEvent.Failed(queued.error))
+                }
                 return@channelFlow
             }
-        }
 
-        if (processingMode == ProcessingMode.CLOUD && isOffline) {
-            when (
-                val queued = enqueueNewCloudAsk(
-                    track = prepared.track,
+            val activeEngine = engine
+            if (activeEngine == null) {
+                send(AskStreamEvent.Failed(CoreError.EngineNotConfigured))
+                return@channelFlow
+            }
+
+            val askId = idGenerator.nextId()
+            val idempotencyKey = idGenerator.nextId()
+            val createdAt = clock.utcMs
+
+            database.asksQueries.insertAsk(
+                id = askId,
+                track_id = prepared.track.id,
+                processing_mode = processingMode.name,
+                status = AskStatus.IN_FLIGHT.name,
+                question_text = prepared.questionText,
+                audio_uri = prepared.audioUri,
+                photo_uri = prepared.photoUri,
+                scenario_id = prepared.scenarioId,
+                idempotency_key = idempotencyKey,
+                created_at_utc_ms = createdAt,
+                expires_at_utc_ms = null,
+                updated_at_utc_ms = createdAt,
+            )
+
+            val request =
+                EngineAskRequest(
+                    askId = askId,
+                    idempotencyKey = idempotencyKey,
+                    trackId = prepared.track.id,
+                    processingMode = processingMode,
+                    nativeLanguage = prepared.track.nativeLanguage,
+                    targetLanguage = prepared.track.targetLanguage,
+                    level = prepared.track.level,
                     questionText = prepared.questionText,
                     audioUri = prepared.audioUri,
                     photoUri = prepared.photoUri,
                     scenarioId = prepared.scenarioId,
+                    batterySaver = currentLearner().batterySaver,
                 )
-            ) {
-                is CoreResult.Success -> send(AskStreamEvent.Queued(queued.value as AskSubmissionOutcome.Queued))
-                is CoreResult.Failure -> send(AskStreamEvent.Failed(queued.error))
-            }
-            return@channelFlow
-        }
 
-        val activeEngine = engine
-        if (activeEngine == null) {
-            send(AskStreamEvent.Failed(CoreError.EngineNotConfigured))
-            return@channelFlow
-        }
+            var completedResponse: ResponseContract? = null
+            var receivedCandidates: List<CardCandidateContract> = emptyList()
+            var streamFailure: EngineFailure? = null
 
-        val askId = idGenerator.nextId()
-        val idempotencyKey = idGenerator.nextId()
-        val createdAt = clock.utcMs
-
-        database.asksQueries.insertAsk(
-            id = askId,
-            track_id = prepared.track.id,
-            processing_mode = processingMode.name,
-            status = AskStatus.IN_FLIGHT.name,
-            question_text = prepared.questionText,
-            audio_uri = prepared.audioUri,
-            photo_uri = prepared.photoUri,
-            scenario_id = prepared.scenarioId,
-            idempotency_key = idempotencyKey,
-            created_at_utc_ms = createdAt,
-            expires_at_utc_ms = null,
-            updated_at_utc_ms = createdAt,
-        )
-
-        val request = EngineAskRequest(
-            askId = askId,
-            idempotencyKey = idempotencyKey,
-            trackId = prepared.track.id,
-            processingMode = processingMode,
-            nativeLanguage = prepared.track.nativeLanguage,
-            targetLanguage = prepared.track.targetLanguage,
-            level = prepared.track.level,
-            questionText = prepared.questionText,
-            audioUri = prepared.audioUri,
-            photoUri = prepared.photoUri,
-            scenarioId = prepared.scenarioId,
-            batterySaver = currentLearner().batterySaver,
-        )
-
-        var completedResponse: ResponseContract? = null
-        var receivedCandidates: List<CardCandidateContract> = emptyList()
-        var streamFailure: EngineFailure? = null
-
-        val streamJob = launch(start = CoroutineStart.LAZY) {
-            activeEngine.streamAskEvents(request).collect { event ->
-                if (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
-                    throw CancellationException("Cloud consent withdrawn")
-                }
-                when (event) {
-                    is EngineAskEvent.Segment -> send(
-                        AskStreamEvent.Segment(
-                            askId = event.askId,
-                            responseId = event.responseId,
-                            segment = event.segment,
-                        ),
-                    )
-                    is EngineAskEvent.ResponseCompleted -> {
-                        completedResponse = event.response
-                        send(AskStreamEvent.ResponseCompleted(askId = askId, response = event.response))
-                    }
-                    is EngineAskEvent.CardCandidatesReady -> {
-                        receivedCandidates = event.candidates
-                        send(
-                            AskStreamEvent.CardCandidatesReady(
-                                askId = event.askId,
-                                responseId = event.responseId,
-                                candidates = event.candidates,
-                            ),
-                        )
-                    }
-                    is EngineAskEvent.Failed -> {
-                        streamFailure = event.failure
+            val streamJob =
+                launch(start = CoroutineStart.LAZY) {
+                    activeEngine.streamAskEvents(request).collect { event ->
+                        if (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
+                            throw CancellationException("Cloud consent withdrawn")
+                        }
+                        when (event) {
+                            is EngineAskEvent.Segment ->
+                                send(
+                                    AskStreamEvent.Segment(
+                                        askId = event.askId,
+                                        responseId = event.responseId,
+                                        segment = event.segment,
+                                    ),
+                                )
+                            is EngineAskEvent.ResponseCompleted -> {
+                                completedResponse = event.response
+                                send(AskStreamEvent.ResponseCompleted(askId = askId, response = event.response))
+                            }
+                            is EngineAskEvent.CardCandidatesReady -> {
+                                receivedCandidates = event.candidates
+                                send(
+                                    AskStreamEvent.CardCandidatesReady(
+                                        askId = event.askId,
+                                        responseId = event.responseId,
+                                        candidates = event.candidates,
+                                    ),
+                                )
+                            }
+                            is EngineAskEvent.Failed -> {
+                                streamFailure = event.failure
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        val handle = InFlightRequestHandle(
-            requestId = askId,
-            kind = InFlightRequestKind.ASK,
-            processingMode = processingMode,
-            engineJob = streamJob,
-        )
-        inFlightRequests[askId] = handle
-        if (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
-            inFlightRequests.remove(askId)
-            streamJob.cancel()
-            database.asksQueries.updateAskStatus(
-                status = AskStatus.CANCELLED.name,
-                updated_at_utc_ms = clock.utcMs,
-                id = askId,
-            )
-            refreshState()
-            send(AskStreamEvent.Failed(CoreError.CloudConsentRequired))
-            return@channelFlow
-        }
-
-        try {
-            streamJob.start()
-            streamJob.join()
-
-            when {
-                handle.cancelledByConsent.isCompleted ||
-                    (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) -> {
-                    withContext(NonCancellable) {
-                        database.asksQueries.updateAskStatus(
-                            status = AskStatus.CANCELLED.name,
-                            updated_at_utc_ms = clock.utcMs,
-                            id = askId,
-                        )
-                        ensureEngineCancelled(activeEngine, handle)
-                        refreshState()
-                    }
-                    send(AskStreamEvent.Failed(CoreError.CloudConsentRequired))
-                }
-                handle.cancelledExplicitly.isCompleted -> {
-                    withContext(NonCancellable) {
-                        database.asksQueries.updateAskStatus(
-                            status = AskStatus.CANCELLED.name,
-                            updated_at_utc_ms = clock.utcMs,
-                            id = askId,
-                        )
-                        ensureEngineCancelled(activeEngine, handle)
-                        refreshState()
-                    }
-                    send(AskStreamEvent.Failed(CoreError.EngineRequestFailed(EngineFailure.Cancelled())))
-                }
-                !isActive -> {
-                    withContext(NonCancellable) {
-                        database.asksQueries.updateAskStatus(
-                            status = AskStatus.CANCELLED.name,
-                            updated_at_utc_ms = clock.utcMs,
-                            id = askId,
-                        )
-                        ensureEngineCancelled(activeEngine, handle)
-                        refreshState()
-                    }
-                }
-                streamFailure != null -> {
-                    when (
-                        val handled = handleAskEngineFailure(
-                            askId = askId,
-                            createdAtUtcMs = createdAt,
-                            processingMode = processingMode,
-                            failure = streamFailure!!,
-                        )
-                    ) {
-                        is CoreResult.Success -> send(AskStreamEvent.Queued(handled.value as AskSubmissionOutcome.Queued))
-                        is CoreResult.Failure -> send(AskStreamEvent.Failed(handled.error))
-                    }
-                }
-                completedResponse != null -> {
-                    val outcome = completeAskWithAutoSave(
-                        askId = askId,
-                        track = prepared.track,
-                        scenarioId = prepared.scenarioId,
-                        photoUri = prepared.photoUri,
-                        response = completedResponse!!,
-                        cardCandidates = receivedCandidates,
-                    )
-                    send(AskStreamEvent.Completed(outcome))
-                }
-                else -> {
-                    database.asksQueries.updateAskStatus(
-                        status = AskStatus.FAILED.name,
-                        updated_at_utc_ms = clock.utcMs,
-                        id = askId,
-                    )
-                    refreshState()
-                    send(
-                        AskStreamEvent.Failed(
-                            CoreError.EngineRequestFailed(
-                                EngineFailure.InvalidRequest("Engine stream ended without a completed Response"),
-                            ),
-                        ),
-                    )
-                }
-            }
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) {
+            val handle =
+                InFlightRequestHandle(
+                    requestId = askId,
+                    kind = InFlightRequestKind.ASK,
+                    processingMode = processingMode,
+                    engineJob = streamJob,
+                )
+            inFlightRequests[askId] = handle
+            if (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
+                inFlightRequests.remove(askId)
+                streamJob.cancel()
                 database.asksQueries.updateAskStatus(
                     status = AskStatus.CANCELLED.name,
                     updated_at_utc_ms = clock.utcMs,
                     id = askId,
                 )
-                ensureEngineCancelled(activeEngine, handle)
                 refreshState()
+                send(AskStreamEvent.Failed(CoreError.CloudConsentRequired))
+                return@channelFlow
             }
-            throw e
-        } finally {
-            inFlightRequests.remove(askId)
+
+            try {
+                streamJob.start()
+                streamJob.join()
+
+                when {
+                    handle.cancelledByConsent.isCompleted ||
+                        (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) -> {
+                        withContext(NonCancellable) {
+                            database.asksQueries.updateAskStatus(
+                                status = AskStatus.CANCELLED.name,
+                                updated_at_utc_ms = clock.utcMs,
+                                id = askId,
+                            )
+                            ensureEngineCancelled(activeEngine, handle)
+                            refreshState()
+                        }
+                        send(AskStreamEvent.Failed(CoreError.CloudConsentRequired))
+                    }
+                    handle.cancelledExplicitly.isCompleted -> {
+                        withContext(NonCancellable) {
+                            database.asksQueries.updateAskStatus(
+                                status = AskStatus.CANCELLED.name,
+                                updated_at_utc_ms = clock.utcMs,
+                                id = askId,
+                            )
+                            ensureEngineCancelled(activeEngine, handle)
+                            refreshState()
+                        }
+                        send(AskStreamEvent.Failed(CoreError.EngineRequestFailed(EngineFailure.Cancelled())))
+                    }
+                    !isActive -> {
+                        withContext(NonCancellable) {
+                            database.asksQueries.updateAskStatus(
+                                status = AskStatus.CANCELLED.name,
+                                updated_at_utc_ms = clock.utcMs,
+                                id = askId,
+                            )
+                            ensureEngineCancelled(activeEngine, handle)
+                            refreshState()
+                        }
+                    }
+                    streamFailure != null -> {
+                        when (
+                            val handled =
+                                handleAskEngineFailure(
+                                    askId = askId,
+                                    createdAtUtcMs = createdAt,
+                                    processingMode = processingMode,
+                                    failure = streamFailure!!,
+                                )
+                        ) {
+                            is CoreResult.Success ->
+                                send(
+                                    AskStreamEvent.Queued(handled.value as AskSubmissionOutcome.Queued),
+                                )
+                            is CoreResult.Failure -> send(AskStreamEvent.Failed(handled.error))
+                        }
+                    }
+                    completedResponse != null -> {
+                        val outcome =
+                            completeAskWithAutoSave(
+                                askId = askId,
+                                track = prepared.track,
+                                scenarioId = prepared.scenarioId,
+                                photoUri = prepared.photoUri,
+                                response = completedResponse!!,
+                                cardCandidates = receivedCandidates,
+                            )
+                        send(AskStreamEvent.Completed(outcome))
+                    }
+                    else -> {
+                        database.asksQueries.updateAskStatus(
+                            status = AskStatus.FAILED.name,
+                            updated_at_utc_ms = clock.utcMs,
+                            id = askId,
+                        )
+                        refreshState()
+                        send(
+                            AskStreamEvent.Failed(
+                                CoreError.EngineRequestFailed(
+                                    EngineFailure.InvalidRequest("Engine stream ended without a completed Response"),
+                                ),
+                            ),
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) {
+                    database.asksQueries.updateAskStatus(
+                        status = AskStatus.CANCELLED.name,
+                        updated_at_utc_ms = clock.utcMs,
+                        id = askId,
+                    )
+                    ensureEngineCancelled(activeEngine, handle)
+                    refreshState()
+                }
+                throw e
+            } finally {
+                inFlightRequests.remove(askId)
+            }
         }
-    }
 
     suspend fun assessPronunciation(
         referenceTerm: String,
@@ -490,34 +515,39 @@ internal class AskEngineCoordinator(
             )
         }
 
-        val track = when (val resolved = resolveTrack(trackId)) {
-            is CoreResult.Success -> resolved.value
-            is CoreResult.Failure -> return resolved
-        }
+        val track =
+            when (val resolved = resolveTrack(trackId)) {
+                is CoreResult.Success -> resolved.value
+                is CoreResult.Failure -> return resolved
+            }
 
         val activeEngine = engine ?: return CoreResult.Failure(CoreError.EngineNotConfigured)
-        val request = EnginePronunciationRequest(
-            attemptId = idGenerator.nextId(),
-            idempotencyKey = idGenerator.nextId(),
-            trackId = track.id,
-            processingMode = processingMode,
-            referenceTerm = normalizedTerm,
-            targetLanguage = track.targetLanguage,
-            nativeLanguage = track.nativeLanguage,
-            audioUri = normalizedAudio,
-        )
+        val request =
+            EnginePronunciationRequest(
+                attemptId = idGenerator.nextId(),
+                idempotencyKey = idGenerator.nextId(),
+                trackId = track.id,
+                processingMode = processingMode,
+                referenceTerm = normalizedTerm,
+                targetLanguage = track.targetLanguage,
+                nativeLanguage = track.nativeLanguage,
+                audioUri = normalizedAudio,
+            )
 
         return when (val dispatch = dispatchEnginePronunciation(activeEngine, request)) {
             DispatchOutcome.CancelledByConsentWithdrawal -> CoreResult.Failure(CoreError.CloudConsentRequired)
-            DispatchOutcome.CancelledExplicitly -> CoreResult.Failure(
-                CoreError.EngineRequestFailed(EngineFailure.Cancelled()),
-            )
-            is DispatchOutcome.Result -> when (val result = dispatch.result) {
-                is EnginePronunciationResult.Success -> CoreResult.Success(result.assessment)
-                is EnginePronunciationResult.Failure -> CoreResult.Failure(
-                    CoreError.EngineRequestFailed(result.failure),
+            DispatchOutcome.CancelledExplicitly ->
+                CoreResult.Failure(
+                    CoreError.EngineRequestFailed(EngineFailure.Cancelled()),
                 )
-            }
+            is DispatchOutcome.Result ->
+                when (val result = dispatch.result) {
+                    is EnginePronunciationResult.Success -> CoreResult.Success(result.assessment)
+                    is EnginePronunciationResult.Failure ->
+                        CoreResult.Failure(
+                            CoreError.EngineRequestFailed(result.failure),
+                        )
+                }
         }
     }
 
@@ -529,10 +559,11 @@ internal class AskEngineCoordinator(
         if (normalizedCode.isEmpty()) {
             return CoreResult.Failure(CoreError.InvalidScenarioSession("scenarioCode must not be blank"))
         }
-        val track = when (val resolved = resolveTrack(trackId)) {
-            is CoreResult.Success -> resolved.value
-            is CoreResult.Failure -> return resolved
-        }
+        val track =
+            when (val resolved = resolveTrack(trackId)) {
+                is CoreResult.Success -> resolved.value
+                is CoreResult.Failure -> return resolved
+            }
         val now = clock.utcMs
         val sessionId = idGenerator.nextId()
         database.scenarioSessionsQueries.insertScenarioSession(
@@ -555,10 +586,11 @@ internal class AskEngineCoordinator(
             ?.toDomain()
 
     fun scenarioSessions(trackId: String?): List<ScenarioSession> {
-        val track = when (val resolved = resolveTrack(trackId)) {
-            is CoreResult.Success -> resolved.value
-            is CoreResult.Failure -> return emptyList()
-        }
+        val track =
+            when (val resolved = resolveTrack(trackId)) {
+                is CoreResult.Success -> resolved.value
+                is CoreResult.Failure -> return emptyList()
+            }
         return database.scenarioSessionsQueries
             .selectScenarioSessionsByTrack(track.id)
             .executeAsList()
@@ -605,19 +637,19 @@ internal class AskEngineCoordinator(
         if (expired.isNotEmpty()) {
             refreshState()
         }
-        val rows = if (trackId == null) {
-            database.asksQueries
-                .selectActiveQueuedAsksByLearner(learner_id = learnerId, expires_at_utc_ms = now)
-                .executeAsList()
-        } else {
-            database.asksQueries
-                .selectActiveQueuedAsksByTrack(
-                    learner_id = learnerId,
-                    track_id = trackId,
-                    expires_at_utc_ms = now,
-                )
-                .executeAsList()
-        }
+        val rows =
+            if (trackId == null) {
+                database.asksQueries
+                    .selectActiveQueuedAsksByLearner(learner_id = learnerId, expires_at_utc_ms = now)
+                    .executeAsList()
+            } else {
+                database.asksQueries
+                    .selectActiveQueuedAsksByTrack(
+                        learner_id = learnerId,
+                        track_id = trackId,
+                        expires_at_utc_ms = now,
+                    ).executeAsList()
+            }
         return rows.map { it.toQueuedAsk() }
     }
 
@@ -638,9 +670,10 @@ internal class AskEngineCoordinator(
             var stoppedByTransientFailure: EngineFailure? = null
             var haltedByConsentWithdrawal = false
 
-            val candidates = database.asksQueries
-                .selectActiveQueuedAsksByLearner(learner_id = learnerId, expires_at_utc_ms = clock.utcMs)
-                .executeAsList()
+            val candidates =
+                database.asksQueries
+                    .selectActiveQueuedAsksByLearner(learner_id = learnerId, expires_at_utc_ms = clock.utcMs)
+                    .executeAsList()
 
             for (row in candidates) {
                 if (!hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
@@ -648,9 +681,10 @@ internal class AskEngineCoordinator(
                     break
                 }
 
-                val current = database.asksQueries
-                    .selectAskById(id = row.id, learner_id = learnerId)
-                    .executeAsOneOrNull()
+                val current =
+                    database.asksQueries
+                        .selectAskById(id = row.id, learner_id = learnerId)
+                        .executeAsOneOrNull()
                 if (current == null || current.status != AskStatus.QUEUED.name) {
                     continue
                 }
@@ -667,38 +701,40 @@ internal class AskEngineCoordinator(
                     continue
                 }
 
-                val track = when (val resolved = resolveTrack(current.track_id)) {
-                    is CoreResult.Success -> resolved.value
-                    is CoreResult.Failure -> {
-                        database.asksQueries.updateAskStatus(
-                            status = AskStatus.FAILED.name,
-                            updated_at_utc_ms = clock.utcMs,
-                            id = current.id,
-                        )
-                        failedIds.add(current.id)
-                        continue
+                val track =
+                    when (val resolved = resolveTrack(current.track_id)) {
+                        is CoreResult.Success -> resolved.value
+                        is CoreResult.Failure -> {
+                            database.asksQueries.updateAskStatus(
+                                status = AskStatus.FAILED.name,
+                                updated_at_utc_ms = clock.utcMs,
+                                id = current.id,
+                            )
+                            failedIds.add(current.id)
+                            continue
+                        }
                     }
-                }
 
                 database.asksQueries.transitionQueuedAskToInFlight(
                     updated_at_utc_ms = clock.utcMs,
                     id = current.id,
                 )
 
-                val request = EngineAskRequest(
-                    askId = current.id,
-                    idempotencyKey = current.idempotency_key,
-                    trackId = track.id,
-                    processingMode = ProcessingMode.CLOUD,
-                    nativeLanguage = track.nativeLanguage,
-                    targetLanguage = track.targetLanguage,
-                    level = track.level,
-                    questionText = current.question_text,
-                    audioUri = current.audio_uri,
-                    photoUri = current.photo_uri,
-                    scenarioId = current.scenario_id,
-                    batterySaver = currentLearner().batterySaver,
-                )
+                val request =
+                    EngineAskRequest(
+                        askId = current.id,
+                        idempotencyKey = current.idempotency_key,
+                        trackId = track.id,
+                        processingMode = ProcessingMode.CLOUD,
+                        nativeLanguage = track.nativeLanguage,
+                        targetLanguage = track.targetLanguage,
+                        level = track.level,
+                        questionText = current.question_text,
+                        audioUri = current.audio_uri,
+                        photoUri = current.photo_uri,
+                        scenarioId = current.scenario_id,
+                        batterySaver = currentLearner().batterySaver,
+                    )
 
                 when (val dispatch = dispatchEngineAsk(activeEngine, request)) {
                     DispatchOutcome.CancelledByConsentWithdrawal -> {
@@ -718,43 +754,47 @@ internal class AskEngineCoordinator(
                         )
                         failedIds.add(current.id)
                     }
-                    is DispatchOutcome.Result -> when (val result = dispatch.result) {
-                        is EngineAskResult.Success -> {
-                            val outcome = completeAskWithAutoSave(
-                                askId = current.id,
-                                track = track,
-                                scenarioId = current.scenario_id,
-                                photoUri = current.photo_uri,
-                                response = result.response,
-                                cardCandidates = result.cardCandidates,
-                            )
-                            completed.add(outcome)
-                        }
-                        is EngineAskResult.Failure -> {
-                            if (result.failure.isTransient) {
-                                database.asksQueries.updateAskToQueued(
-                                    expires_at_utc_ms = current.expires_at_utc_ms
-                                        ?: (current.created_at_utc_ms + QUEUED_ASK_TTL_MS),
-                                    updated_at_utc_ms = clock.utcMs,
-                                    id = current.id,
-                                )
-                                stoppedByTransientFailure = result.failure
-                                break
-                            } else {
-                                val status = if (result.failure is EngineFailure.Cancelled) {
-                                    AskStatus.CANCELLED
+                    is DispatchOutcome.Result ->
+                        when (val result = dispatch.result) {
+                            is EngineAskResult.Success -> {
+                                val outcome =
+                                    completeAskWithAutoSave(
+                                        askId = current.id,
+                                        track = track,
+                                        scenarioId = current.scenario_id,
+                                        photoUri = current.photo_uri,
+                                        response = result.response,
+                                        cardCandidates = result.cardCandidates,
+                                    )
+                                completed.add(outcome)
+                            }
+                            is EngineAskResult.Failure -> {
+                                if (result.failure.isTransient) {
+                                    database.asksQueries.updateAskToQueued(
+                                        expires_at_utc_ms =
+                                            current.expires_at_utc_ms
+                                                ?: (current.created_at_utc_ms + QUEUED_ASK_TTL_MS),
+                                        updated_at_utc_ms = clock.utcMs,
+                                        id = current.id,
+                                    )
+                                    stoppedByTransientFailure = result.failure
+                                    break
                                 } else {
-                                    AskStatus.FAILED
+                                    val status =
+                                        if (result.failure is EngineFailure.Cancelled) {
+                                            AskStatus.CANCELLED
+                                        } else {
+                                            AskStatus.FAILED
+                                        }
+                                    database.asksQueries.updateAskStatus(
+                                        status = status.name,
+                                        updated_at_utc_ms = clock.utcMs,
+                                        id = current.id,
+                                    )
+                                    failedIds.add(current.id)
                                 }
-                                database.asksQueries.updateAskStatus(
-                                    status = status.name,
-                                    updated_at_utc_ms = clock.utcMs,
-                                    id = current.id,
-                                )
-                                failedIds.add(current.id)
                             }
                         }
-                    }
                 }
             }
 
@@ -774,9 +814,10 @@ internal class AskEngineCoordinator(
     }
 
     fun deleteQueuedAsk(askId: String): CoreResult<Unit> {
-        val existing = database.asksQueries
-            .selectAskById(id = askId, learner_id = learnerId)
-            .executeAsOneOrNull()
+        val existing =
+            database.asksQueries
+                .selectAskById(id = askId, learner_id = learnerId)
+                .executeAsOneOrNull()
         if (existing == null || existing.status != AskStatus.QUEUED.name) {
             return CoreResult.Failure(CoreError.QueuedAskNotFound(askId))
         }
@@ -786,10 +827,11 @@ internal class AskEngineCoordinator(
     }
 
     suspend fun cancelAsk(askId: String): CoreResult<AskRecord> {
-        val existing = database.asksQueries
-            .selectAskById(id = askId, learner_id = learnerId)
-            .executeAsOneOrNull()
-            ?: return CoreResult.Failure(CoreError.AskNotFound(askId))
+        val existing =
+            database.asksQueries
+                .selectAskById(id = askId, learner_id = learnerId)
+                .executeAsOneOrNull()
+                ?: return CoreResult.Failure(CoreError.AskNotFound(askId))
 
         val handle = inFlightRequests[askId]
         if (handle != null && handle.kind == InFlightRequestKind.ASK) {
@@ -827,9 +869,10 @@ internal class AskEngineCoordinator(
     }
 
     fun cancelInFlightCloudHandlesSync(): List<InFlightRequestHandle> {
-        val cloudHandles = inFlightRequests.values
-            .filter { handle -> handle.processingMode == ProcessingMode.CLOUD }
-            .toList()
+        val cloudHandles =
+            inFlightRequests.values
+                .filter { handle -> handle.processingMode == ProcessingMode.CLOUD }
+                .toList()
         cloudHandles.forEach { handle ->
             handle.cancelledByConsent.complete(Unit)
             handle.engineJob.cancel()
@@ -860,11 +903,12 @@ internal class AskEngineCoordinator(
             cardCandidates = cardCandidates,
             completedAtUtcMs = completedAt,
         )
-        val autoSaveOutcome = if (currentLearner().autoSave && cardCandidates.isNotEmpty()) {
-            evaluateAutoSaveForTrack(track, cardCandidates, photoUri)
-        } else {
-            null
-        }
+        val autoSaveOutcome =
+            if (currentLearner().autoSave && cardCandidates.isNotEmpty()) {
+                evaluateAutoSaveForTrack(track, cardCandidates, photoUri)
+            } else {
+                null
+            }
         refreshState()
         val ask = requireNotNull(askById(askId)) { "Ask $askId missing after completion" }
         return AskSubmissionOutcome.Completed(
@@ -883,29 +927,31 @@ internal class AskEngineCoordinator(
     ): CoreResult<AskSubmissionOutcome> {
         if (processingMode == ProcessingMode.CLOUD && failure.isTransient) {
             val now = clock.utcMs
-            val queued = database.transactionWithResult {
-                expireStaleQueuedAsks(now)
-                val activeCount = database.asksQueries
-                    .countActiveQueuedAsksByLearner(learner_id = learnerId, expires_at_utc_ms = now)
-                    .executeAsOne()
-                if (activeCount >= MAX_QUEUED_ASKS) {
-                    database.asksQueries.deleteAskById(id = askId)
-                    null
-                } else {
-                    val expiresAt = createdAtUtcMs + QUEUED_ASK_TTL_MS
-                    database.asksQueries.updateAskToQueued(
-                        expires_at_utc_ms = expiresAt,
-                        updated_at_utc_ms = now,
-                        id = askId,
-                    )
-                    requireNotNull(
+            val queued =
+                database.transactionWithResult {
+                    expireStaleQueuedAsks(now)
+                    val activeCount =
                         database.asksQueries
-                            .selectAskById(id = askId, learner_id = learnerId)
-                            .executeAsOneOrNull()
-                            ?.toQueuedAsk(),
-                    )
+                            .countActiveQueuedAsksByLearner(learner_id = learnerId, expires_at_utc_ms = now)
+                            .executeAsOne()
+                    if (activeCount >= MAX_QUEUED_ASKS) {
+                        database.asksQueries.deleteAskById(id = askId)
+                        null
+                    } else {
+                        val expiresAt = createdAtUtcMs + QUEUED_ASK_TTL_MS
+                        database.asksQueries.updateAskToQueued(
+                            expires_at_utc_ms = expiresAt,
+                            updated_at_utc_ms = now,
+                            id = askId,
+                        )
+                        requireNotNull(
+                            database.asksQueries
+                                .selectAskById(id = askId, learner_id = learnerId)
+                                .executeAsOneOrNull()
+                                ?.toQueuedAsk(),
+                        )
+                    }
                 }
-            }
             refreshState()
             return if (queued == null) {
                 CoreResult.Failure(CoreError.QueuedAskLimitReached(MAX_QUEUED_ASKS))
@@ -918,11 +964,12 @@ internal class AskEngineCoordinator(
                 )
             }
         }
-        val status = if (failure is EngineFailure.Cancelled) {
-            AskStatus.CANCELLED
-        } else {
-            AskStatus.FAILED
-        }
+        val status =
+            if (failure is EngineFailure.Cancelled) {
+                AskStatus.CANCELLED
+            } else {
+                AskStatus.FAILED
+            }
         database.asksQueries.updateAskStatus(
             status = status.name,
             updated_at_utc_ms = clock.utcMs,
@@ -935,33 +982,35 @@ internal class AskEngineCoordinator(
     private suspend fun dispatchEngineAsk(
         activeEngine: Engine,
         request: EngineAskRequest,
-    ): DispatchOutcome<EngineAskResult> = dispatchEngineRequest(
-        activeEngine = activeEngine,
-        requestId = request.askId,
-        kind = InFlightRequestKind.ASK,
-        processingMode = request.processingMode,
-        onExternalCancellation = {
-            database.asksQueries.updateAskStatus(
-                status = AskStatus.CANCELLED.name,
-                updated_at_utc_ms = clock.utcMs,
-                id = request.askId,
-            )
-            refreshState()
-        },
-        call = { activeEngine.submitAsk(request) },
-    )
+    ): DispatchOutcome<EngineAskResult> =
+        dispatchEngineRequest(
+            activeEngine = activeEngine,
+            requestId = request.askId,
+            kind = InFlightRequestKind.ASK,
+            processingMode = request.processingMode,
+            onExternalCancellation = {
+                database.asksQueries.updateAskStatus(
+                    status = AskStatus.CANCELLED.name,
+                    updated_at_utc_ms = clock.utcMs,
+                    id = request.askId,
+                )
+                refreshState()
+            },
+            call = { activeEngine.submitAsk(request) },
+        )
 
     private suspend fun dispatchEnginePronunciation(
         activeEngine: Engine,
         request: EnginePronunciationRequest,
-    ): DispatchOutcome<EnginePronunciationResult> = dispatchEngineRequest(
-        activeEngine = activeEngine,
-        requestId = request.attemptId,
-        kind = InFlightRequestKind.PRONUNCIATION,
-        processingMode = request.processingMode,
-        onExternalCancellation = {},
-        call = { activeEngine.assessPronunciation(request) },
-    )
+    ): DispatchOutcome<EnginePronunciationResult> =
+        dispatchEngineRequest(
+            activeEngine = activeEngine,
+            requestId = request.attemptId,
+            kind = InFlightRequestKind.PRONUNCIATION,
+            processingMode = request.processingMode,
+            onExternalCancellation = {},
+            call = { activeEngine.assessPronunciation(request) },
+        )
 
     private suspend fun <T> dispatchEngineRequest(
         activeEngine: Engine,
@@ -970,65 +1019,68 @@ internal class AskEngineCoordinator(
         processingMode: ProcessingMode,
         onExternalCancellation: () -> Unit,
         call: suspend () -> T,
-    ): DispatchOutcome<T> = coroutineScope {
-        val deferred = async(start = CoroutineStart.LAZY) {
-            call()
-        }
-        val handle = InFlightRequestHandle(
-            requestId = requestId,
-            kind = kind,
-            processingMode = processingMode,
-            engineJob = deferred,
-        )
-        inFlightRequests[requestId] = handle
-        if (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
-            inFlightRequests.remove(requestId)
-            deferred.cancel()
-            return@coroutineScope DispatchOutcome.CancelledByConsentWithdrawal
-        }
-
-        try {
-            deferred.start()
-            val result = deferred.await()
-            if (handle.cancelledByConsent.isCompleted) {
-                ensureEngineCancelled(activeEngine, handle)
-                return@coroutineScope DispatchOutcome.CancelledByConsentWithdrawal
-            }
-            if (handle.cancelledExplicitly.isCompleted) {
-                ensureEngineCancelled(activeEngine, handle)
-                return@coroutineScope DispatchOutcome.CancelledExplicitly
-            }
+    ): DispatchOutcome<T> =
+        coroutineScope {
+            val deferred =
+                async(start = CoroutineStart.LAZY) {
+                    call()
+                }
+            val handle =
+                InFlightRequestHandle(
+                    requestId = requestId,
+                    kind = kind,
+                    processingMode = processingMode,
+                    engineJob = deferred,
+                )
+            inFlightRequests[requestId] = handle
             if (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
-                ensureEngineCancelled(activeEngine, handle)
+                inFlightRequests.remove(requestId)
+                deferred.cancel()
                 return@coroutineScope DispatchOutcome.CancelledByConsentWithdrawal
             }
-            DispatchOutcome.Result(result)
-        } catch (e: CancellationException) {
-            when {
-                handle.cancelledByConsent.isCompleted -> {
-                    withContext(NonCancellable) {
-                        ensureEngineCancelled(activeEngine, handle)
-                    }
-                    DispatchOutcome.CancelledByConsentWithdrawal
+
+            try {
+                deferred.start()
+                val result = deferred.await()
+                if (handle.cancelledByConsent.isCompleted) {
+                    ensureEngineCancelled(activeEngine, handle)
+                    return@coroutineScope DispatchOutcome.CancelledByConsentWithdrawal
                 }
-                handle.cancelledExplicitly.isCompleted -> {
-                    withContext(NonCancellable) {
-                        ensureEngineCancelled(activeEngine, handle)
-                    }
-                    DispatchOutcome.CancelledExplicitly
+                if (handle.cancelledExplicitly.isCompleted) {
+                    ensureEngineCancelled(activeEngine, handle)
+                    return@coroutineScope DispatchOutcome.CancelledExplicitly
                 }
-                else -> {
-                    withContext(NonCancellable) {
-                        onExternalCancellation()
-                        ensureEngineCancelled(activeEngine, handle)
-                    }
-                    throw e
+                if (processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
+                    ensureEngineCancelled(activeEngine, handle)
+                    return@coroutineScope DispatchOutcome.CancelledByConsentWithdrawal
                 }
+                DispatchOutcome.Result(result)
+            } catch (e: CancellationException) {
+                when {
+                    handle.cancelledByConsent.isCompleted -> {
+                        withContext(NonCancellable) {
+                            ensureEngineCancelled(activeEngine, handle)
+                        }
+                        DispatchOutcome.CancelledByConsentWithdrawal
+                    }
+                    handle.cancelledExplicitly.isCompleted -> {
+                        withContext(NonCancellable) {
+                            ensureEngineCancelled(activeEngine, handle)
+                        }
+                        DispatchOutcome.CancelledExplicitly
+                    }
+                    else -> {
+                        withContext(NonCancellable) {
+                            onExternalCancellation()
+                            ensureEngineCancelled(activeEngine, handle)
+                        }
+                        throw e
+                    }
+                }
+            } finally {
+                inFlightRequests.remove(requestId)
             }
-        } finally {
-            inFlightRequests.remove(requestId)
         }
-    }
 
     private suspend fun ensureEngineCancelled(
         activeEngine: Engine,
@@ -1050,39 +1102,41 @@ internal class AskEngineCoordinator(
         scenarioId: String?,
     ): CoreResult<AskSubmissionOutcome> {
         val now = clock.utcMs
-        val queued = database.transactionWithResult {
-            expireStaleQueuedAsks(now)
-            val activeCount = database.asksQueries
-                .countActiveQueuedAsksByLearner(learner_id = learnerId, expires_at_utc_ms = now)
-                .executeAsOne()
-            if (activeCount >= MAX_QUEUED_ASKS) {
-                null
-            } else {
-                val askId = idGenerator.nextId()
-                val idempotencyKey = idGenerator.nextId()
-                val expiresAt = now + QUEUED_ASK_TTL_MS
-                database.asksQueries.insertAsk(
-                    id = askId,
-                    track_id = track.id,
-                    processing_mode = ProcessingMode.CLOUD.name,
-                    status = AskStatus.QUEUED.name,
-                    question_text = questionText,
-                    audio_uri = audioUri,
-                    photo_uri = photoUri,
-                    scenario_id = scenarioId,
-                    idempotency_key = idempotencyKey,
-                    created_at_utc_ms = now,
-                    expires_at_utc_ms = expiresAt,
-                    updated_at_utc_ms = now,
-                )
-                requireNotNull(
+        val queued =
+            database.transactionWithResult {
+                expireStaleQueuedAsks(now)
+                val activeCount =
                     database.asksQueries
-                        .selectAskById(id = askId, learner_id = learnerId)
-                        .executeAsOneOrNull()
-                        ?.toQueuedAsk(),
-                )
+                        .countActiveQueuedAsksByLearner(learner_id = learnerId, expires_at_utc_ms = now)
+                        .executeAsOne()
+                if (activeCount >= MAX_QUEUED_ASKS) {
+                    null
+                } else {
+                    val askId = idGenerator.nextId()
+                    val idempotencyKey = idGenerator.nextId()
+                    val expiresAt = now + QUEUED_ASK_TTL_MS
+                    database.asksQueries.insertAsk(
+                        id = askId,
+                        track_id = track.id,
+                        processing_mode = ProcessingMode.CLOUD.name,
+                        status = AskStatus.QUEUED.name,
+                        question_text = questionText,
+                        audio_uri = audioUri,
+                        photo_uri = photoUri,
+                        scenario_id = scenarioId,
+                        idempotency_key = idempotencyKey,
+                        created_at_utc_ms = now,
+                        expires_at_utc_ms = expiresAt,
+                        updated_at_utc_ms = now,
+                    )
+                    requireNotNull(
+                        database.asksQueries
+                            .selectAskById(id = askId, learner_id = learnerId)
+                            .executeAsOneOrNull()
+                            ?.toQueuedAsk(),
+                    )
+                }
             }
-        }
         refreshState()
         return if (queued == null) {
             CoreResult.Failure(CoreError.QueuedAskLimitReached(MAX_QUEUED_ASKS))
@@ -1092,9 +1146,10 @@ internal class AskEngineCoordinator(
     }
 
     private fun expireStaleQueuedAsks(nowUtcMs: Long): List<String> {
-        val expiredIds = database.asksQueries
-            .selectExpiredQueuedAskIds(learner_id = learnerId, expires_at_utc_ms = nowUtcMs)
-            .executeAsList()
+        val expiredIds =
+            database.asksQueries
+                .selectExpiredQueuedAskIds(learner_id = learnerId, expires_at_utc_ms = nowUtcMs)
+                .executeAsList()
         if (expiredIds.isNotEmpty()) {
             database.asksQueries.markExpiredQueuedAsks(
                 updated_at_utc_ms = nowUtcMs,
@@ -1140,16 +1195,18 @@ internal class AskEngineCoordinator(
         const val MAX_QUEUED_ASKS: Int = 10
         const val QUEUED_ASK_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000L
 
-        private val json = Json {
-            ignoreUnknownKeys = false
-            isLenient = false
-            explicitNulls = true
-        }
+        private val json =
+            Json {
+                ignoreUnknownKeys = false
+                isLenient = false
+                explicitNulls = true
+            }
 
         private fun encodeCardCandidates(candidates: List<CardCandidateContract>): String {
-            val elements = candidates.map { candidate ->
-                json.parseToJsonElement(ContractCodec.encodeCardCandidate(candidate))
-            }
+            val elements =
+                candidates.map { candidate ->
+                    json.parseToJsonElement(ContractCodec.encodeCardCandidate(candidate))
+                }
             return JsonArray(elements).toString()
         }
 
@@ -1162,48 +1219,52 @@ internal class AskEngineCoordinator(
     }
 }
 
-private fun Scenario_sessions.toDomain(): ScenarioSession = ScenarioSession(
-    id = id,
-    trackId = track_id,
-    scenarioCode = scenario_code,
-    turnCount = turn_count.toInt(),
-    status = ScenarioSessionStatus.valueOf(status),
-    startedAtUtcMs = started_at_utc_ms,
-    updatedAtUtcMs = updated_at_utc_ms,
-)
+private fun Scenario_sessions.toDomain(): ScenarioSession =
+    ScenarioSession(
+        id = id,
+        trackId = track_id,
+        scenarioCode = scenario_code,
+        turnCount = turn_count.toInt(),
+        status = ScenarioSessionStatus.valueOf(status),
+        startedAtUtcMs = started_at_utc_ms,
+        updatedAtUtcMs = updated_at_utc_ms,
+    )
 
-private fun Asks.toDomain(): AskRecord = AskRecord(
-    id = id,
-    trackId = track_id,
-    processingMode = ProcessingMode.valueOf(processing_mode),
-    status = AskStatus.valueOf(status),
-    questionText = question_text,
-    audioUri = audio_uri,
-    photoUri = photo_uri,
-    scenarioId = scenario_id,
-    idempotencyKey = idempotency_key,
-    createdAtUtcMs = created_at_utc_ms,
-    expiresAtUtcMs = expires_at_utc_ms,
-    updatedAtUtcMs = updated_at_utc_ms,
-)
+private fun Asks.toDomain(): AskRecord =
+    AskRecord(
+        id = id,
+        trackId = track_id,
+        processingMode = ProcessingMode.valueOf(processing_mode),
+        status = AskStatus.valueOf(status),
+        questionText = question_text,
+        audioUri = audio_uri,
+        photoUri = photo_uri,
+        scenarioId = scenario_id,
+        idempotencyKey = idempotency_key,
+        createdAtUtcMs = created_at_utc_ms,
+        expiresAtUtcMs = expires_at_utc_ms,
+        updatedAtUtcMs = updated_at_utc_ms,
+    )
 
-private fun Asks.toQueuedAsk(): QueuedAsk = QueuedAsk(
-    id = id,
-    trackId = track_id,
-    questionText = question_text,
-    audioUri = audio_uri,
-    photoUri = photo_uri,
-    scenarioId = scenario_id,
-    idempotencyKey = idempotency_key,
-    createdAtUtcMs = created_at_utc_ms,
-    expiresAtUtcMs = requireNotNull(expires_at_utc_ms) { "QueuedAsk $id must have expires_at_utc_ms" },
-    updatedAtUtcMs = updated_at_utc_ms,
-)
+private fun Asks.toQueuedAsk(): QueuedAsk =
+    QueuedAsk(
+        id = id,
+        trackId = track_id,
+        questionText = question_text,
+        audioUri = audio_uri,
+        photoUri = photo_uri,
+        scenarioId = scenario_id,
+        idempotencyKey = idempotency_key,
+        createdAtUtcMs = created_at_utc_ms,
+        expiresAtUtcMs = requireNotNull(expires_at_utc_ms) { "QueuedAsk $id must have expires_at_utc_ms" },
+        updatedAtUtcMs = updated_at_utc_ms,
+    )
 
-private fun Responses.toDomain(): StoredResponse = StoredResponse(
-    id = id,
-    askId = ask_id,
-    response = ContractCodec.decodeResponse(payload_json),
-    cardCandidates = AskEngineCoordinator.decodeCardCandidates(card_candidates_json),
-    createdAtUtcMs = created_at_utc_ms,
-)
+private fun Responses.toDomain(): StoredResponse =
+    StoredResponse(
+        id = id,
+        askId = ask_id,
+        response = ContractCodec.decodeResponse(payload_json),
+        cardCandidates = AskEngineCoordinator.decodeCardCandidates(card_candidates_json),
+        createdAtUtcMs = created_at_utc_ms,
+    )

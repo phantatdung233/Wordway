@@ -39,18 +39,19 @@ internal class ReviewScheduler(
     ): List<Card> {
         val track = activeTrack ?: return emptyList()
         val todayLocalDay = LocalDateCodec.localDateString(clock)
-        val effectiveLimit = if (limit != null) {
-            limit.coerceAtLeast(0)
-        } else {
-            val reviewedToday = database.recallsQueries
-                .countDistinctReviewedCardsByTrackAndDay(
-                    track_id = track.id,
-                    recorded_local_day = todayLocalDay,
-                )
-                .executeAsOne()
-                .toInt()
-            (track.dailyReviewCap - reviewedToday).coerceAtLeast(0)
-        }
+        val effectiveLimit =
+            if (limit != null) {
+                limit.coerceAtLeast(0)
+            } else {
+                val reviewedToday =
+                    database.recallsQueries
+                        .countDistinctReviewedCardsByTrackAndDay(
+                            track_id = track.id,
+                            recorded_local_day = todayLocalDay,
+                        ).executeAsOne()
+                        .toInt()
+                (track.dailyReviewCap - reviewedToday).coerceAtLeast(0)
+            }
         if (effectiveLimit == 0) return emptyList()
 
         val dueCards = cardManager.dueReviewCards(activeTrackId = track.id)
@@ -72,8 +73,7 @@ internal class ReviewScheduler(
                     { card -> card.createdAtUtcMs },
                     { card -> card.id },
                 ),
-            )
-            .take(effectiveLimit)
+            ).take(effectiveLimit)
     }
 
     fun recordRecall(
@@ -90,8 +90,9 @@ internal class ReviewScheduler(
                 ),
             )
         }
-        val existingCard = cardManager.card(cardId = cardId, activeTrackId = track.id)
-            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
+        val existingCard =
+            cardManager.card(cardId = cardId, activeTrackId = track.id)
+                ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
         if (existingCard.isIncomplete) {
             return CoreResult.Failure(CoreError.IncompleteCardNotEligible(cardId))
         }
@@ -99,50 +100,53 @@ internal class ReviewScheduler(
         val nowUtcMs = clock.utcMs
         val tzOffsetMinutes = clock.tzOffsetMinutes
         val todayLocalDay = LocalDateCodec.localDateString(nowUtcMs, tzOffsetMinutes)
-        val transition = Fsrs5Scheduler.computeNextSchedule(
-            current = existingCard.schedule,
-            source = source,
-            passed = passed,
-            todayLocalDay = todayLocalDay,
-        )
+        val transition =
+            Fsrs5Scheduler.computeNextSchedule(
+                current = existingCard.schedule,
+                source = source,
+                passed = passed,
+                todayLocalDay = todayLocalDay,
+            )
         val nextSchedule = transition.nextSchedule
         val recallId = idGenerator.nextId()
 
-        val clockRollback = runClockGuardedRecallTx(
-            observedUtcMs = nowUtcMs,
-            tzOffsetMinutes = tzOffsetMinutes,
-        ) {
-            persistRecallAndScheduleInTx(
-                trackId = track.id,
-                cardId = cardId,
-                recallId = recallId,
-                source = source,
-                passed = passed,
-                prevIntervalDays = existingCard.schedule.intervalDays,
-                prevMastery = existingCard.schedule.mastery,
-                nextSchedule = nextSchedule,
-                nowUtcMs = nowUtcMs,
-                todayLocalDay = todayLocalDay,
-            )
-        }
+        val clockRollback =
+            runClockGuardedRecallTx(
+                observedUtcMs = nowUtcMs,
+                tzOffsetMinutes = tzOffsetMinutes,
+            ) {
+                persistRecallAndScheduleInTx(
+                    trackId = track.id,
+                    cardId = cardId,
+                    recallId = recallId,
+                    source = source,
+                    passed = passed,
+                    prevIntervalDays = existingCard.schedule.intervalDays,
+                    prevMastery = existingCard.schedule.mastery,
+                    nextSchedule = nextSchedule,
+                    nowUtcMs = nowUtcMs,
+                    todayLocalDay = todayLocalDay,
+                )
+            }
         if (clockRollback != null) {
             return CoreResult.Failure(clockRollback)
         }
 
         val updatedCard = requireNotNull(cardManager.card(cardId = cardId, activeTrackId = track.id))
-        val recallRecord = RecallRecord(
-            id = recallId,
-            cardId = cardId,
-            trackId = track.id,
-            source = source,
-            passed = passed,
-            recordedAtUtcMs = nowUtcMs,
-            recordedLocalDay = todayLocalDay,
-            prevIntervalDays = existingCard.schedule.intervalDays,
-            nextIntervalDays = nextSchedule.intervalDays,
-            prevMastery = existingCard.schedule.mastery,
-            nextMastery = nextSchedule.mastery,
-        )
+        val recallRecord =
+            RecallRecord(
+                id = recallId,
+                cardId = cardId,
+                trackId = track.id,
+                source = source,
+                passed = passed,
+                recordedAtUtcMs = nowUtcMs,
+                recordedLocalDay = todayLocalDay,
+                prevIntervalDays = existingCard.schedule.intervalDays,
+                nextIntervalDays = nextSchedule.intervalDays,
+                prevMastery = existingCard.schedule.mastery,
+                nextMastery = nextSchedule.mastery,
+            )
         return CoreResult.Success(
             RecallOutcome(
                 recall = recallRecord,
@@ -167,15 +171,17 @@ internal class ReviewScheduler(
                 ),
             )
         }
-        val normalizedAudioUri = when {
-            audioUri == null -> null
-            audioUri.trim().isEmpty() -> return CoreResult.Failure(
-                CoreError.InvalidPronunciationAttempt("audioUri must not be blank"),
-            )
-            else -> audioUri.trim()
-        }
-        val existingCard = cardManager.card(cardId = cardId, activeTrackId = track.id)
-            ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
+        val normalizedAudioUri =
+            when {
+                audioUri == null -> null
+                audioUri.trim().isEmpty() -> return CoreResult.Failure(
+                    CoreError.InvalidPronunciationAttempt("audioUri must not be blank"),
+                )
+                else -> audioUri.trim()
+            }
+        val existingCard =
+            cardManager.card(cardId = cardId, activeTrackId = track.id)
+                ?: return CoreResult.Failure(CoreError.CardNotFound(cardId))
         if (existingCard.isIncomplete) {
             return CoreResult.Failure(CoreError.IncompleteCardNotEligible(cardId))
         }
@@ -201,18 +207,19 @@ internal class ReviewScheduler(
                 recorded_at_utc_ms = nowUtcMs,
                 recorded_local_day = todayLocalDay,
             )
-            val attempt = PronunciationAttemptRecord(
-                id = attemptId,
-                cardId = cardId,
-                trackId = track.id,
-                band = band,
-                assessment = assessment,
-                modelVersion = modelVersion,
-                audioUri = normalizedAudioUri,
-                recallId = null,
-                recordedAtUtcMs = nowUtcMs,
-                recordedLocalDay = todayLocalDay,
-            )
+            val attempt =
+                PronunciationAttemptRecord(
+                    id = attemptId,
+                    cardId = cardId,
+                    trackId = track.id,
+                    band = band,
+                    assessment = assessment,
+                    modelVersion = modelVersion,
+                    audioUri = normalizedAudioUri,
+                    recallId = null,
+                    recordedAtUtcMs = nowUtcMs,
+                    recordedLocalDay = todayLocalDay,
+                )
             return CoreResult.Success(
                 PronunciationAttemptOutcome(
                     attempt = attempt,
@@ -223,88 +230,96 @@ internal class ReviewScheduler(
         }
 
         // GOOD or CLOSE -> atomically record passing PRONUNCIATION Recall + PronunciationAttempt linked by recall_id.
-        val transition = Fsrs5Scheduler.computeNextSchedule(
-            current = existingCard.schedule,
-            source = RecallSource.PRONUNCIATION,
-            passed = true,
-            todayLocalDay = todayLocalDay,
-        )
+        val transition =
+            Fsrs5Scheduler.computeNextSchedule(
+                current = existingCard.schedule,
+                source = RecallSource.PRONUNCIATION,
+                passed = true,
+                todayLocalDay = todayLocalDay,
+            )
         val nextSchedule = transition.nextSchedule
         val recallId = idGenerator.nextId()
 
-        val clockRollback = runClockGuardedRecallTx(
-            observedUtcMs = nowUtcMs,
-            tzOffsetMinutes = tzOffsetMinutes,
-        ) {
-            persistRecallAndScheduleInTx(
-                trackId = track.id,
-                cardId = cardId,
-                recallId = recallId,
-                source = RecallSource.PRONUNCIATION,
-                passed = true,
-                prevIntervalDays = existingCard.schedule.intervalDays,
-                prevMastery = existingCard.schedule.mastery,
-                nextSchedule = nextSchedule,
-                nowUtcMs = nowUtcMs,
-                todayLocalDay = todayLocalDay,
-            )
-            database.pronunciationAttemptsQueries.insertPronunciationAttempt(
-                id = attemptId,
-                card_id = cardId,
-                track_id = track.id,
-                band = band.name,
-                assessment_json = encodedAssessment,
-                model_version = modelVersion,
-                audio_uri = normalizedAudioUri,
-                recall_id = recallId,
-                recorded_at_utc_ms = nowUtcMs,
-                recorded_local_day = todayLocalDay,
-            )
-        }
+        val clockRollback =
+            runClockGuardedRecallTx(
+                observedUtcMs = nowUtcMs,
+                tzOffsetMinutes = tzOffsetMinutes,
+            ) {
+                persistRecallAndScheduleInTx(
+                    trackId = track.id,
+                    cardId = cardId,
+                    recallId = recallId,
+                    source = RecallSource.PRONUNCIATION,
+                    passed = true,
+                    prevIntervalDays = existingCard.schedule.intervalDays,
+                    prevMastery = existingCard.schedule.mastery,
+                    nextSchedule = nextSchedule,
+                    nowUtcMs = nowUtcMs,
+                    todayLocalDay = todayLocalDay,
+                )
+                database.pronunciationAttemptsQueries.insertPronunciationAttempt(
+                    id = attemptId,
+                    card_id = cardId,
+                    track_id = track.id,
+                    band = band.name,
+                    assessment_json = encodedAssessment,
+                    model_version = modelVersion,
+                    audio_uri = normalizedAudioUri,
+                    recall_id = recallId,
+                    recorded_at_utc_ms = nowUtcMs,
+                    recorded_local_day = todayLocalDay,
+                )
+            }
         if (clockRollback != null) {
             return CoreResult.Failure(clockRollback)
         }
 
         val updatedCard = requireNotNull(cardManager.card(cardId = cardId, activeTrackId = track.id))
-        val recallRecord = RecallRecord(
-            id = recallId,
-            cardId = cardId,
-            trackId = track.id,
-            source = RecallSource.PRONUNCIATION,
-            passed = true,
-            recordedAtUtcMs = nowUtcMs,
-            recordedLocalDay = todayLocalDay,
-            prevIntervalDays = existingCard.schedule.intervalDays,
-            nextIntervalDays = nextSchedule.intervalDays,
-            prevMastery = existingCard.schedule.mastery,
-            nextMastery = nextSchedule.mastery,
-        )
-        val attempt = PronunciationAttemptRecord(
-            id = attemptId,
-            cardId = cardId,
-            trackId = track.id,
-            band = band,
-            assessment = assessment,
-            modelVersion = modelVersion,
-            audioUri = normalizedAudioUri,
-            recallId = recallId,
-            recordedAtUtcMs = nowUtcMs,
-            recordedLocalDay = todayLocalDay,
-        )
+        val recallRecord =
+            RecallRecord(
+                id = recallId,
+                cardId = cardId,
+                trackId = track.id,
+                source = RecallSource.PRONUNCIATION,
+                passed = true,
+                recordedAtUtcMs = nowUtcMs,
+                recordedLocalDay = todayLocalDay,
+                prevIntervalDays = existingCard.schedule.intervalDays,
+                nextIntervalDays = nextSchedule.intervalDays,
+                prevMastery = existingCard.schedule.mastery,
+                nextMastery = nextSchedule.mastery,
+            )
+        val attempt =
+            PronunciationAttemptRecord(
+                id = attemptId,
+                cardId = cardId,
+                trackId = track.id,
+                band = band,
+                assessment = assessment,
+                modelVersion = modelVersion,
+                audioUri = normalizedAudioUri,
+                recallId = recallId,
+                recordedAtUtcMs = nowUtcMs,
+                recordedLocalDay = todayLocalDay,
+            )
         return CoreResult.Success(
             PronunciationAttemptOutcome(
                 attempt = attempt,
-                recallOutcome = RecallOutcome(
-                    recall = recallRecord,
-                    card = updatedCard,
-                    intervalAdvanced = transition.intervalAdvanced,
-                ),
+                recallOutcome =
+                    RecallOutcome(
+                        recall = recallRecord,
+                        card = updatedCard,
+                        intervalAdvanced = transition.intervalAdvanced,
+                    ),
                 card = updatedCard,
             ),
         )
     }
 
-    fun recallsForCard(activeTrackId: String?, cardId: String): List<RecallRecord> {
+    fun recallsForCard(
+        activeTrackId: String?,
+        cardId: String,
+    ): List<RecallRecord> {
         val trackId = activeTrackId ?: return emptyList()
         return database.recallsQueries
             .selectRecallsByCardAndTrack(card_id = cardId, track_id = trackId)
@@ -325,7 +340,10 @@ internal class ReviewScheduler(
 
     fun masteredCardCount(activeTrackId: String?): Int {
         val trackId = activeTrackId ?: return 0
-        return database.cardsQueries.countMasteredCardsByTrack(trackId).executeAsOne().toInt()
+        return database.cardsQueries
+            .countMasteredCardsByTrack(trackId)
+            .executeAsOne()
+            .toInt()
     }
 
     private inline fun runClockGuardedRecallTx(
@@ -335,11 +353,12 @@ internal class ReviewScheduler(
     ): CoreError.ClockRollbackDetected? {
         var rejected: StreakTransition.ClockRollbackRejected? = null
         database.transaction {
-            val streakTransition = streakTracker.recordActivityInTx(
-                activityType = LearningActivityType.RECALL_RECORDED,
-                observedUtcMs = observedUtcMs,
-                tzOffsetMinutes = tzOffsetMinutes,
-            )
+            val streakTransition =
+                streakTracker.recordActivityInTx(
+                    activityType = LearningActivityType.RECALL_RECORDED,
+                    observedUtcMs = observedUtcMs,
+                    tzOffsetMinutes = tzOffsetMinutes,
+                )
             if (streakTransition is StreakTransition.ClockRollbackRejected) {
                 rejected = streakTransition
                 return@transaction
@@ -396,19 +415,20 @@ internal class ReviewScheduler(
     }
 }
 
-private fun Recalls.toDomain(): RecallRecord = RecallRecord(
-    id = id,
-    cardId = card_id,
-    trackId = track_id,
-    source = RecallSource.valueOf(source),
-    passed = passed != 0L,
-    recordedAtUtcMs = recorded_at_utc_ms,
-    recordedLocalDay = recorded_local_day,
-    prevIntervalDays = prev_interval_days.toInt(),
-    nextIntervalDays = next_interval_days.toInt(),
-    prevMastery = Mastery.valueOf(prev_mastery),
-    nextMastery = Mastery.valueOf(next_mastery),
-)
+private fun Recalls.toDomain(): RecallRecord =
+    RecallRecord(
+        id = id,
+        cardId = card_id,
+        trackId = track_id,
+        source = RecallSource.valueOf(source),
+        passed = passed != 0L,
+        recordedAtUtcMs = recorded_at_utc_ms,
+        recordedLocalDay = recorded_local_day,
+        prevIntervalDays = prev_interval_days.toInt(),
+        nextIntervalDays = next_interval_days.toInt(),
+        prevMastery = Mastery.valueOf(prev_mastery),
+        nextMastery = Mastery.valueOf(next_mastery),
+    )
 
 private fun Pronunciation_attempts.toDomain(): PronunciationAttemptRecord =
     PronunciationAttemptRecord(

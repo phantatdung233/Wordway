@@ -24,7 +24,10 @@ class CrossStackContractFixtureTest {
         }
     }
 
-    private fun fixtureFiles(contract: String, bucket: String): List<Path> {
+    private fun fixtureFiles(
+        contract: String,
+        bucket: String,
+    ): List<Path> {
         val dir = locateContractsRoot().resolve("fixtures").resolve(contract).resolve(bucket)
         assertTrue(Files.isDirectory(dir), "Expected fixture directory to exist: $dir")
         return Files.list(dir).use { stream ->

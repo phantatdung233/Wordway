@@ -32,22 +32,24 @@ class WordwayCoreReviewTest {
         canonicalTerm: String = term.lowercase(),
         sense: String = "cái cốc",
         topic: String = "Dining",
-    ): CardCandidate = CardCandidate(
-        term = term,
-        canonicalTerm = canonicalTerm,
-        partOfSpeech = PartOfSpeech.NOUN,
-        sense = sense,
-        phonetic = "/kʌp/",
-        example = CardExample(
-            target = "I drink coffee from a $term.",
-            native = "Tôi uống cà phê bằng $sense.",
-        ),
-        topic = topic,
-        difficulty = Difficulty.A1,
-        targetLanguage = TargetLanguage.EN,
-        nativeLanguage = LanguageCode.VI,
-        confidence = 0.96,
-    )
+    ): CardCandidate =
+        CardCandidate(
+            term = term,
+            canonicalTerm = canonicalTerm,
+            partOfSpeech = PartOfSpeech.NOUN,
+            sense = sense,
+            phonetic = "/kʌp/",
+            example =
+                CardExample(
+                    target = "I drink coffee from a $term.",
+                    native = "Tôi uống cà phê bằng $sense.",
+                ),
+            topic = topic,
+            difficulty = Difficulty.A1,
+            targetLanguage = TargetLanguage.EN,
+            nativeLanguage = LanguageCode.VI,
+            confidence = 0.96,
+        )
 
     private fun graduateCardToMastered(
         core: WordwayCore,
@@ -86,9 +88,11 @@ class WordwayCoreReviewTest {
             )
 
             // Guard: EC-10 IncompleteCard is strictly rejected from recordRecall.
-            val incomplete = core.saveIncompleteCard(
-                IncompleteCardInput(term = "kettle", partOfSpeech = PartOfSpeech.NOUN),
-            ).getOrThrow()
+            val incomplete =
+                core
+                    .saveIncompleteCard(
+                        IncompleteCardInput(term = "kettle", partOfSpeech = PartOfSpeech.NOUN),
+                    ).getOrThrow()
             assertEquals(
                 CoreResult.Failure(CoreError.IncompleteCardNotEligible(incomplete.id)),
                 core.recordRecall(incomplete.id, RecallSource.REVIEW, passed = true),
@@ -96,9 +100,10 @@ class WordwayCoreReviewTest {
             assertEquals(emptyList(), core.recallsForCard(incomplete.id))
 
             // Save complete card in active EN track.
-            val created = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
-            ).card
+            val created =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
+                ).card
             assertEquals(Mastery.NEW, created.mastery)
             assertEquals(0, core.state.value.masteredCardCount)
 
@@ -196,9 +201,10 @@ class WordwayCoreReviewTest {
             val core = WordwayCore(driver = it, clock = clock)
             core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
 
-            val card = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
-            ).card
+            val card =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
+                ).card
 
             // Spam 5 passing MINIGAME recalls on day 1.
             val first = core.recordRecall(card.id, RecallSource.MINIGAME, passed = true).getOrThrow()
@@ -263,32 +269,36 @@ class WordwayCoreReviewTest {
     private fun sampleAssessment(
         term: String,
         band: Band,
-        overall: Double = when (band) {
-            Band.GOOD -> 91.5
-            Band.CLOSE -> 76.0
-            Band.NEEDS_PRACTICE -> 48.0
-        },
+        overall: Double =
+            when (band) {
+                Band.GOOD -> 91.5
+                Band.CLOSE -> 76.0
+                Band.NEEDS_PRACTICE -> 48.0
+            },
         modelVersion: String = "pam-v1.0-en",
-    ): PronunciationAssessment = PronunciationAssessment(
-        overall = overall,
-        band = band,
-        confidence = 0.92,
-        modelVersion = modelVersion,
-        words = listOf(
-            WordAssessment(
-                text = term,
-                score = overall,
-                phonemes = listOf(
-                    PhonemeAssessment(
-                        expected = "θ",
-                        heard = if (band == Band.NEEDS_PRACTICE) "t" else "θ",
+    ): PronunciationAssessment =
+        PronunciationAssessment(
+            overall = overall,
+            band = band,
+            confidence = 0.92,
+            modelVersion = modelVersion,
+            words =
+                listOf(
+                    WordAssessment(
+                        text = term,
                         score = overall,
-                        error = if (band == Band.NEEDS_PRACTICE) PhonemeErrorType.SUBSTITUTION else null,
+                        phonemes =
+                            listOf(
+                                PhonemeAssessment(
+                                    expected = "θ",
+                                    heard = if (band == Band.NEEDS_PRACTICE) "t" else "θ",
+                                    score = overall,
+                                    error = if (band == Band.NEEDS_PRACTICE) PhonemeErrorType.SUBSTITUTION else null,
+                                ),
+                            ),
                     ),
                 ),
-            ),
-        ),
-    )
+        )
 
     @Test
     fun pronunciationCapsLearningAtTwentyDaysNeverGraduatesWithoutReviewAndNeverShrinks() {
@@ -300,9 +310,11 @@ class WordwayCoreReviewTest {
             core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
 
             // EC-10: IncompleteCard rejected from recordPronunciationAttempt.
-            val incomplete = core.saveIncompleteCard(
-                IncompleteCardInput(term = "three", partOfSpeech = PartOfSpeech.NUMERAL),
-            ).getOrThrow()
+            val incomplete =
+                core
+                    .saveIncompleteCard(
+                        IncompleteCardInput(term = "three", partOfSpeech = PartOfSpeech.NUMERAL),
+                    ).getOrThrow()
             assertEquals(
                 CoreResult.Failure(CoreError.IncompleteCardNotEligible(incomplete.id)),
                 core.recordPronunciationAttempt(incomplete.id, Band.GOOD),
@@ -310,36 +322,41 @@ class WordwayCoreReviewTest {
             assertEquals(emptyList(), core.pronunciationHistoryForCard(incomplete.id))
 
             // Start with a fresh NEW card and progress strictly through public recordPronunciationAttempt calls.
-            val card = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
-            ).card
+            val card =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
+                ).card
 
             // Validation guards: mismatched assessment band and blank audioUri are rejected.
-            val mismatched = core.recordPronunciationAttempt(
-                cardId = card.id,
-                band = Band.GOOD,
-                assessment = sampleAssessment("cup", Band.CLOSE),
-            )
+            val mismatched =
+                core.recordPronunciationAttempt(
+                    cardId = card.id,
+                    band = Band.GOOD,
+                    assessment = sampleAssessment("cup", Band.CLOSE),
+                )
             assertIs<CoreResult.Failure>(mismatched)
             assertIs<CoreError.InvalidPronunciationAttempt>(mismatched.error)
 
-            val blankAudio = core.recordPronunciationAttempt(
-                cardId = card.id,
-                band = Band.GOOD,
-                audioUri = "   ",
-            )
+            val blankAudio =
+                core.recordPronunciationAttempt(
+                    cardId = card.id,
+                    band = Band.GOOD,
+                    audioUri = "   ",
+                )
             assertIs<CoreResult.Failure>(blankAudio)
             assertIs<CoreError.InvalidPronunciationAttempt>(blankAudio.error)
 
             // Repeated GOOD pronunciation attempts advance interval with 0.5x delta (never shrinking) until hitting 20d cap,
             // staying strictly LEARNING with hasNonPronunciationPass == false.
             val goodAssessment = sampleAssessment("cup", Band.GOOD)
-            var lastPronOutcome = core.recordPronunciationAttempt(
-                cardId = card.id,
-                band = Band.GOOD,
-                assessment = goodAssessment,
-                audioUri = "file:///audio/cup-1.wav",
-            ).getOrThrow()
+            var lastPronOutcome =
+                core
+                    .recordPronunciationAttempt(
+                        cardId = card.id,
+                        band = Band.GOOD,
+                        assessment = goodAssessment,
+                        audioUri = "file:///audio/cup-1.wav",
+                    ).getOrThrow()
             val firstRecall = assertNotNull(lastPronOutcome.recallOutcome)
             assertTrue(firstRecall.intervalAdvanced)
             assertEquals(firstRecall.recall.id, lastPronOutcome.attempt.recallId)
@@ -354,12 +371,17 @@ class WordwayCoreReviewTest {
             var previousInterval = lastPronOutcome.card.schedule.intervalDays
             var attemptsCount = 1
             while (lastPronOutcome.card.schedule.intervalDays < 20) {
-                clock.advanceDays(lastPronOutcome.card.schedule.intervalDays.toLong())
-                lastPronOutcome = core.recordPronunciationAttempt(
-                    cardId = card.id,
-                    band = Band.GOOD,
-                    assessment = goodAssessment,
-                ).getOrThrow()
+                clock.advanceDays(
+                    lastPronOutcome.card.schedule.intervalDays
+                        .toLong(),
+                )
+                lastPronOutcome =
+                    core
+                        .recordPronunciationAttempt(
+                            cardId = card.id,
+                            band = Band.GOOD,
+                            assessment = goodAssessment,
+                        ).getOrThrow()
                 attemptsCount += 1
                 assertTrue(
                     lastPronOutcome.card.schedule.intervalDays > previousInterval,
@@ -375,11 +397,13 @@ class WordwayCoreReviewTest {
 
             // Step 2: Advance +20d -> CLOSE at 20d -> stays capped at 20d, never shrinks, never graduates to MASTERED.
             clock.advanceDays(20)
-            val p2 = core.recordPronunciationAttempt(
-                cardId = card.id,
-                band = Band.CLOSE,
-                assessment = sampleAssessment("cup", Band.CLOSE),
-            ).getOrThrow()
+            val p2 =
+                core
+                    .recordPronunciationAttempt(
+                        cardId = card.id,
+                        band = Band.CLOSE,
+                        assessment = sampleAssessment("cup", Band.CLOSE),
+                    ).getOrThrow()
             attemptsCount += 1
             val p2Recall = assertNotNull(p2.recallOutcome)
             assertFalse(p2Recall.intervalAdvanced)
@@ -393,11 +417,13 @@ class WordwayCoreReviewTest {
             // Step 3: NEEDS_PRACTICE -> saves attempt only, ZERO Recall, schedule unchanged.
             val recallsBeforeNeedsPractice = core.recallsForCard(card.id)
             val dueBeforeNeedsPractice = p2.card.dueLocalDay
-            val np = core.recordPronunciationAttempt(
-                cardId = card.id,
-                band = Band.NEEDS_PRACTICE,
-                assessment = sampleAssessment("cup", Band.NEEDS_PRACTICE),
-            ).getOrThrow()
+            val np =
+                core
+                    .recordPronunciationAttempt(
+                        cardId = card.id,
+                        band = Band.NEEDS_PRACTICE,
+                        assessment = sampleAssessment("cup", Band.NEEDS_PRACTICE),
+                    ).getOrThrow()
             attemptsCount += 1
             assertNull(np.recallOutcome)
             assertNull(np.attempt.recallId)
@@ -417,9 +443,10 @@ class WordwayCoreReviewTest {
             assertTrue(reviewGrad.card.schedule.hasNonPronunciationPass)
 
             // Also verify a smaller LEARNING card (after 1 GOOD pron -> 2d) advances via 0.5x delta without shrinking.
-            val smallCard = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "mug", sense = "ca uống nước")).getOrThrow(),
-            ).card
+            val smallCard =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "mug", sense = "ca uống nước")).getOrThrow(),
+                ).card
             val smallFirst = core.recordPronunciationAttempt(smallCard.id, Band.GOOD).getOrThrow()
             assertEquals(2, smallFirst.card.schedule.intervalDays)
             clock.advanceDays(2)
@@ -439,9 +466,10 @@ class WordwayCoreReviewTest {
             val core = WordwayCore(driver = it, clock = clock)
             val enTrack = core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
 
-            val three = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "three", sense = "số ba")).getOrThrow(),
-            ).card
+            val three =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "three", sense = "số ba")).getOrThrow(),
+                ).card
             graduateCardToMastered(core, clock, three.id)
             val masteredBeforePron = core.card(three.id)!!
             val masteredSchedule = masteredBeforePron.schedule
@@ -455,12 +483,14 @@ class WordwayCoreReviewTest {
 
             // AC-06.1: NEEDS_PRACTICE leaves Mastery, due date, schedule, and recalls table untouched.
             val npAssessment = sampleAssessment("three", Band.NEEDS_PRACTICE)
-            val npOutcome = core.recordPronunciationAttempt(
-                cardId = three.id,
-                band = Band.NEEDS_PRACTICE,
-                assessment = npAssessment,
-                audioUri = "file:///audio/three-1.wav",
-            ).getOrThrow()
+            val npOutcome =
+                core
+                    .recordPronunciationAttempt(
+                        cardId = three.id,
+                        band = Band.NEEDS_PRACTICE,
+                        assessment = npAssessment,
+                        audioUri = "file:///audio/three-1.wav",
+                    ).getOrThrow()
 
             assertNull(npOutcome.recallOutcome)
             assertNull(npOutcome.attempt.recallId)
@@ -472,11 +502,13 @@ class WordwayCoreReviewTest {
             // GOOD pronunciation on already-MASTERED 35d card must NOT shrink interval to 20d.
             clock.advanceMinutes(10)
             val goodAssessment = sampleAssessment("three", Band.GOOD)
-            val goodOutcome = core.recordPronunciationAttempt(
-                cardId = three.id,
-                band = Band.GOOD,
-                assessment = goodAssessment,
-            ).getOrThrow()
+            val goodOutcome =
+                core
+                    .recordPronunciationAttempt(
+                        cardId = three.id,
+                        band = Band.GOOD,
+                        assessment = goodAssessment,
+                    ).getOrThrow()
 
             val goodRecall = assertNotNull(goodOutcome.recallOutcome)
             assertFalse(goodRecall.intervalAdvanced)
@@ -509,9 +541,10 @@ class WordwayCoreReviewTest {
             core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
 
             // 1. MASTERED at 35d forgotten via REVIEW -> LEARNING with 7-day soft lapse (not 1 day!).
-            val mastered35 = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
-            ).card
+            val mastered35 =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
+                ).card
             graduateCardToMastered(core, clock, mastered35.id, RecallSource.REVIEW)
             assertEquals(35, core.card(mastered35.id)!!.schedule.intervalDays)
             assertEquals(1, core.state.value.masteredCardCount)
@@ -539,27 +572,41 @@ class WordwayCoreReviewTest {
 
             // 2. MASTERED card with higher difficulty (via an initial lapse then MINIGAME passes) graduates in 21..27d;
             //    forgetting it via MINIGAME applies proportional soft lapse floor(0.25 * prevInterval) (< 7 days)!
-            val masteredMinigame = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "plate", sense = "cái đĩa")).getOrThrow(),
-            ).card
+            val masteredMinigame =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "plate", sense = "cái đĩa")).getOrThrow(),
+                ).card
             core.recordRecall(masteredMinigame.id, RecallSource.REVIEW, passed = false).getOrThrow()
             clock.advanceDays(1)
             graduateCardToMastered(core, clock, masteredMinigame.id, RecallSource.MINIGAME)
             val prevMinigameInterval = core.card(masteredMinigame.id)!!.schedule.intervalDays
-            assertTrue(prevMinigameInterval in 21..27, "Expected graduation interval in 21..27, got $prevMinigameInterval")
+            assertTrue(
+                prevMinigameInterval in 21..27,
+                "Expected graduation interval in 21..27, got $prevMinigameInterval",
+            )
             clock.advanceDays(prevMinigameInterval.toLong())
-            val softLapseMinigame = core.recordRecall(masteredMinigame.id, RecallSource.MINIGAME, passed = false).getOrThrow()
+            val softLapseMinigame =
+                core
+                    .recordRecall(
+                        masteredMinigame.id,
+                        RecallSource.MINIGAME,
+                        passed = false,
+                    ).getOrThrow()
             val expectedSoftLapseDays = minOf(7, maxOf(1, prevMinigameInterval / 4))
-            assertTrue(expectedSoftLapseDays in 5..6, "Expected sub-7d proportional soft lapse, got $expectedSoftLapseDays")
+            assertTrue(
+                expectedSoftLapseDays in 5..6,
+                "Expected sub-7d proportional soft lapse, got $expectedSoftLapseDays",
+            )
             assertFalse(softLapseMinigame.intervalAdvanced)
             assertEquals(Mastery.LEARNING, softLapseMinigame.card.mastery)
             assertEquals(expectedSoftLapseDays, softLapseMinigame.card.schedule.intervalDays)
             assertEquals(expectedSoftLapseDays.toDouble(), softLapseMinigame.card.schedule.stability)
 
             // 3. NEW card forgotten via REVIEW -> 1-day interval, LEARNING.
-            val newCard = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "spoon", sense = "cái thìa")).getOrThrow(),
-            ).card
+            val newCard =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "spoon", sense = "cái thìa")).getOrThrow(),
+                ).card
             val newFail = core.recordRecall(newCard.id, RecallSource.REVIEW, passed = false).getOrThrow()
             assertFalse(newFail.intervalAdvanced)
             assertEquals(Mastery.LEARNING, newFail.card.mastery)
@@ -569,9 +616,10 @@ class WordwayCoreReviewTest {
             assertFalse(newFail.card.schedule.hasNonPronunciationPass)
 
             // 4. LEARNING card (11d via 2 REVIEW passes) forgotten via MINIGAME -> resets to 1-day interval.
-            val learningCard = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "fork", sense = "cái nĩa")).getOrThrow(),
-            ).card
+            val learningCard =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "fork", sense = "cái nĩa")).getOrThrow(),
+                ).card
             core.recordRecall(learningCard.id, RecallSource.REVIEW, passed = true).getOrThrow()
             clock.advanceDays(3)
             val learning11 = core.recordRecall(learningCard.id, RecallSource.REVIEW, passed = true).getOrThrow().card
@@ -599,13 +647,16 @@ class WordwayCoreReviewTest {
             assertEquals(emptyList(), core.reviewQueue())
 
             val enTrack = core.createTrack(TargetLanguage.EN, Level.A2, dailyReviewCap = 3).getOrThrow()
-            val jaTrack = core.createTrack(TargetLanguage.JA, Level.A1, dailyReviewCap = 10, activate = false)
-                .getOrThrow()
+            val jaTrack =
+                core
+                    .createTrack(TargetLanguage.JA, Level.A1, dailyReviewCap = 10, activate = false)
+                    .getOrThrow()
 
             // Day 0 (2026-11-11): cardHighR graduates across Day 0 -> Day 3 -> Day 14 -> MASTERED (S=34.55, due Day 49).
-            val cardHighR = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "steady", sense = "ổn định")).getOrThrow(),
-            ).card
+            val cardHighR =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "steady", sense = "ổn định")).getOrThrow(),
+                ).card
             core.recordRecall(cardHighR.id, RecallSource.REVIEW, passed = true).getOrThrow()
             clock.advanceDays(3) // Day 3
             core.recordRecall(cardHighR.id, RecallSource.REVIEW, passed = true).getOrThrow()
@@ -613,42 +664,49 @@ class WordwayCoreReviewTest {
             core.recordRecall(cardHighR.id, RecallSource.REVIEW, passed = true).getOrThrow()
 
             // Day 14: cardLowestR -> MINIGAME pass (S=2.0, due Day 16; on Day 49 elapsed=35d -> LOWEST R!).
-            val cardLowestR = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "critical", sense = "nguy cấp")).getOrThrow(),
-            ).card
+            val cardLowestR =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "critical", sense = "nguy cấp")).getOrThrow(),
+                ).card
             core.recordRecall(cardLowestR.id, RecallSource.MINIGAME, passed = true).getOrThrow()
 
             // Day 24 (+10d): cardLowR -> REVIEW pass (S=3.17, due Day 27; on Day 49 elapsed=25d -> 2nd lowest R!).
             clock.advanceDays(10) // Day 24
-            val cardLowR = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "urgent", sense = "khẩn cấp")).getOrThrow(),
-            ).card
+            val cardLowR =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "urgent", sense = "khẩn cấp")).getOrThrow(),
+                ).card
             core.recordRecall(cardLowR.id, RecallSource.REVIEW, passed = true).getOrThrow()
 
             // Day 25 (+1d): cardMidR -> REVIEW pass (3d), then Day 28 (+3d): REVIEW pass (S=10.74, due Day 39; on Day 49 elapsed=21d -> 3rd lowest R!).
             clock.advanceDays(1) // Day 25
-            val cardMidR = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "fading", sense = "mờ dần")).getOrThrow(),
-            ).card
+            val cardMidR =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "fading", sense = "mờ dần")).getOrThrow(),
+                ).card
             core.recordRecall(cardMidR.id, RecallSource.REVIEW, passed = true).getOrThrow()
             clock.advanceDays(3) // Day 28
             core.recordRecall(cardMidR.id, RecallSource.REVIEW, passed = true).getOrThrow()
 
             // Day 48 (+20d): futureCard -> REVIEW pass (3d, due Day 51 -> NOT due on Day 49!).
             clock.advanceDays(20) // Day 48
-            val futureCard = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "future", sense = "tương lai")).getOrThrow(),
-            ).card
+            val futureCard =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "future", sense = "tương lai")).getOrThrow(),
+                ).card
             core.recordRecall(futureCard.id, RecallSource.REVIEW, passed = true).getOrThrow()
 
             // Day 49 (+1d, 2026-12-30): create IncompleteCard (excluded) and fresh NEW card (lowest priority after reviewed due cards).
             clock.advanceDays(1) // Day 49
-            val incomplete = core.saveIncompleteCard(
-                IncompleteCardInput(term = "incomplete-term", partOfSpeech = PartOfSpeech.NOUN),
-            ).getOrThrow()
-            val newCard = assertIs<SaveCardOutcome.Created>(
-                core.saveCardCandidate(englishCandidate(term = "fresh", sense = "mới")).getOrThrow(),
-            ).card
+            val incomplete =
+                core
+                    .saveIncompleteCard(
+                        IncompleteCardInput(term = "incomplete-term", partOfSpeech = PartOfSpeech.NOUN),
+                    ).getOrThrow()
+            val newCard =
+                assertIs<SaveCardOutcome.Created>(
+                    core.saveCardCandidate(englishCandidate(term = "fresh", sense = "mới")).getOrThrow(),
+                ).card
 
             // Default reviewQueue() caps at Track.dailyReviewCap = 3 and orders strictly by lowest retrievability first!
             val queue = core.reviewQueue()
@@ -703,60 +761,67 @@ class WordwayCoreReviewTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun viewModelSurfacesReviewAndPronunciationStateUpdatesAndMergePreservesRecallHistory() = runTest {
-        val driver = createInMemorySqlDriver()
-        driver.use {
-            val clock = FakeClock(utcMs = 1_796_349_600_000L, tzOffsetMinutes = 420)
-            val core = WordwayCore(driver = it, clock = clock)
-            val viewModel = WordwayViewModel(core)
-            val emissions = mutableListOf<WordwayUiState>()
-            val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                viewModel.uiState.collect { snapshot -> emissions.add(snapshot) }
-            }
+    fun viewModelSurfacesReviewAndPronunciationStateUpdatesAndMergePreservesRecallHistory() =
+        runTest {
+            val driver = createInMemorySqlDriver()
+            driver.use {
+                val clock = FakeClock(utcMs = 1_796_349_600_000L, tzOffsetMinutes = 420)
+                val core = WordwayCore(driver = it, clock = clock)
+                val viewModel = WordwayViewModel(core)
+                val emissions = mutableListOf<WordwayUiState>()
+                val collectJob =
+                    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                        viewModel.uiState.collect { snapshot -> emissions.add(snapshot) }
+                    }
 
-            try {
-                core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
-                val incomplete = core.saveIncompleteCard(
-                    IncompleteCardInput(term = "draft", partOfSpeech = PartOfSpeech.NOUN),
-                ).getOrThrow()
-                val cardA = assertIs<SaveCardOutcome.Created>(
-                    core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
-                ).card
-                val cardB = assertIs<SaveCardOutcome.Created>(
-                    core.saveCardCandidate(englishCandidate(term = "mug", sense = "cái ca")).getOrThrow(),
-                ).card
-                assertEquals(2, emissions.last().dueReviewCount)
+                try {
+                    core.createTrack(TargetLanguage.EN, Level.A2).getOrThrow()
+                    val incomplete =
+                        core
+                            .saveIncompleteCard(
+                                IncompleteCardInput(term = "draft", partOfSpeech = PartOfSpeech.NOUN),
+                            ).getOrThrow()
+                    val cardA =
+                        assertIs<SaveCardOutcome.Created>(
+                            core.saveCardCandidate(englishCandidate(term = "cup", sense = "cái cốc")).getOrThrow(),
+                        ).card
+                    val cardB =
+                        assertIs<SaveCardOutcome.Created>(
+                            core.saveCardCandidate(englishCandidate(term = "mug", sense = "cái ca")).getOrThrow(),
+                        ).card
+                    assertEquals(2, emissions.last().dueReviewCount)
 
-                // ViewModel surfaces IncompleteCardNotEligible in lastError.
-                val badRecall = viewModel.recordRecall(incomplete.id, RecallSource.REVIEW, passed = true)
-                assertIs<CoreResult.Failure>(badRecall)
-                assertEquals(CoreError.IncompleteCardNotEligible(incomplete.id), emissions.last().lastError)
+                    // ViewModel surfaces IncompleteCardNotEligible in lastError.
+                    val badRecall = viewModel.recordRecall(incomplete.id, RecallSource.REVIEW, passed = true)
+                    assertIs<CoreResult.Failure>(badRecall)
+                    assertEquals(CoreError.IncompleteCardNotEligible(incomplete.id), emissions.last().lastError)
 
-                // Successful recall clears lastError and updates dueReviewCount.
-                viewModel.recordRecall(cardA.id, RecallSource.REVIEW, passed = true).getOrThrow()
-                assertNull(emissions.last().lastError)
-                assertEquals(1, emissions.last().dueReviewCount)
-                assertEquals(listOf(cardB.id), viewModel.reviewQueue().map { c -> c.id })
-                assertEquals(1, viewModel.recallsForCard(cardA.id).size)
+                    // Successful recall clears lastError and updates dueReviewCount.
+                    viewModel.recordRecall(cardA.id, RecallSource.REVIEW, passed = true).getOrThrow()
+                    assertNull(emissions.last().lastError)
+                    assertEquals(1, emissions.last().dueReviewCount)
+                    assertEquals(listOf(cardB.id), viewModel.reviewQueue().map { c -> c.id })
+                    assertEquals(1, viewModel.recallsForCard(cardA.id).size)
 
-                // Pronunciation attempt through ViewModel persists and links history.
-                viewModel.recordPronunciationAttempt(
-                    cardId = cardB.id,
-                    band = Band.NEEDS_PRACTICE,
-                    assessment = sampleAssessment("mug", Band.NEEDS_PRACTICE),
-                ).getOrThrow()
-                assertEquals(1, viewModel.pronunciationHistoryForCard(cardB.id).size)
-                assertEquals(emptyList(), viewModel.recallsForCard(cardB.id))
+                    // Pronunciation attempt through ViewModel persists and links history.
+                    viewModel
+                        .recordPronunciationAttempt(
+                            cardId = cardB.id,
+                            band = Band.NEEDS_PRACTICE,
+                            assessment = sampleAssessment("mug", Band.NEEDS_PRACTICE),
+                        ).getOrThrow()
+                    assertEquals(1, viewModel.pronunciationHistoryForCard(cardB.id).size)
+                    assertEquals(emptyList(), viewModel.recallsForCard(cardB.id))
 
-                // Merging cardA into cardB preserves cardA's recall history and cardB's pronunciation history on survivor!
-                val merged = core.mergeCards(sourceCardId = cardA.id, targetCardId = cardB.id).getOrThrow()
-                assertEquals(cardB.id, merged.id)
-                assertEquals(1, core.recallsForCard(merged.id).size)
-                assertEquals(1, core.pronunciationHistoryForCard(merged.id).size)
-            } finally {
-                collectJob.cancel()
-                viewModel.close()
+                    // Merging cardA into cardB preserves cardA's recall history and cardB's pronunciation history on survivor!
+                    val merged = core.mergeCards(sourceCardId = cardA.id, targetCardId = cardB.id).getOrThrow()
+                    assertEquals(cardB.id, merged.id)
+                    assertEquals(1, core.recallsForCard(merged.id).size)
+                    assertEquals(1, core.pronunciationHistoryForCard(merged.id).size)
+                } finally {
+                    collectJob.cancel()
+                    viewModel.close()
+                }
             }
         }
-    }
 }

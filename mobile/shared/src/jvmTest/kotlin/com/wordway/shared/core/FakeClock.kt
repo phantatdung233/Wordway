@@ -28,7 +28,10 @@ internal class FakeClock(
         utcMs -= days * 86_400_000L
     }
 
-    fun travel(elapsedHours: Long, newTzOffsetMinutes: Int) {
+    fun travel(
+        elapsedHours: Long,
+        newTzOffsetMinutes: Int,
+    ) {
         utcMs += elapsedHours * 3_600_000L
         tzOffsetMinutes = newTzOffsetMinutes
     }

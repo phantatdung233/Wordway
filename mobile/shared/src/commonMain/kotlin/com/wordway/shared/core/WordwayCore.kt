@@ -83,49 +83,54 @@ class WordwayCore(
 
     init {
         learnerId = ensureLearnerInitialized()
-        streakTracker = StreakTracker(
-            database = database,
-            learnerId = learnerId,
-            clock = clock,
-        )
-        cardManager = CardManager(
-            database = database,
-            clock = clock,
-            idGenerator = idGenerator,
-            streakTracker = streakTracker,
-        )
-        reviewScheduler = ReviewScheduler(
-            database = database,
-            cardManager = cardManager,
-            streakTracker = streakTracker,
-            clock = clock,
-            idGenerator = idGenerator,
-        )
-        askCoordinator = AskEngineCoordinator(
-            database = database,
-            learnerId = learnerId,
-            clock = clock,
-            idGenerator = idGenerator,
-            engine = engine,
-            currentLearner = { learner() },
-            resolveTrack = ::resolveTrackForEngine,
-            hasActiveConsent = ::hasActiveConsent,
-            evaluateAutoSaveForTrack = { track, candidates, photoUri ->
-                when (
-                    val res = cardManager.evaluateAutoSave(
-                        activeTrack = track,
-                        autoSaveEnabled = true,
-                        candidates = candidates,
-                        photoUri = photoUri,
-                        tripId = null,
-                    )
-                ) {
-                    is CoreResult.Success -> res.value
-                    is CoreResult.Failure -> null
-                }
-            },
-            refreshState = { refreshState() },
-        )
+        streakTracker =
+            StreakTracker(
+                database = database,
+                learnerId = learnerId,
+                clock = clock,
+            )
+        cardManager =
+            CardManager(
+                database = database,
+                clock = clock,
+                idGenerator = idGenerator,
+                streakTracker = streakTracker,
+            )
+        reviewScheduler =
+            ReviewScheduler(
+                database = database,
+                cardManager = cardManager,
+                streakTracker = streakTracker,
+                clock = clock,
+                idGenerator = idGenerator,
+            )
+        askCoordinator =
+            AskEngineCoordinator(
+                database = database,
+                learnerId = learnerId,
+                clock = clock,
+                idGenerator = idGenerator,
+                engine = engine,
+                currentLearner = { learner() },
+                resolveTrack = ::resolveTrackForEngine,
+                hasActiveConsent = ::hasActiveConsent,
+                evaluateAutoSaveForTrack = { track, candidates, photoUri ->
+                    when (
+                        val res =
+                            cardManager.evaluateAutoSave(
+                                activeTrack = track,
+                                autoSaveEnabled = true,
+                                candidates = candidates,
+                                photoUri = photoUri,
+                                tripId = null,
+                            )
+                    ) {
+                        is CoreResult.Success -> res.value
+                        is CoreResult.Failure -> null
+                    }
+                },
+                refreshState = { refreshState() },
+            )
         _state = MutableStateFlow(loadUiState())
     }
 
@@ -146,13 +151,13 @@ class WordwayCore(
         }
 
         val nativeLanguage = _state.value.learner.nativeLanguage
-        val existing = database.tracksQueries
-            .selectTrackByLanguages(
-                learner_id = learnerId,
-                native_language = nativeLanguage.isoCode,
-                target_language = targetLanguage.isoCode,
-            )
-            .executeAsOneOrNull()
+        val existing =
+            database.tracksQueries
+                .selectTrackByLanguages(
+                    learner_id = learnerId,
+                    native_language = nativeLanguage.isoCode,
+                    target_language = targetLanguage.isoCode,
+                ).executeAsOneOrNull()
         if (existing != null) {
             return CoreResult.Failure(CoreError.TrackAlreadyExists(targetLanguage))
         }
@@ -187,10 +192,11 @@ class WordwayCore(
     }
 
     fun switchActiveTrack(trackId: String): CoreResult<Track> {
-        val existing = database.tracksQueries
-            .selectTrackById(id = trackId, learner_id = learnerId)
-            .executeAsOneOrNull()
-            ?: return CoreResult.Failure(CoreError.TrackNotFound(trackId))
+        val existing =
+            database.tracksQueries
+                .selectTrackById(id = trackId, learner_id = learnerId)
+                .executeAsOneOrNull()
+                ?: return CoreResult.Failure(CoreError.TrackNotFound(trackId))
 
         database.learnerProfileQueries.updateActiveTrack(
             active_track_id = existing.id,
@@ -203,7 +209,10 @@ class WordwayCore(
         return CoreResult.Success(active)
     }
 
-    fun updateTrackLevel(trackId: String, level: Level): CoreResult<Track> {
+    fun updateTrackLevel(
+        trackId: String,
+        level: Level,
+    ): CoreResult<Track> {
         database.tracksQueries
             .selectTrackById(id = trackId, learner_id = learnerId)
             .executeAsOneOrNull()
@@ -221,7 +230,10 @@ class WordwayCore(
         return CoreResult.Success(updated)
     }
 
-    fun updateTrackDailyReviewCap(trackId: String, dailyReviewCap: Int): CoreResult<Track> {
+    fun updateTrackDailyReviewCap(
+        trackId: String,
+        dailyReviewCap: Int,
+    ): CoreResult<Track> {
         if (dailyReviewCap <= 0) {
             return CoreResult.Failure(CoreError.InvalidDailyReviewCap(dailyReviewCap))
         }
@@ -255,8 +267,7 @@ class WordwayCore(
         return refreshState().learner
     }
 
-    fun hasActiveConsent(type: ConsentType): Boolean =
-        type in _state.value.activeConsents
+    fun hasActiveConsent(type: ConsentType): Boolean = type in _state.value.activeConsents
 
     fun consentHistory(type: ConsentType? = null): List<ConsentRecord> =
         if (type == null) {
@@ -275,11 +286,12 @@ class WordwayCore(
         type: ConsentType,
         decision: ConsentDecision,
         policyVersion: String = DEFAULT_CONSENT_POLICY_VERSION,
-    ): ConsentRecord = recordConsentInternal(
-        type = type,
-        decision = decision,
-        policyVersion = policyVersion,
-    ).first
+    ): ConsentRecord =
+        recordConsentInternal(
+            type = type,
+            decision = decision,
+            policyVersion = policyVersion,
+        ).first
 
     private fun recordConsentInternal(
         type: ConsentType,
@@ -317,21 +329,23 @@ class WordwayCore(
             }
         }
 
-        val cancelledHandles = if (isCloudWithdrawal) {
-            askCoordinator.cancelInFlightCloudHandlesSync()
-        } else {
-            emptyList()
-        }
+        val cancelledHandles =
+            if (isCloudWithdrawal) {
+                askCoordinator.cancelInFlightCloudHandlesSync()
+            } else {
+                emptyList()
+            }
 
         refreshState()
-        val record = ConsentRecord(
-            id = recordId,
-            type = type,
-            decision = decision,
-            policyVersion = normalizedPolicyVersion,
-            recordedAtUtcMs = now,
-            recordedTzOffsetMinutes = tzOffset,
-        )
+        val record =
+            ConsentRecord(
+                id = recordId,
+                type = type,
+                decision = decision,
+                policyVersion = normalizedPolicyVersion,
+                recordedAtUtcMs = now,
+                recordedTzOffsetMinutes = tzOffset,
+            )
         return record to cancelledHandles
     }
 
@@ -429,15 +443,16 @@ class WordwayCore(
         sourceSender: String? = null,
         resolution: DuplicateResolution = DuplicateResolution.PromptOnSenseMismatch,
     ): CoreResult<SaveCardOutcome> {
-        val result = cardManager.saveCardCandidate(
-            activeTrack = activeTrack(),
-            candidate = candidate,
-            photoUri = photoUri,
-            tripId = tripId,
-            origin = origin,
-            sourceSender = sourceSender,
-            resolution = resolution,
-        )
+        val result =
+            cardManager.saveCardCandidate(
+                activeTrack = activeTrack(),
+                candidate = candidate,
+                photoUri = photoUri,
+                tripId = tripId,
+                origin = origin,
+                sourceSender = sourceSender,
+                resolution = resolution,
+            )
         if (result is CoreResult.Success && result.value !is SaveCardOutcome.DuplicateMatch) {
             refreshState()
         }
@@ -449,13 +464,14 @@ class WordwayCore(
         photoUri: String? = null,
         tripId: String? = null,
     ): CoreResult<AutoSaveOutcome> {
-        val result = cardManager.evaluateAutoSave(
-            activeTrack = activeTrack(),
-            autoSaveEnabled = learner().autoSave,
-            candidates = candidates,
-            photoUri = photoUri,
-            tripId = tripId,
-        )
+        val result =
+            cardManager.evaluateAutoSave(
+                activeTrack = activeTrack(),
+                autoSaveEnabled = learner().autoSave,
+                candidates = candidates,
+                photoUri = photoUri,
+                tripId = tripId,
+            )
         if (result is CoreResult.Success && result.value is AutoSaveOutcome.AutoSaved) {
             refreshState()
         }
@@ -466,11 +482,12 @@ class WordwayCore(
         input: ManualCardInput,
         resolution: DuplicateResolution = DuplicateResolution.PromptOnSenseMismatch,
     ): CoreResult<SaveCardOutcome> {
-        val result = cardManager.createManualCard(
-            activeTrack = activeTrack(),
-            input = input,
-            resolution = resolution,
-        )
+        val result =
+            cardManager.createManualCard(
+                activeTrack = activeTrack(),
+                input = input,
+                resolution = resolution,
+            )
         if (result is CoreResult.Success && result.value !is SaveCardOutcome.DuplicateMatch) {
             refreshState()
         }
@@ -478,10 +495,11 @@ class WordwayCore(
     }
 
     fun saveIncompleteCard(input: IncompleteCardInput): CoreResult<Card> {
-        val result = cardManager.saveIncompleteCard(
-            activeTrack = activeTrack(),
-            input = input,
-        )
+        val result =
+            cardManager.saveIncompleteCard(
+                activeTrack = activeTrack(),
+                input = input,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
@@ -494,13 +512,14 @@ class WordwayCore(
         photoUri: String? = null,
         collisionResolution: EditCollisionResolution = EditCollisionResolution.OfferMerge,
     ): CoreResult<EditCardOutcome> {
-        val result = cardManager.completeIncompleteCard(
-            activeTrack = activeTrack(),
-            cardId = cardId,
-            candidate = candidate,
-            photoUri = photoUri,
-            collisionResolution = collisionResolution,
-        )
+        val result =
+            cardManager.completeIncompleteCard(
+                activeTrack = activeTrack(),
+                cardId = cardId,
+                candidate = candidate,
+                photoUri = photoUri,
+                collisionResolution = collisionResolution,
+            )
         if ((result is CoreResult.Success && result.value !is EditCardOutcome.MergeOffered) ||
             (result is CoreResult.Failure && result.error is CoreError.ClockRollbackDetected)
         ) {
@@ -514,12 +533,13 @@ class WordwayCore(
         edit: CardEdit,
         collisionResolution: EditCollisionResolution = EditCollisionResolution.OfferMerge,
     ): CoreResult<EditCardOutcome> {
-        val result = cardManager.editCard(
-            activeTrack = activeTrack(),
-            cardId = cardId,
-            edit = edit,
-            collisionResolution = collisionResolution,
-        )
+        val result =
+            cardManager.editCard(
+                activeTrack = activeTrack(),
+                cardId = cardId,
+                edit = edit,
+                collisionResolution = collisionResolution,
+            )
         if ((result is CoreResult.Success && result.value !is EditCardOutcome.MergeOffered) ||
             (result is CoreResult.Failure && result.error is CoreError.ClockRollbackDetected)
         ) {
@@ -528,12 +548,16 @@ class WordwayCore(
         return result
     }
 
-    fun mergeCards(sourceCardId: String, targetCardId: String): CoreResult<Card> {
-        val result = cardManager.mergeCards(
-            activeTrack = activeTrack(),
-            sourceCardId = sourceCardId,
-            targetCardId = targetCardId,
-        )
+    fun mergeCards(
+        sourceCardId: String,
+        targetCardId: String,
+    ): CoreResult<Card> {
+        val result =
+            cardManager.mergeCards(
+                activeTrack = activeTrack(),
+                sourceCardId = sourceCardId,
+                targetCardId = targetCardId,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
@@ -541,10 +565,11 @@ class WordwayCore(
     }
 
     fun deleteCard(cardId: String): CoreResult<Unit> {
-        val result = cardManager.deleteCard(
-            activeTrack = activeTrack(),
-            cardId = cardId,
-        )
+        val result =
+            cardManager.deleteCard(
+                activeTrack = activeTrack(),
+                cardId = cardId,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
@@ -556,36 +581,45 @@ class WordwayCore(
         uri: String,
         setAsCover: Boolean = true,
     ): CoreResult<Card> {
-        val result = cardManager.addPhotoToCard(
-            activeTrack = activeTrack(),
-            cardId = cardId,
-            uri = uri,
-            setAsCover = setAsCover,
-        )
+        val result =
+            cardManager.addPhotoToCard(
+                activeTrack = activeTrack(),
+                cardId = cardId,
+                uri = uri,
+                setAsCover = setAsCover,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
         return result
     }
 
-    fun setCoverPhoto(cardId: String, photoId: String): CoreResult<Card> {
-        val result = cardManager.setCoverPhoto(
-            activeTrack = activeTrack(),
-            cardId = cardId,
-            photoId = photoId,
-        )
+    fun setCoverPhoto(
+        cardId: String,
+        photoId: String,
+    ): CoreResult<Card> {
+        val result =
+            cardManager.setCoverPhoto(
+                activeTrack = activeTrack(),
+                cardId = cardId,
+                photoId = photoId,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
         return result
     }
 
-    fun removePhotoFromCard(cardId: String, photoId: String): CoreResult<Card> {
-        val result = cardManager.removePhotoFromCard(
-            activeTrack = activeTrack(),
-            cardId = cardId,
-            photoId = photoId,
-        )
+    fun removePhotoFromCard(
+        cardId: String,
+        photoId: String,
+    ): CoreResult<Card> {
+        val result =
+            cardManager.removePhotoFromCard(
+                activeTrack = activeTrack(),
+                cardId = cardId,
+                photoId = photoId,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
@@ -605,25 +639,30 @@ class WordwayCore(
         endDate: String? = null,
         activate: Boolean = true,
     ): CoreResult<Trip> {
-        val result = cardManager.createTrip(
-            activeTrack = activeTrack(),
-            name = name,
-            startDate = startDate,
-            endDate = endDate,
-            activate = activate,
-        )
+        val result =
+            cardManager.createTrip(
+                activeTrack = activeTrack(),
+                name = name,
+                startDate = startDate,
+                endDate = endDate,
+                activate = activate,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
         return result
     }
 
-    fun setTripActive(tripId: String, active: Boolean): CoreResult<Trip> {
-        val result = cardManager.setTripActive(
-            activeTrack = activeTrack(),
-            tripId = tripId,
-            active = active,
-        )
+    fun setTripActive(
+        tripId: String,
+        active: Boolean,
+    ): CoreResult<Trip> {
+        val result =
+            cardManager.setTripActive(
+                activeTrack = activeTrack(),
+                tripId = tripId,
+                active = active,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
@@ -631,10 +670,11 @@ class WordwayCore(
     }
 
     fun deleteTrip(tripId: String): CoreResult<Unit> {
-        val result = cardManager.deleteTrip(
-            activeTrack = activeTrack(),
-            tripId = tripId,
-        )
+        val result =
+            cardManager.deleteTrip(
+                activeTrack = activeTrack(),
+                tripId = tripId,
+            )
         if (result is CoreResult.Success) {
             refreshState()
         }
@@ -669,12 +709,13 @@ class WordwayCore(
         source: RecallSource,
         passed: Boolean,
     ): CoreResult<RecallOutcome> {
-        val result = reviewScheduler.recordRecall(
-            activeTrack = activeTrack(),
-            cardId = cardId,
-            source = source,
-            passed = passed,
-        )
+        val result =
+            reviewScheduler.recordRecall(
+                activeTrack = activeTrack(),
+                cardId = cardId,
+                source = source,
+                passed = passed,
+            )
         if (result is CoreResult.Success ||
             (result is CoreResult.Failure && result.error is CoreError.ClockRollbackDetected)
         ) {
@@ -692,13 +733,14 @@ class WordwayCore(
         assessment: PronunciationAssessment? = null,
         audioUri: String? = null,
     ): CoreResult<PronunciationAttemptOutcome> {
-        val result = reviewScheduler.recordPronunciationAttempt(
-            activeTrack = activeTrack(),
-            cardId = cardId,
-            band = band,
-            assessment = assessment,
-            audioUri = audioUri,
-        )
+        val result =
+            reviewScheduler.recordPronunciationAttempt(
+                activeTrack = activeTrack(),
+                cardId = cardId,
+                band = band,
+                assessment = assessment,
+                audioUri = audioUri,
+            )
         if ((result is CoreResult.Success && result.value.recallOutcome != null) ||
             (result is CoreResult.Failure && result.error is CoreError.ClockRollbackDetected)
         ) {
@@ -722,15 +764,16 @@ class WordwayCore(
         trackId: String? = null,
         processingMode: ProcessingMode = learner().processingMode,
         isOffline: Boolean = false,
-    ): CoreResult<AskSubmissionOutcome> = askCoordinator.submitAsk(
-        questionText = questionText,
-        audioUri = audioUri,
-        photoUri = photoUri,
-        scenarioId = scenarioId,
-        trackId = trackId,
-        processingMode = processingMode,
-        isOffline = isOffline,
-    )
+    ): CoreResult<AskSubmissionOutcome> =
+        askCoordinator.submitAsk(
+            questionText = questionText,
+            audioUri = audioUri,
+            photoUri = photoUri,
+            scenarioId = scenarioId,
+            trackId = trackId,
+            processingMode = processingMode,
+            isOffline = isOffline,
+        )
 
     fun streamAsk(
         questionText: String? = null,
@@ -740,41 +783,42 @@ class WordwayCore(
         trackId: String? = null,
         processingMode: ProcessingMode = learner().processingMode,
         isOffline: Boolean = false,
-    ): Flow<AskStreamEvent> = askCoordinator.streamAsk(
-        questionText = questionText,
-        audioUri = audioUri,
-        photoUri = photoUri,
-        scenarioId = scenarioId,
-        trackId = trackId,
-        processingMode = processingMode,
-        isOffline = isOffline,
-    )
+    ): Flow<AskStreamEvent> =
+        askCoordinator.streamAsk(
+            questionText = questionText,
+            audioUri = audioUri,
+            photoUri = photoUri,
+            scenarioId = scenarioId,
+            trackId = trackId,
+            processingMode = processingMode,
+            isOffline = isOffline,
+        )
 
     suspend fun assessPronunciation(
         referenceTerm: String,
         audioUri: String,
         trackId: String? = null,
         processingMode: ProcessingMode = learner().processingMode,
-    ): CoreResult<PronunciationAssessmentContract> = askCoordinator.assessPronunciation(
-        referenceTerm = referenceTerm,
-        audioUri = audioUri,
-        trackId = trackId,
-        processingMode = processingMode,
-    )
+    ): CoreResult<PronunciationAssessmentContract> =
+        askCoordinator.assessPronunciation(
+            referenceTerm = referenceTerm,
+            audioUri = audioUri,
+            trackId = trackId,
+            processingMode = processingMode,
+        )
 
     fun startScenarioSession(
         scenarioCode: String,
         trackId: String? = null,
-    ): CoreResult<ScenarioSession> = askCoordinator.startScenarioSession(
-        scenarioCode = scenarioCode,
-        trackId = trackId,
-    )
+    ): CoreResult<ScenarioSession> =
+        askCoordinator.startScenarioSession(
+            scenarioCode = scenarioCode,
+            trackId = trackId,
+        )
 
-    fun scenarioSession(sessionId: String): ScenarioSession? =
-        askCoordinator.scenarioSession(sessionId)
+    fun scenarioSession(sessionId: String): ScenarioSession? = askCoordinator.scenarioSession(sessionId)
 
-    fun scenarioSessions(trackId: String? = null): List<ScenarioSession> =
-        askCoordinator.scenarioSessions(trackId)
+    fun scenarioSessions(trackId: String? = null): List<ScenarioSession> = askCoordinator.scenarioSessions(trackId)
 
     fun completeScenarioSession(sessionId: String): CoreResult<ScenarioSession> =
         askCoordinator.updateScenarioSessionStatus(sessionId, ScenarioSessionStatus.COMPLETED)
@@ -794,14 +838,13 @@ class WordwayCore(
 
     suspend fun cancelAsk(askId: String): CoreResult<AskRecord> = askCoordinator.cancelAsk(askId)
 
-    suspend fun withdrawCloudConsent(
-        policyVersion: String = DEFAULT_CONSENT_POLICY_VERSION,
-    ): ConsentRecord {
-        val (record, cancelledHandles) = recordConsentInternal(
-            type = ConsentType.CLOUD_PROCESSING,
-            decision = ConsentDecision.WITHDRAWN,
-            policyVersion = policyVersion,
-        )
+    suspend fun withdrawCloudConsent(policyVersion: String = DEFAULT_CONSENT_POLICY_VERSION): ConsentRecord {
+        val (record, cancelledHandles) =
+            recordConsentInternal(
+                type = ConsentType.CLOUD_PROCESSING,
+                decision = ConsentDecision.WITHDRAWN,
+                policyVersion = policyVersion,
+            )
         askCoordinator.awaitEngineCancellations(cancelledHandles)
         return record
     }
@@ -842,29 +885,33 @@ class WordwayCore(
     }
 
     private fun loadUiState(): WordwayUiState {
-        val profileRow = requireNotNull(
-            database.learnerProfileQueries.selectLearnerProfile().executeAsOneOrNull(),
-        ) { "Learner profile missing after initialization" }
+        val profileRow =
+            requireNotNull(
+                database.learnerProfileQueries.selectLearnerProfile().executeAsOneOrNull(),
+            ) { "Learner profile missing after initialization" }
         val learner = profileRow.toDomain()
-        val tracks = database.tracksQueries
-            .selectTracksByLearner(learner.id)
-            .executeAsList()
-            .map { it.toDomain() }
-        val activeTrack = learner.activeTrackId?.let { activeId ->
-            tracks.firstOrNull { it.id == activeId }
-        }
-        val activeConsents = ConsentType.entries
-            .filter { type ->
-                database.consentsQueries
-                    .selectLatestConsentByType(learner.id, type.name)
-                    .executeAsOneOrNull()
-                    ?.decision == ConsentDecision.GRANTED.name
+        val tracks =
+            database.tracksQueries
+                .selectTracksByLearner(learner.id)
+                .executeAsList()
+                .map { it.toDomain() }
+        val activeTrack =
+            learner.activeTrackId?.let { activeId ->
+                tracks.firstOrNull { it.id == activeId }
             }
-            .toSet()
-        val modelPacks = database.modelPacksQueries
-            .selectModelPacksByLearner(learner.id)
-            .executeAsList()
-            .map { it.toDomain() }
+        val activeConsents =
+            ConsentType.entries
+                .filter { type ->
+                    database.consentsQueries
+                        .selectLatestConsentByType(learner.id, type.name)
+                        .executeAsOneOrNull()
+                        ?.decision == ConsentDecision.GRANTED.name
+                }.toSet()
+        val modelPacks =
+            database.modelPacksQueries
+                .selectModelPacksByLearner(learner.id)
+                .executeAsList()
+                .map { it.toDomain() }
         val queuedAsks = askCoordinator.loadActiveQueuedAsks()
 
         val activeTrackId = activeTrack?.id
@@ -895,10 +942,11 @@ class WordwayCore(
             val active = activeTrack() ?: return CoreResult.Failure(CoreError.NoActiveTrack)
             return CoreResult.Success(active)
         }
-        val row = database.tracksQueries
-            .selectTrackById(id = trackId, learner_id = learnerId)
-            .executeAsOneOrNull()
-            ?: return CoreResult.Failure(CoreError.TrackNotFound(trackId))
+        val row =
+            database.tracksQueries
+                .selectTrackById(id = trackId, learner_id = learnerId)
+                .executeAsOneOrNull()
+                ?: return CoreResult.Failure(CoreError.TrackNotFound(trackId))
         return CoreResult.Success(row.toDomain())
     }
 
@@ -910,48 +958,52 @@ class WordwayCore(
     }
 }
 
-private fun Learner_profile.toDomain(): Learner = Learner(
-    id = id,
-    nativeLanguage = LanguageCode.fromIsoCode(native_language),
-    activeTrackId = active_track_id,
-    processingMode = ProcessingMode.valueOf(processing_mode),
-    deviceTier = device_tier?.let { DeviceTier.valueOf(it) },
-    offlineBenchmarkPassed = offline_benchmark_passed?.let { it != 0L },
-    autoSave = auto_save_enabled != 0L,
-    batterySaver = battery_saver_enabled != 0L,
-    handsFree = hands_free_enabled != 0L,
-    createdAtUtcMs = created_at_utc_ms,
-    updatedAtUtcMs = updated_at_utc_ms,
-)
+private fun Learner_profile.toDomain(): Learner =
+    Learner(
+        id = id,
+        nativeLanguage = LanguageCode.fromIsoCode(native_language),
+        activeTrackId = active_track_id,
+        processingMode = ProcessingMode.valueOf(processing_mode),
+        deviceTier = device_tier?.let { DeviceTier.valueOf(it) },
+        offlineBenchmarkPassed = offline_benchmark_passed?.let { it != 0L },
+        autoSave = auto_save_enabled != 0L,
+        batterySaver = battery_saver_enabled != 0L,
+        handsFree = hands_free_enabled != 0L,
+        createdAtUtcMs = created_at_utc_ms,
+        updatedAtUtcMs = updated_at_utc_ms,
+    )
 
-private fun Tracks.toDomain(): Track = Track(
-    id = id,
-    learnerId = learner_id,
-    nativeLanguage = LanguageCode.fromIsoCode(native_language),
-    targetLanguage = TargetLanguage.fromIsoCode(target_language),
-    level = Level.valueOf(level),
-    dailyReviewCap = daily_review_cap.toInt(),
-    createdAtUtcMs = created_at_utc_ms,
-    updatedAtUtcMs = updated_at_utc_ms,
-)
+private fun Tracks.toDomain(): Track =
+    Track(
+        id = id,
+        learnerId = learner_id,
+        nativeLanguage = LanguageCode.fromIsoCode(native_language),
+        targetLanguage = TargetLanguage.fromIsoCode(target_language),
+        level = Level.valueOf(level),
+        dailyReviewCap = daily_review_cap.toInt(),
+        createdAtUtcMs = created_at_utc_ms,
+        updatedAtUtcMs = updated_at_utc_ms,
+    )
 
-private fun Model_packs.toDomain(): ModelPack = ModelPack(
-    id = id,
-    tier = ModelPackTier.valueOf(tier),
-    targetLanguage = target_language?.let { TargetLanguage.fromIsoCode(it) },
-    version = version,
-    sizeBytes = size_bytes,
-    downloadedBytes = downloaded_bytes,
-    checksumSha256 = checksum_sha256,
-    status = ModelPackStatus.valueOf(status),
-    updatedAtUtcMs = updated_at_utc_ms,
-)
+private fun Model_packs.toDomain(): ModelPack =
+    ModelPack(
+        id = id,
+        tier = ModelPackTier.valueOf(tier),
+        targetLanguage = target_language?.let { TargetLanguage.fromIsoCode(it) },
+        version = version,
+        sizeBytes = size_bytes,
+        downloadedBytes = downloaded_bytes,
+        checksumSha256 = checksum_sha256,
+        status = ModelPackStatus.valueOf(status),
+        updatedAtUtcMs = updated_at_utc_ms,
+    )
 
-private fun Consents.toDomain(): ConsentRecord = ConsentRecord(
-    id = id,
-    type = ConsentType.valueOf(consent_type),
-    decision = ConsentDecision.valueOf(decision),
-    policyVersion = policy_version,
-    recordedAtUtcMs = recorded_at_utc_ms,
-    recordedTzOffsetMinutes = recorded_tz_offset_minutes.toInt(),
-)
+private fun Consents.toDomain(): ConsentRecord =
+    ConsentRecord(
+        id = id,
+        type = ConsentType.valueOf(consent_type),
+        decision = ConsentDecision.valueOf(decision),
+        policyVersion = policy_version,
+        recordedAtUtcMs = recorded_at_utc_ms,
+        recordedTzOffsetMinutes = recorded_tz_offset_minutes.toInt(),
+    )

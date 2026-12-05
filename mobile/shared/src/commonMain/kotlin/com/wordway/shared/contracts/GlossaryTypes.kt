@@ -8,7 +8,9 @@ import kotlinx.serialization.Serializable
  */
 
 @Serializable
-enum class LanguageCode(val isoCode: String) {
+enum class LanguageCode(
+    val isoCode: String,
+) {
     @SerialName("vi")
     VI("vi"),
 
@@ -36,7 +38,9 @@ enum class LanguageCode(val isoCode: String) {
 }
 
 @Serializable
-enum class TargetLanguageCode(val languageCode: LanguageCode) {
+enum class TargetLanguageCode(
+    val languageCode: LanguageCode,
+) {
     @SerialName("en")
     EN(LanguageCode.EN),
 

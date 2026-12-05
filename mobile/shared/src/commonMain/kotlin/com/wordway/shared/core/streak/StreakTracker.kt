@@ -10,10 +10,11 @@ internal class StreakTracker(
     private val clock: Clock,
 ) {
     fun currentStreak(observedUtcMs: Long = clock.utcMs): StreakState {
-        val row = database.streakStateQueries
-            .selectStreakStateByLearner(learnerId)
-            .executeAsOneOrNull()
-            ?: return StreakState()
+        val row =
+            database.streakStateQueries
+                .selectStreakStateByLearner(learnerId)
+                .executeAsOneOrNull()
+                ?: return StreakState()
         val highWater = row.high_water_utc_ms
         return StreakState(
             currentCount = row.current_count.toInt(),
@@ -21,10 +22,11 @@ internal class StreakTracker(
             lastLearningDay = row.last_learning_day,
             lastLearningUtcMs = row.last_learning_utc_ms,
             highWaterUtcMs = highWater,
-            clockRollbackDetected = StreakEngine.isClockRolledBack(
-                highWaterUtcMs = highWater,
-                observedUtcMs = observedUtcMs,
-            ),
+            clockRollbackDetected =
+                StreakEngine.isClockRolledBack(
+                    highWaterUtcMs = highWater,
+                    observedUtcMs = observedUtcMs,
+                ),
         )
     }
 
@@ -45,11 +47,12 @@ internal class StreakTracker(
         tzOffsetMinutes: Int = clock.tzOffsetMinutes,
     ): StreakTransition {
         val current = currentStreak(observedUtcMs = observedUtcMs)
-        val transition = StreakEngine.evaluateActivity(
-            current = current,
-            observedUtcMs = observedUtcMs,
-            tzOffsetMinutes = tzOffsetMinutes,
-        )
+        val transition =
+            StreakEngine.evaluateActivity(
+                current = current,
+                observedUtcMs = observedUtcMs,
+                tzOffsetMinutes = tzOffsetMinutes,
+            )
         if (transition is StreakTransition.ClockRollbackRejected) {
             return transition
         }
@@ -78,12 +81,12 @@ internal class StreakTracker(
         activityType: LearningActivityType,
         activityUtcMs: Long,
     ) {
-        val existing = database.streakStateQueries
-            .selectLearningDayByLearnerAndDay(
-                learner_id = learnerId,
-                local_day = localDay,
-            )
-            .executeAsOneOrNull()
+        val existing =
+            database.streakStateQueries
+                .selectLearningDayByLearnerAndDay(
+                    learner_id = learnerId,
+                    local_day = localDay,
+                ).executeAsOneOrNull()
         val savedDelta = if (activityType == LearningActivityType.CARD_SAVED) 1L else 0L
         val recallDelta = if (activityType == LearningActivityType.RECALL_RECORDED) 1L else 0L
 
@@ -108,10 +111,11 @@ internal class StreakTracker(
     }
 }
 
-private fun Learning_days.toDomain(): LearningDay = LearningDay(
-    localDay = local_day,
-    savedCardCount = saved_card_count.toInt(),
-    recallCount = recall_count.toInt(),
-    firstActivityUtcMs = first_activity_utc_ms,
-    lastActivityUtcMs = last_activity_utc_ms,
-)
+private fun Learning_days.toDomain(): LearningDay =
+    LearningDay(
+        localDay = local_day,
+        savedCardCount = saved_card_count.toInt(),
+        recallCount = recall_count.toInt(),
+        firstActivityUtcMs = first_activity_utc_ms,
+        lastActivityUtcMs = last_activity_utc_ms,
+    )

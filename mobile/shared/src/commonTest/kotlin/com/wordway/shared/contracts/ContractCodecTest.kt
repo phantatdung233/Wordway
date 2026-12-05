@@ -7,7 +7,8 @@ import kotlin.test.assertFails
 class ContractCodecTest {
     @Test
     fun roundTripsPrd75PronunciationAssessmentWithOmissionAndSubstitution() {
-        val prdPayload = """
+        val prdPayload =
+            """
             {
               "overall": 78,
               "band": "CLOSE",
@@ -25,13 +26,25 @@ class ContractCodecTest {
                 }
               ]
             }
-        """.trimIndent()
+            """.trimIndent()
 
         val assessment = ContractCodec.decodePronunciationAssessment(prdPayload)
         assertEquals(Band.CLOSE, assessment.band)
         assertEquals("pam-0.1", assessment.modelVersion)
-        assertEquals(PhonemeErrorType.OMISSION, assessment.words.single().phonemes[2].error)
-        assertEquals(null, assessment.words.single().phonemes[2].heard)
+        assertEquals(
+            PhonemeErrorType.OMISSION,
+            assessment.words
+                .single()
+                .phonemes[2]
+                .error,
+        )
+        assertEquals(
+            null,
+            assessment.words
+                .single()
+                .phonemes[2]
+                .heard,
+        )
 
         val encoded = ContractCodec.encodePronunciationAssessment(assessment)
         assertEquals(assessment, ContractCodec.decodePronunciationAssessment(encoded))
@@ -39,7 +52,8 @@ class ContractCodecTest {
 
     @Test
     fun rejectsExplicitNullPhonemeErrorField() {
-        val invalidPayload = """
+        val invalidPayload =
+            """
             {
               "overall": 90,
               "band": "GOOD",
@@ -55,7 +69,7 @@ class ContractCodecTest {
                 }
               ]
             }
-        """.trimIndent()
+            """.trimIndent()
 
         assertFails {
             ContractCodec.decodePronunciationAssessment(invalidPayload)

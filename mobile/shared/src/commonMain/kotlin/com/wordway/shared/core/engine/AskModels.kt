@@ -126,7 +126,8 @@ data class DrainQueuedAsksResult(
     val haltedByConsentWithdrawal: Boolean = false,
 ) {
     val autoSavedCards: List<Card>
-        get() = completed.mapNotNull { item ->
-            (item.autoSaveOutcome as? AutoSaveOutcome.AutoSaved)?.card
-        }
+        get() =
+            completed.mapNotNull { item ->
+                (item.autoSaveOutcome as? AutoSaveOutcome.AutoSaved)?.card
+            }
 }

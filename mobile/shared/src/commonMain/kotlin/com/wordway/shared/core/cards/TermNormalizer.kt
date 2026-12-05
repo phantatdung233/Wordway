@@ -13,18 +13,25 @@ internal object TermNormalizer {
      * languages with articles (EN: a/an/the; FR: le/la/les/l'/un/une/des) when followed by
      * non-empty content. JA/KO/ZH terms are never article-stripped.
      */
-    fun normalizeCanonicalTerm(raw: String, targetLanguage: TargetLanguage): String {
+    fun normalizeCanonicalTerm(
+        raw: String,
+        targetLanguage: TargetLanguage,
+    ): String {
         val collapsed = raw.trim().lowercase().replace(WHITESPACE_REGEX, " ")
         if (collapsed.isEmpty()) return ""
-        val regex = when (targetLanguage) {
-            TargetLanguage.EN -> LEADING_ENGLISH_ARTICLE_REGEX
-            TargetLanguage.FR -> LEADING_FRENCH_ARTICLE_REGEX
-            TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.ZH -> null
-        } ?: return collapsed
+        val regex =
+            when (targetLanguage) {
+                TargetLanguage.EN -> LEADING_ENGLISH_ARTICLE_REGEX
+                TargetLanguage.FR -> LEADING_FRENCH_ARTICLE_REGEX
+                TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.ZH -> null
+            } ?: return collapsed
         val match = regex.matchEntire(collapsed)
-        return match?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() } ?: collapsed
+        return match
+            ?.groupValues
+            ?.get(1)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: collapsed
     }
 
-    fun normalizeSense(raw: String): String =
-        raw.trim().lowercase().replace(WHITESPACE_REGEX, " ")
+    fun normalizeSense(raw: String): String = raw.trim().lowercase().replace(WHITESPACE_REGEX, " ")
 }

@@ -55,23 +55,27 @@ data class CardSchedule(
     val mastery: Mastery,
 ) {
     companion object {
-        fun initial(dueLocalDay: String): CardSchedule = CardSchedule(
-            stability = 0.0,
-            difficultyFsrs = 0.0,
-            intervalDays = 0,
-            dueLocalDay = dueLocalDay,
-            lastReviewLocalDay = null,
-            lastIntervalAdvancedLocalDay = null,
-            totalRecalls = 0,
-            hasNonPronunciationPass = false,
-            mastery = Mastery.NEW,
-        )
+        fun initial(dueLocalDay: String): CardSchedule =
+            CardSchedule(
+                stability = 0.0,
+                difficultyFsrs = 0.0,
+                intervalDays = 0,
+                dueLocalDay = dueLocalDay,
+                lastReviewLocalDay = null,
+                lastIntervalAdvancedLocalDay = null,
+                totalRecalls = 0,
+                hasNonPronunciationPass = false,
+                mastery = Mastery.NEW,
+            )
 
         /**
          * Returns the stronger review schedule per EC-13 / AC-02.3:
          * MASTERED > LEARNING > NEW, then longer intervalDays, then higher stability, then more recalls.
          */
-        fun strongerOf(first: CardSchedule, second: CardSchedule): CardSchedule {
+        fun strongerOf(
+            first: CardSchedule,
+            second: CardSchedule,
+        ): CardSchedule {
             val masteryDiff = masteryRank(first.mastery) - masteryRank(second.mastery)
             if (masteryDiff != 0) return if (masteryDiff > 0) first else second
 
@@ -87,11 +91,12 @@ data class CardSchedule(
             return second
         }
 
-        private fun masteryRank(mastery: Mastery): Int = when (mastery) {
-            Mastery.NEW -> 0
-            Mastery.LEARNING -> 1
-            Mastery.MASTERED -> 2
-        }
+        private fun masteryRank(mastery: Mastery): Int =
+            when (mastery) {
+                Mastery.NEW -> 0
+                Mastery.LEARNING -> 1
+                Mastery.MASTERED -> 2
+            }
     }
 }
 
@@ -173,14 +178,29 @@ data class IncompleteCardInput(
 
 sealed interface DuplicateResolution {
     data object PromptOnSenseMismatch : DuplicateResolution
-    data class MergeIntoExisting(val existingCardId: String) : DuplicateResolution
+
+    data class MergeIntoExisting(
+        val existingCardId: String,
+    ) : DuplicateResolution
+
     data object CreateSeparateSense : DuplicateResolution
 }
 
 sealed interface SaveCardOutcome {
-    data class Created(val card: Card) : SaveCardOutcome
-    data class AutoMerged(val card: Card, val addedPhoto: CardPhoto?) : SaveCardOutcome
-    data class MergedIntoExisting(val card: Card, val addedPhoto: CardPhoto?) : SaveCardOutcome
+    data class Created(
+        val card: Card,
+    ) : SaveCardOutcome
+
+    data class AutoMerged(
+        val card: Card,
+        val addedPhoto: CardPhoto?,
+    ) : SaveCardOutcome
+
+    data class MergedIntoExisting(
+        val card: Card,
+        val addedPhoto: CardPhoto?,
+    ) : SaveCardOutcome
+
     data class DuplicateMatch(
         val canonicalTerm: String,
         val partOfSpeech: PartOfSpeech,
@@ -205,12 +225,19 @@ data class CardEdit(
 
 sealed interface EditCollisionResolution {
     data object OfferMerge : EditCollisionResolution
-    data class ConfirmMerge(val targetCardId: String) : EditCollisionResolution
+
+    data class ConfirmMerge(
+        val targetCardId: String,
+    ) : EditCollisionResolution
+
     data object KeepSeparateSense : EditCollisionResolution
 }
 
 sealed interface EditCardOutcome {
-    data class Updated(val card: Card) : EditCardOutcome
+    data class Updated(
+        val card: Card,
+    ) : EditCardOutcome
+
     data class MergeOffered(
         val sourceCard: Card,
         val collidingCards: List<Card>,
@@ -239,7 +266,10 @@ enum class AutoSaveSkipReason {
 }
 
 sealed interface AutoSaveOutcome {
-    data class AutoSaved(val card: Card) : AutoSaveOutcome
+    data class AutoSaved(
+        val card: Card,
+    ) : AutoSaveOutcome
+
     data class ManualConfirmationRequired(
         val candidates: List<CardCandidate>,
         val reason: AutoSaveSkipReason,

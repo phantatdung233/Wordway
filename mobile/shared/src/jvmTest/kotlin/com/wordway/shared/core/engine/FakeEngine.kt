@@ -3,7 +3,6 @@ package com.wordway.shared.core.engine
 import com.wordway.shared.contracts.Band
 import com.wordway.shared.contracts.CardExample
 import com.wordway.shared.contracts.Difficulty
-import com.wordway.shared.contracts.LanguageCode
 import com.wordway.shared.contracts.PartOfSpeech
 import com.wordway.shared.contracts.PhonemeAssessment
 import com.wordway.shared.contracts.ProcessingMode
@@ -39,9 +38,7 @@ internal open class FakeEngine(
         onCancelAsk(askId)
     }
 
-    override suspend fun assessPronunciation(
-        request: EnginePronunciationRequest,
-    ): EnginePronunciationResult {
+    override suspend fun assessPronunciation(request: EnginePronunciationRequest): EnginePronunciationResult {
         pronunciationRequests.add(request)
         return onAssessPronunciation(request)
     }
@@ -60,41 +57,45 @@ internal open class FakeEngine(
             val targetLang = request.targetLanguage
             val nativeLang = request.nativeLanguage
             val mode = request.processingMode
-            val response = ResponseContract(
-                responseId = "resp-${request.askId}",
-                askId = request.askId,
-                nativeLanguage = nativeLang,
-                targetLanguage = targetLang,
-                processingMode = mode,
-                confidence = 0.94,
-                isLowConfidence = false,
-                modelVersion = if (mode == ProcessingMode.CLOUD) "gemma4-cloud-v1" else "gemma4-local-v1",
-                segments = listOf(
-                    ResponseSegmentContract(seq = 0, lang = nativeLang, text = "Đây là"),
-                    ResponseSegmentContract(
-                        seq = 1,
-                        lang = targetLang.languageCode,
-                        text = term,
-                    ),
-                    ResponseSegmentContract(seq = 2, lang = nativeLang, text = "nghĩa là $sense."),
-                ),
-            )
-            val candidate = CardCandidateContract(
-                term = term,
-                canonicalTerm = term.trim().lowercase(),
-                partOfSpeech = PartOfSpeech.NOUN,
-                sense = sense,
-                phonetic = "/kʌp/",
-                example = CardExample(
-                    target = "Please pass me the $term.",
-                    native = "Làm ơn đưa tôi $sense.",
-                ),
-                topic = "daily_objects",
-                difficulty = Difficulty.A1,
-                targetLanguage = targetLang,
-                nativeLanguage = nativeLang,
-                confidence = 0.92,
-            )
+            val response =
+                ResponseContract(
+                    responseId = "resp-${request.askId}",
+                    askId = request.askId,
+                    nativeLanguage = nativeLang,
+                    targetLanguage = targetLang,
+                    processingMode = mode,
+                    confidence = 0.94,
+                    isLowConfidence = false,
+                    modelVersion = if (mode == ProcessingMode.CLOUD) "gemma4-cloud-v1" else "gemma4-local-v1",
+                    segments =
+                        listOf(
+                            ResponseSegmentContract(seq = 0, lang = nativeLang, text = "Đây là"),
+                            ResponseSegmentContract(
+                                seq = 1,
+                                lang = targetLang.languageCode,
+                                text = term,
+                            ),
+                            ResponseSegmentContract(seq = 2, lang = nativeLang, text = "nghĩa là $sense."),
+                        ),
+                )
+            val candidate =
+                CardCandidateContract(
+                    term = term,
+                    canonicalTerm = term.trim().lowercase(),
+                    partOfSpeech = PartOfSpeech.NOUN,
+                    sense = sense,
+                    phonetic = "/kʌp/",
+                    example =
+                        CardExample(
+                            target = "Please pass me the $term.",
+                            native = "Làm ơn đưa tôi $sense.",
+                        ),
+                    topic = "daily_objects",
+                    difficulty = Difficulty.A1,
+                    targetLanguage = targetLang,
+                    nativeLanguage = nativeLang,
+                    confidence = 0.92,
+                )
             return EngineAskResult.Success(
                 askId = request.askId,
                 idempotencyKey = request.idempotencyKey,
@@ -106,27 +107,31 @@ internal open class FakeEngine(
         fun defaultPronunciationSuccess(
             request: EnginePronunciationRequest,
             band: Band = Band.GOOD,
-        ): EnginePronunciationResult.Success = EnginePronunciationResult.Success(
-            attemptId = request.attemptId,
-            idempotencyKey = request.idempotencyKey,
-            assessment = PronunciationAssessmentContract(
-                overall = 91.0,
-                band = band,
-                confidence = 0.88,
-                modelVersion = "pam-0.1",
-                words = listOf(
-                    WordAssessment(
-                        text = request.referenceTerm,
-                        score = 91.0,
-                        phonemes = listOf(
-                            PhonemeAssessment(expected = "k", heard = "k", score = 95.0),
-                            PhonemeAssessment(expected = "ʌ", heard = "ʌ", score = 88.0),
-                            PhonemeAssessment(expected = "p", heard = "p", score = 90.0),
-                        ),
+        ): EnginePronunciationResult.Success =
+            EnginePronunciationResult.Success(
+                attemptId = request.attemptId,
+                idempotencyKey = request.idempotencyKey,
+                assessment =
+                    PronunciationAssessmentContract(
+                        overall = 91.0,
+                        band = band,
+                        confidence = 0.88,
+                        modelVersion = "pam-0.1",
+                        words =
+                            listOf(
+                                WordAssessment(
+                                    text = request.referenceTerm,
+                                    score = 91.0,
+                                    phonemes =
+                                        listOf(
+                                            PhonemeAssessment(expected = "k", heard = "k", score = 95.0),
+                                            PhonemeAssessment(expected = "ʌ", heard = "ʌ", score = 88.0),
+                                            PhonemeAssessment(expected = "p", heard = "p", score = 90.0),
+                                        ),
+                                ),
+                            ),
                     ),
-                ),
-            ),
-        )
+            )
     }
 }
 
@@ -141,7 +146,8 @@ internal class FakeStreamingEngine(
             emit(EngineAskEvent.CardCandidatesReady(request.askId, success.response.responseId, success.cardCandidates))
         }
     },
-) : FakeEngine(), StreamingEngine {
+) : FakeEngine(),
+    StreamingEngine {
     val streamedAsks = mutableListOf<EngineAskRequest>()
 
     override fun streamAsk(request: EngineAskRequest): Flow<EngineAskEvent> {

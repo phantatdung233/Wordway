@@ -7,18 +7,22 @@ internal object LocalDateCodec {
     private const val MILLIS_PER_DAY: Long = 86_400_000L
     private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
 
-    fun localDateString(clock: Clock): String =
-        localDateString(clock.utcMs, clock.tzOffsetMinutes)
+    fun localDateString(clock: Clock): String = localDateString(clock.utcMs, clock.tzOffsetMinutes)
 
-    fun localDateString(utcMs: Long, tzOffsetMinutes: Int): String {
+    fun localDateString(
+        utcMs: Long,
+        tzOffsetMinutes: Int,
+    ): String {
         val epochDay = localEpochDay(utcMs, tzOffsetMinutes)
         return epochDayToIsoDate(epochDay)
     }
 
-    fun localEpochDay(clock: Clock): Long =
-        localEpochDay(clock.utcMs, clock.tzOffsetMinutes)
+    fun localEpochDay(clock: Clock): Long = localEpochDay(clock.utcMs, clock.tzOffsetMinutes)
 
-    fun localEpochDay(utcMs: Long, tzOffsetMinutes: Int): Long {
+    fun localEpochDay(
+        utcMs: Long,
+        tzOffsetMinutes: Int,
+    ): Long {
         val localMs = utcMs + tzOffsetMinutes.toLong() * MILLIS_PER_MINUTE
         return localMs.floorDiv(MILLIS_PER_DAY)
     }
@@ -36,8 +40,10 @@ internal object LocalDateCodec {
         return era * 146_097L + doe - 719_468L
     }
 
-    fun addDays(isoDate: String, days: Int): String =
-        epochDayToIsoDate(isoDateToEpochDay(isoDate) + days.toLong())
+    fun addDays(
+        isoDate: String,
+        days: Int,
+    ): String = epochDayToIsoDate(isoDateToEpochDay(isoDate) + days.toLong())
 
     fun isValidIsoDate(value: String): Boolean {
         if (!ISO_DATE_REGEX.matches(value)) return false
@@ -64,15 +70,18 @@ internal object LocalDateCodec {
         return "${pad4(year)}-${pad2(month)}-${pad2(day)}"
     }
 
-    private fun daysInMonth(year: Int, month: Int): Int = when (month) {
-        1, 3, 5, 7, 8, 10, 12 -> 31
-        4, 6, 9, 11 -> 30
-        2 -> if (isLeapYear(year)) 29 else 28
-        else -> 0
-    }
+    private fun daysInMonth(
+        year: Int,
+        month: Int,
+    ): Int =
+        when (month) {
+            1, 3, 5, 7, 8, 10, 12 -> 31
+            4, 6, 9, 11 -> 30
+            2 -> if (isLeapYear(year)) 29 else 28
+            else -> 0
+        }
 
-    private fun isLeapYear(year: Int): Boolean =
-        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+    private fun isLeapYear(year: Int): Boolean = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 
     private fun pad2(value: Int): String = value.toString().padStart(2, '0')
 

@@ -34,8 +34,10 @@ internal object StreakEngine {
     const val TIMEZONE_GRACE_MS: Long = 36L * 60L * 60L * 1_000L
     const val CLOCK_ROLLBACK_TOLERANCE_MS: Long = 5L * 60L * 1_000L
 
-    fun isClockRolledBack(highWaterUtcMs: Long?, observedUtcMs: Long): Boolean =
-        highWaterUtcMs != null && observedUtcMs < highWaterUtcMs - CLOCK_ROLLBACK_TOLERANCE_MS
+    fun isClockRolledBack(
+        highWaterUtcMs: Long?,
+        observedUtcMs: Long,
+    ): Boolean = highWaterUtcMs != null && observedUtcMs < highWaterUtcMs - CLOCK_ROLLBACK_TOLERANCE_MS
 
     fun evaluateActivity(
         current: StreakState,
@@ -59,14 +61,15 @@ internal object StreakEngine {
         if (lastLearningDay == null || lastLearningUtcMs == null) {
             val nextCount = 1
             return StreakTransition.Accepted(
-                nextState = StreakState(
-                    currentCount = nextCount,
-                    longestCount = maxOf(current.longestCount, nextCount),
-                    lastLearningDay = localDay,
-                    lastLearningUtcMs = observedUtcMs,
-                    highWaterUtcMs = nextHighWater,
-                    clockRollbackDetected = false,
-                ),
+                nextState =
+                    StreakState(
+                        currentCount = nextCount,
+                        longestCount = maxOf(current.longestCount, nextCount),
+                        lastLearningDay = localDay,
+                        lastLearningUtcMs = observedUtcMs,
+                        highWaterUtcMs = nextHighWater,
+                        clockRollbackDetected = false,
+                    ),
                 activityLocalDay = localDay,
                 activityUtcMs = observedUtcMs,
                 reason = StreakTransitionReason.STARTED,
@@ -83,21 +86,23 @@ internal object StreakEngine {
         // while keeping subsequent consecutive days sound.
         if (dayDiff <= 0L) {
             return StreakTransition.Accepted(
-                nextState = StreakState(
-                    currentCount = current.currentCount,
-                    longestCount = maxOf(current.longestCount, current.currentCount),
-                    lastLearningDay = lastLearningDay,
-                    lastLearningUtcMs = nextLastLearningUtcMs,
-                    highWaterUtcMs = nextHighWater,
-                    clockRollbackDetected = false,
-                ),
+                nextState =
+                    StreakState(
+                        currentCount = current.currentCount,
+                        longestCount = maxOf(current.longestCount, current.currentCount),
+                        lastLearningDay = lastLearningDay,
+                        lastLearningUtcMs = nextLastLearningUtcMs,
+                        highWaterUtcMs = nextHighWater,
+                        clockRollbackDetected = false,
+                    ),
                 activityLocalDay = localDay,
                 activityUtcMs = observedUtcMs,
-                reason = if (dayDiff < 0L) {
-                    StreakTransitionReason.WESTBOUND_DATELINE
-                } else {
-                    StreakTransitionReason.SAME_DAY
-                },
+                reason =
+                    if (dayDiff < 0L) {
+                        StreakTransitionReason.WESTBOUND_DATELINE
+                    } else {
+                        StreakTransitionReason.SAME_DAY
+                    },
             )
         }
 
@@ -105,14 +110,15 @@ internal object StreakEngine {
         if (dayDiff == 1L) {
             val nextCount = current.currentCount + 1
             return StreakTransition.Accepted(
-                nextState = StreakState(
-                    currentCount = nextCount,
-                    longestCount = maxOf(current.longestCount, nextCount),
-                    lastLearningDay = localDay,
-                    lastLearningUtcMs = nextLastLearningUtcMs,
-                    highWaterUtcMs = nextHighWater,
-                    clockRollbackDetected = false,
-                ),
+                nextState =
+                    StreakState(
+                        currentCount = nextCount,
+                        longestCount = maxOf(current.longestCount, nextCount),
+                        lastLearningDay = localDay,
+                        lastLearningUtcMs = nextLastLearningUtcMs,
+                        highWaterUtcMs = nextHighWater,
+                        clockRollbackDetected = false,
+                    ),
                 activityLocalDay = localDay,
                 activityUtcMs = observedUtcMs,
                 reason = StreakTransitionReason.CONSECUTIVE_DAY,
@@ -123,14 +129,15 @@ internal object StreakEngine {
         if (dayDiff == 2L && elapsedUtcMs <= TIMEZONE_GRACE_MS) {
             val nextCount = current.currentCount + 1
             return StreakTransition.Accepted(
-                nextState = StreakState(
-                    currentCount = nextCount,
-                    longestCount = maxOf(current.longestCount, nextCount),
-                    lastLearningDay = localDay,
-                    lastLearningUtcMs = nextLastLearningUtcMs,
-                    highWaterUtcMs = nextHighWater,
-                    clockRollbackDetected = false,
-                ),
+                nextState =
+                    StreakState(
+                        currentCount = nextCount,
+                        longestCount = maxOf(current.longestCount, nextCount),
+                        lastLearningDay = localDay,
+                        lastLearningUtcMs = nextLastLearningUtcMs,
+                        highWaterUtcMs = nextHighWater,
+                        clockRollbackDetected = false,
+                    ),
                 activityLocalDay = localDay,
                 activityUtcMs = observedUtcMs,
                 reason = StreakTransitionReason.EASTBOUND_TIMEZONE_GRACE,
@@ -140,14 +147,15 @@ internal object StreakEngine {
         // Genuine gap (> 1 day and outside eastbound 36h grace): reset Streak to 1 for today while preserving longestCount.
         val resetCount = 1
         return StreakTransition.Accepted(
-            nextState = StreakState(
-                currentCount = resetCount,
-                longestCount = maxOf(current.longestCount, resetCount),
-                lastLearningDay = localDay,
-                lastLearningUtcMs = nextLastLearningUtcMs,
-                highWaterUtcMs = nextHighWater,
-                clockRollbackDetected = false,
-            ),
+            nextState =
+                StreakState(
+                    currentCount = resetCount,
+                    longestCount = maxOf(current.longestCount, resetCount),
+                    lastLearningDay = localDay,
+                    lastLearningUtcMs = nextLastLearningUtcMs,
+                    highWaterUtcMs = nextHighWater,
+                    clockRollbackDetected = false,
+                ),
             activityLocalDay = localDay,
             activityUtcMs = observedUtcMs,
             reason = StreakTransitionReason.RESET_AFTER_GAP,

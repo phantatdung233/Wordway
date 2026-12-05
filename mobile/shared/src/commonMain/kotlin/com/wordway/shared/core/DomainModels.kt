@@ -57,15 +57,17 @@ data class Learner(
         fun recommendProcessingMode(
             deviceTier: DeviceTier?,
             offlineBenchmarkPassed: Boolean? = null,
-        ): ProcessingMode = when (deviceTier) {
-            DeviceTier.A -> ProcessingMode.OFFLINE
-            DeviceTier.B -> when (offlineBenchmarkPassed) {
-                false -> ProcessingMode.CLOUD
-                true, null -> ProcessingMode.OFFLINE
+        ): ProcessingMode =
+            when (deviceTier) {
+                DeviceTier.A -> ProcessingMode.OFFLINE
+                DeviceTier.B ->
+                    when (offlineBenchmarkPassed) {
+                        false -> ProcessingMode.CLOUD
+                        true, null -> ProcessingMode.OFFLINE
+                    }
+                DeviceTier.C -> ProcessingMode.CLOUD
+                null -> ProcessingMode.OFFLINE
             }
-            DeviceTier.C -> ProcessingMode.CLOUD
-            null -> ProcessingMode.OFFLINE
-        }
     }
 }
 
@@ -106,32 +108,97 @@ data class ModelPack(
 
 sealed interface CoreError {
     data object CloudConsentRequired : CoreError
-    data class TrackAlreadyExists(val targetLanguage: TargetLanguage) : CoreError
-    data class TrackNotFound(val trackId: String) : CoreError
-    data class InvalidDailyReviewCap(val dailyReviewCap: Int) : CoreError
-    data class InvalidModelPack(val reason: String) : CoreError
+
+    data class TrackAlreadyExists(
+        val targetLanguage: TargetLanguage,
+    ) : CoreError
+
+    data class TrackNotFound(
+        val trackId: String,
+    ) : CoreError
+
+    data class InvalidDailyReviewCap(
+        val dailyReviewCap: Int,
+    ) : CoreError
+
+    data class InvalidModelPack(
+        val reason: String,
+    ) : CoreError
+
     data object NoActiveTrack : CoreError
+
     data object EngineNotConfigured : CoreError
-    data class InvalidAsk(val reason: String) : CoreError
-    data class InvalidPronunciationAttempt(val reason: String) : CoreError
-    data class QueuedAskLimitReached(val maxQueuedAsks: Int = 10) : CoreError
-    data class QueuedAskNotFound(val askId: String) : CoreError
-    data class AskNotFound(val askId: String) : CoreError
-    data class ScenarioSessionNotFound(val sessionId: String) : CoreError
-    data class InvalidScenarioSession(val reason: String) : CoreError
-    data class EngineRequestFailed(val failure: EngineFailure) : CoreError
+
+    data class InvalidAsk(
+        val reason: String,
+    ) : CoreError
+
+    data class InvalidPronunciationAttempt(
+        val reason: String,
+    ) : CoreError
+
+    data class QueuedAskLimitReached(
+        val maxQueuedAsks: Int = 10,
+    ) : CoreError
+
+    data class QueuedAskNotFound(
+        val askId: String,
+    ) : CoreError
+
+    data class AskNotFound(
+        val askId: String,
+    ) : CoreError
+
+    data class ScenarioSessionNotFound(
+        val sessionId: String,
+    ) : CoreError
+
+    data class InvalidScenarioSession(
+        val reason: String,
+    ) : CoreError
+
+    data class EngineRequestFailed(
+        val failure: EngineFailure,
+    ) : CoreError
+
     data class TrackLanguageMismatch(
         val activeTrackLanguage: TargetLanguage,
         val candidateLanguage: TargetLanguage,
     ) : CoreError
-    data class CardNotFound(val cardId: String) : CoreError
-    data class PhotoNotFound(val cardId: String, val photoId: String) : CoreError
-    data class TripNotFound(val tripId: String) : CoreError
-    data class InvalidCardInput(val reason: String) : CoreError
-    data class InvalidTrip(val reason: String) : CoreError
-    data class InvalidTopic(val reason: String) : CoreError
-    data class IncompleteCardNotEligible(val cardId: String) : CoreError
-    data class InvalidRecall(val reason: String) : CoreError
+
+    data class CardNotFound(
+        val cardId: String,
+    ) : CoreError
+
+    data class PhotoNotFound(
+        val cardId: String,
+        val photoId: String,
+    ) : CoreError
+
+    data class TripNotFound(
+        val tripId: String,
+    ) : CoreError
+
+    data class InvalidCardInput(
+        val reason: String,
+    ) : CoreError
+
+    data class InvalidTrip(
+        val reason: String,
+    ) : CoreError
+
+    data class InvalidTopic(
+        val reason: String,
+    ) : CoreError
+
+    data class IncompleteCardNotEligible(
+        val cardId: String,
+    ) : CoreError
+
+    data class InvalidRecall(
+        val reason: String,
+    ) : CoreError
+
     data class ClockRollbackDetected(
         val observedUtcMs: Long,
         val highWaterUtcMs: Long,
@@ -139,14 +206,20 @@ sealed interface CoreError {
 }
 
 sealed interface CoreResult<out T> {
-    data class Success<T>(val value: T) : CoreResult<T>
-    data class Failure(val error: CoreError) : CoreResult<Nothing>
+    data class Success<T>(
+        val value: T,
+    ) : CoreResult<T>
+
+    data class Failure(
+        val error: CoreError,
+    ) : CoreResult<Nothing>
 }
 
-fun <T> CoreResult<T>.getOrThrow(): T = when (this) {
-    is CoreResult.Success -> value
-    is CoreResult.Failure -> throw IllegalStateException("CoreResult failed with error: $error")
-}
+fun <T> CoreResult<T>.getOrThrow(): T =
+    when (this) {
+        is CoreResult.Success -> value
+        is CoreResult.Failure -> throw IllegalStateException("CoreResult failed with error: $error")
+    }
 
 data class WordwayUiState(
     val learner: Learner,

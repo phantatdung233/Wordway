@@ -56,13 +56,14 @@ class WordwayCoreTest {
             val clock = FakeClock()
             val core = WordwayCore(driver = it, clock = clock)
 
-            val expectedLevels = listOf(
-                TargetLanguage.EN to Level.A1,
-                TargetLanguage.JA to Level.A2,
-                TargetLanguage.KO to Level.B1,
-                TargetLanguage.ZH to Level.B2,
-                TargetLanguage.FR to Level.C1,
-            )
+            val expectedLevels =
+                listOf(
+                    TargetLanguage.EN to Level.A1,
+                    TargetLanguage.JA to Level.A2,
+                    TargetLanguage.KO to Level.B1,
+                    TargetLanguage.ZH to Level.B2,
+                    TargetLanguage.FR to Level.C1,
+                )
 
             expectedLevels.forEach { (target, level) ->
                 clock.advanceMinutes(1)
@@ -106,11 +107,12 @@ class WordwayCoreTest {
         val driver = createInMemorySqlDriver()
         driver.use {
             val core = WordwayCore(driver = it, clock = FakeClock())
-            val invalid = core.createTrack(
-                targetLanguage = TargetLanguage.EN,
-                level = Level.A1,
-                dailyReviewCap = -5,
-            )
+            val invalid =
+                core.createTrack(
+                    targetLanguage = TargetLanguage.EN,
+                    level = Level.A1,
+                    dailyReviewCap = -5,
+                )
             assertEquals(CoreResult.Failure(CoreError.InvalidDailyReviewCap(-5)), invalid)
             assertEquals(emptyList(), core.tracks())
             assertNull(core.activeTrack())
@@ -124,23 +126,31 @@ class WordwayCoreTest {
             val clock = FakeClock()
             val core = WordwayCore(driver = it, clock = clock)
 
-            val enTrack = core.createTrack(
-                targetLanguage = TargetLanguage.EN,
-                level = Level.A2,
-                dailyReviewCap = 25,
-            ).getOrThrow()
+            val enTrack =
+                core
+                    .createTrack(
+                        targetLanguage = TargetLanguage.EN,
+                        level = Level.A2,
+                        dailyReviewCap = 25,
+                    ).getOrThrow()
 
             clock.advanceMinutes(10)
-            val jaTrack = core.createTrack(
-                targetLanguage = TargetLanguage.JA,
-                level = Level.A1,
-                dailyReviewCap = 15,
-                activate = false,
-            ).getOrThrow()
+            val jaTrack =
+                core
+                    .createTrack(
+                        targetLanguage = TargetLanguage.JA,
+                        level = Level.A1,
+                        dailyReviewCap = 15,
+                        activate = false,
+                    ).getOrThrow()
 
             // Creating JA with activate = false leaves EN active.
             assertEquals(enTrack.id, core.activeTrack()?.id)
-            assertEquals(enTrack.id, core.state.value.activeTrack?.id)
+            assertEquals(
+                enTrack.id,
+                core.state.value.activeTrack
+                    ?.id,
+            )
 
             // Updating EN must not leak into JA.
             clock.advanceMinutes(5)
@@ -237,7 +247,11 @@ class WordwayCoreTest {
 
             // Non-Cloud consents must not unlock Cloud ProcessingMode.
             core.recordConsent(ConsentType.ANONYMOUS_ANALYTICS, ConsentDecision.GRANTED, policyVersion = "v1.0")
-            core.recordConsent(ConsentType.PRONUNCIATION_AUDIO_RETENTION, ConsentDecision.GRANTED, policyVersion = "v1.0")
+            core.recordConsent(
+                ConsentType.PRONUNCIATION_AUDIO_RETENTION,
+                ConsentDecision.GRANTED,
+                policyVersion = "v1.0",
+            )
             core.recordConsent(ConsentType.ERROR_REPORT_ATTACHMENT, ConsentDecision.GRANTED, policyVersion = "v1.0")
             assertEquals(
                 CoreResult.Failure(CoreError.CloudConsentRequired),
@@ -247,11 +261,12 @@ class WordwayCoreTest {
             // Granting CLOUD_PROCESSING records an auditable entry and allows switching to CLOUD.
             clock.advanceMinutes(2)
             val grantTime = clock.utcMs
-            val grantedRecord = core.recordConsent(
-                type = ConsentType.CLOUD_PROCESSING,
-                decision = ConsentDecision.GRANTED,
-                policyVersion = "v1.0-cloud",
-            )
+            val grantedRecord =
+                core.recordConsent(
+                    type = ConsentType.CLOUD_PROCESSING,
+                    decision = ConsentDecision.GRANTED,
+                    policyVersion = "v1.0-cloud",
+                )
             assertEquals(ConsentType.CLOUD_PROCESSING, grantedRecord.type)
             assertEquals(ConsentDecision.GRANTED, grantedRecord.decision)
             assertEquals("v1.0-cloud", grantedRecord.policyVersion)
@@ -265,7 +280,10 @@ class WordwayCoreTest {
             assertEquals(ProcessingMode.CLOUD, core.state.value.processingMode)
 
             // Learner can freely switch CLOUD -> OFFLINE -> CLOUD while CLOUD_PROCESSING consent stays active (F-38).
-            assertEquals(ProcessingMode.OFFLINE, core.setProcessingMode(ProcessingMode.OFFLINE).getOrThrow().processingMode)
+            assertEquals(
+                ProcessingMode.OFFLINE,
+                core.setProcessingMode(ProcessingMode.OFFLINE).getOrThrow().processingMode,
+            )
             assertTrue(core.hasActiveConsent(ConsentType.CLOUD_PROCESSING))
             assertEquals(ProcessingMode.CLOUD, core.setProcessingMode(ProcessingMode.CLOUD).getOrThrow().processingMode)
 
@@ -290,11 +308,12 @@ class WordwayCoreTest {
 
             // Withdrawing CLOUD_PROCESSING (even within the exact same millisecond) immediately reverts to OFFLINE
             // and preserves the append-only ledger history.
-            val withdrawnRecord = core.recordConsent(
-                type = ConsentType.CLOUD_PROCESSING,
-                decision = ConsentDecision.WITHDRAWN,
-                policyVersion = "v1.0-cloud",
-            )
+            val withdrawnRecord =
+                core.recordConsent(
+                    type = ConsentType.CLOUD_PROCESSING,
+                    decision = ConsentDecision.WITHDRAWN,
+                    policyVersion = "v1.0-cloud",
+                )
             assertEquals(ConsentDecision.WITHDRAWN, withdrawnRecord.decision)
             assertFalse(core.hasActiveConsent(ConsentType.CLOUD_PROCESSING))
             assertFalse(core.state.value.isCloudConsentActive)
@@ -363,71 +382,78 @@ class WordwayCoreTest {
             val clock = FakeClock()
             val core = WordwayCore(driver = it, clock = clock)
 
-            val corePack = core.upsertModelPack(
-                id = "core-offline-v1",
-                tier = ModelPackTier.CORE_OFFLINE,
-                targetLanguage = null,
-                version = "1.0.0",
-                sizeBytes = 3_000_000_000L,
-                downloadedBytes = 1_200_000_000L,
-                checksumSha256 = "sha256-core",
-                status = ModelPackStatus.PAUSED,
-            ).getOrThrow()
+            val corePack =
+                core
+                    .upsertModelPack(
+                        id = "core-offline-v1",
+                        tier = ModelPackTier.CORE_OFFLINE,
+                        targetLanguage = null,
+                        version = "1.0.0",
+                        sizeBytes = 3_000_000_000L,
+                        downloadedBytes = 1_200_000_000L,
+                        checksumSha256 = "sha256-core",
+                        status = ModelPackStatus.PAUSED,
+                    ).getOrThrow()
             assertEquals(ModelPackStatus.PAUSED, corePack.status)
             assertEquals(1_200_000_000L, corePack.downloadedBytes)
 
-            val jaPack = core.upsertModelPack(
-                id = "lang-ja-v1",
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = TargetLanguage.JA,
-                version = "1.0.0",
-                sizeBytes = 150_000_000L,
-                downloadedBytes = 150_000_000L,
-                checksumSha256 = "sha256-ja",
-                status = ModelPackStatus.INSTALLED,
-            ).getOrThrow()
+            val jaPack =
+                core
+                    .upsertModelPack(
+                        id = "lang-ja-v1",
+                        tier = ModelPackTier.TARGET_LANGUAGE,
+                        targetLanguage = TargetLanguage.JA,
+                        version = "1.0.0",
+                        sizeBytes = 150_000_000L,
+                        downloadedBytes = 150_000_000L,
+                        checksumSha256 = "sha256-ja",
+                        status = ModelPackStatus.INSTALLED,
+                    ).getOrThrow()
             assertEquals(TargetLanguage.JA, jaPack.targetLanguage)
 
             // Reject invalid download progress exceeding total size.
-            val overflow = core.upsertModelPack(
-                id = "bad-pack",
-                tier = ModelPackTier.PRONUNCIATION_PAM,
-                targetLanguage = TargetLanguage.EN,
-                version = "0.1.0",
-                sizeBytes = 100L,
-                downloadedBytes = 101L,
-                checksumSha256 = "sha256-bad",
-                status = ModelPackStatus.DOWNLOADING,
-            )
+            val overflow =
+                core.upsertModelPack(
+                    id = "bad-pack",
+                    tier = ModelPackTier.PRONUNCIATION_PAM,
+                    targetLanguage = TargetLanguage.EN,
+                    version = "0.1.0",
+                    sizeBytes = 100L,
+                    downloadedBytes = 101L,
+                    checksumSha256 = "sha256-bad",
+                    status = ModelPackStatus.DOWNLOADING,
+                )
             assertIs<CoreResult.Failure>(overflow)
             assertIs<CoreError.InvalidModelPack>(overflow.error)
 
             // Reject TARGET_LANGUAGE pack missing targetLanguage.
-            val missingTarget = core.upsertModelPack(
-                id = "bad-target-pack",
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = null,
-                version = "1.0.0",
-                sizeBytes = 100L,
-                downloadedBytes = 0L,
-                checksumSha256 = "sha256-bad",
-                status = ModelPackStatus.NOT_DOWNLOADED,
-            )
+            val missingTarget =
+                core.upsertModelPack(
+                    id = "bad-target-pack",
+                    tier = ModelPackTier.TARGET_LANGUAGE,
+                    targetLanguage = null,
+                    version = "1.0.0",
+                    sizeBytes = 100L,
+                    downloadedBytes = 0L,
+                    checksumSha256 = "sha256-bad",
+                    status = ModelPackStatus.NOT_DOWNLOADED,
+                )
             assertIs<CoreResult.Failure>(missingTarget)
             assertIs<CoreError.InvalidModelPack>(missingTarget.error)
 
             // Resume & complete download of corePack, then verify across restart.
             clock.advanceMinutes(10)
-            core.upsertModelPack(
-                id = "core-offline-v1",
-                tier = ModelPackTier.CORE_OFFLINE,
-                targetLanguage = null,
-                version = "1.0.0",
-                sizeBytes = 3_000_000_000L,
-                downloadedBytes = 3_000_000_000L,
-                checksumSha256 = "sha256-core",
-                status = ModelPackStatus.INSTALLED,
-            ).getOrThrow()
+            core
+                .upsertModelPack(
+                    id = "core-offline-v1",
+                    tier = ModelPackTier.CORE_OFFLINE,
+                    targetLanguage = null,
+                    version = "1.0.0",
+                    sizeBytes = 3_000_000_000L,
+                    downloadedBytes = 3_000_000_000L,
+                    checksumSha256 = "sha256-core",
+                    status = ModelPackStatus.INSTALLED,
+                ).getOrThrow()
 
             val restarted = WordwayCore(driver = it, clock = clock)
             assertEquals(2, restarted.modelPacks().size)

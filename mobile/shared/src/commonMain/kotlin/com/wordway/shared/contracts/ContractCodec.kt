@@ -12,13 +12,14 @@ import kotlinx.serialization.json.decodeFromJsonElement
  * Rejects unknown fields, missing required fields, non-object JSON, and invalid domain invariants.
  */
 object ContractCodec {
-    private val json = Json {
-        ignoreUnknownKeys = false
-        isLenient = false
-        coerceInputValues = false
-        encodeDefaults = false
-        explicitNulls = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = false
+            isLenient = false
+            coerceInputValues = false
+            encodeDefaults = false
+            explicitNulls = true
+        }
 
     fun decodeResponse(rawJson: String): Response {
         val obj = parseRootObject(rawJson, "Response")
@@ -55,10 +56,12 @@ object ContractCodec {
         return json.decodeFromJsonElement(obj)
     }
 
-    fun encodePronunciationAssessment(assessment: PronunciationAssessment): String =
-        json.encodeToString(assessment)
+    fun encodePronunciationAssessment(assessment: PronunciationAssessment): String = json.encodeToString(assessment)
 
-    private fun parseRootObject(rawJson: String, contractName: String): JsonObject {
+    private fun parseRootObject(
+        rawJson: String,
+        contractName: String,
+    ): JsonObject {
         val element = json.parseToJsonElement(rawJson)
         if (element !is JsonObject) {
             throw IllegalArgumentException("$contractName JSON root must be an object")

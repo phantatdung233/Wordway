@@ -21,9 +21,7 @@ interface Engine {
 
     suspend fun cancelAsk(askId: String)
 
-    suspend fun assessPronunciation(
-        request: EnginePronunciationRequest,
-    ): EnginePronunciationResult
+    suspend fun assessPronunciation(request: EnginePronunciationRequest): EnginePronunciationResult
 
     suspend fun cancelPronunciation(attemptId: String) {
         cancelAsk(attemptId)

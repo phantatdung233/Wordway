@@ -135,15 +135,18 @@ data class PhonemeAssessment(
             require(heard.isNotBlank()) { "PhonemeAssessment.heard must not be blank" }
         }
         when (error) {
-            PhonemeErrorType.OMISSION -> require(expected != null && heard == null) {
-                "Omission phoneme error requires non-null expected and null heard"
-            }
-            PhonemeErrorType.INSERTION -> require(expected == null && heard != null) {
-                "Insertion phoneme error requires null expected and non-null heard"
-            }
-            PhonemeErrorType.SUBSTITUTION, null -> require(expected != null && heard != null) {
-                "Clean or substitution phoneme requires both expected and heard to be non-null"
-            }
+            PhonemeErrorType.OMISSION ->
+                require(expected != null && heard == null) {
+                    "Omission phoneme error requires non-null expected and null heard"
+                }
+            PhonemeErrorType.INSERTION ->
+                require(expected == null && heard != null) {
+                    "Insertion phoneme error requires null expected and non-null heard"
+                }
+            PhonemeErrorType.SUBSTITUTION, null ->
+                require(expected != null && heard != null) {
+                    "Clean or substitution phoneme requires both expected and heard to be non-null"
+                }
         }
     }
 }

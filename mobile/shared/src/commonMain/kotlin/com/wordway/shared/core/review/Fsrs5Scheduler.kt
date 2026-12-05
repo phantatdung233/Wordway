@@ -19,13 +19,28 @@ internal data class ScheduleTransition(
  */
 internal object Fsrs5Scheduler {
     // Standard open FSRS-5 default 19 weights (w0..w18), desired retention = 0.9
-    private val FSRS5_W = doubleArrayOf(
-        0.40255, 1.18385, 3.173, 15.69105,
-        7.1949, 0.5345, 1.4604, 0.0046,
-        1.54575, 0.1192, 1.01925, 1.9395,
-        0.11, 0.29605, 2.2698, 0.2315,
-        2.9898, 0.51655, 0.6621,
-    )
+    private val FSRS5_W =
+        doubleArrayOf(
+            0.40255,
+            1.18385,
+            3.173,
+            15.69105,
+            7.1949,
+            0.5345,
+            1.4604,
+            0.0046,
+            1.54575,
+            0.1192,
+            1.01925,
+            1.9395,
+            0.11,
+            0.29605,
+            2.2698,
+            0.2315,
+            2.9898,
+            0.51655,
+            0.6621,
+        )
 
     private const val DECAY = -0.5
     private const val FACTOR = 19.0 / 81.0 // ensures R(S, S) = 0.9
@@ -58,9 +73,10 @@ internal object Fsrs5Scheduler {
 
         if (!passed) {
             // Failure on REVIEW or MINIGAME
-            val elapsedDays = current.lastReviewLocalDay?.let { lastDay ->
-                maxOf(0L, epochDay - LocalDateCodec.isoDateToEpochDay(lastDay))
-            } ?: 0L
+            val elapsedDays =
+                current.lastReviewLocalDay?.let { lastDay ->
+                    maxOf(0L, epochDay - LocalDateCodec.isoDateToEpochDay(lastDay))
+                } ?: 0L
             if (current.totalRecalls == 0) {
                 nextStability = initStability(RATING_AGAIN)
                 nextDifficulty = initDifficulty(RATING_AGAIN)
@@ -81,19 +97,21 @@ internal object Fsrs5Scheduler {
             nextLastAdvanced = todayLocalDay
         } else if (isDue && !alreadyAdvancedToday) {
             val sourceWeight = sourceDeltaWeight(source)
-            val rawFsrsInterval = if (current.totalRecalls == 0) {
-                nextStability = initStability(RATING_GOOD)
-                nextDifficulty = initDifficulty(RATING_GOOD)
-                intervalFromStability(nextStability)
-            } else {
-                val elapsedDays = current.lastReviewLocalDay?.let { lastDay ->
-                    maxOf(1L, epochDay - LocalDateCodec.isoDateToEpochDay(lastDay))
-                } ?: maxOf(1, prevInterval).toLong()
-                val retrievability = retrievability(elapsedDays.toDouble(), current.stability)
-                nextDifficulty = nextDifficulty(current.difficultyFsrs, RATING_GOOD)
-                nextStability = nextRecallStability(nextDifficulty, current.stability, retrievability, RATING_GOOD)
-                maxOf(prevInterval + 1, intervalFromStability(nextStability))
-            }
+            val rawFsrsInterval =
+                if (current.totalRecalls == 0) {
+                    nextStability = initStability(RATING_GOOD)
+                    nextDifficulty = initDifficulty(RATING_GOOD)
+                    intervalFromStability(nextStability)
+                } else {
+                    val elapsedDays =
+                        current.lastReviewLocalDay?.let { lastDay ->
+                            maxOf(1L, epochDay - LocalDateCodec.isoDateToEpochDay(lastDay))
+                        } ?: maxOf(1, prevInterval).toLong()
+                    val retrievability = retrievability(elapsedDays.toDouble(), current.stability)
+                    nextDifficulty = nextDifficulty(current.difficultyFsrs, RATING_GOOD)
+                    nextStability = nextRecallStability(nextDifficulty, current.stability, retrievability, RATING_GOOD)
+                    maxOf(prevInterval + 1, intervalFromStability(nextStability))
+                }
 
             // Apply source weight to interval GAIN (delta), never to rawFsrsInterval,
             // so 0.5x / 0.7x never shrinks an existing interval on a passing recall.
@@ -125,59 +143,71 @@ internal object Fsrs5Scheduler {
         val nextTotalRecalls = current.totalRecalls + 1
         val nextHasNonPronunciationPass =
             current.hasNonPronunciationPass || (passed && source != RecallSource.PRONUNCIATION)
-        val nextMastery = computeMastery(
-            totalRecalls = nextTotalRecalls,
-            intervalDays = nextInterval,
-            hasNonPronunciationPass = nextHasNonPronunciationPass,
-        )
+        val nextMastery =
+            computeMastery(
+                totalRecalls = nextTotalRecalls,
+                intervalDays = nextInterval,
+                hasNonPronunciationPass = nextHasNonPronunciationPass,
+            )
 
-        val nextSchedule = CardSchedule(
-            stability = roundToTwoDecimals(nextStability),
-            difficultyFsrs = roundToTwoDecimals(nextDifficulty),
-            intervalDays = nextInterval,
-            dueLocalDay = nextDueLocalDay,
-            lastReviewLocalDay = todayLocalDay,
-            lastIntervalAdvancedLocalDay = nextLastAdvanced,
-            totalRecalls = nextTotalRecalls,
-            hasNonPronunciationPass = nextHasNonPronunciationPass,
-            mastery = nextMastery,
-        )
+        val nextSchedule =
+            CardSchedule(
+                stability = roundToTwoDecimals(nextStability),
+                difficultyFsrs = roundToTwoDecimals(nextDifficulty),
+                intervalDays = nextInterval,
+                dueLocalDay = nextDueLocalDay,
+                lastReviewLocalDay = todayLocalDay,
+                lastIntervalAdvancedLocalDay = nextLastAdvanced,
+                totalRecalls = nextTotalRecalls,
+                hasNonPronunciationPass = nextHasNonPronunciationPass,
+                mastery = nextMastery,
+            )
         return ScheduleTransition(
             nextSchedule = nextSchedule,
             intervalAdvanced = intervalAdvanced,
         )
     }
 
-    private fun sourceDeltaWeight(source: RecallSource): Double = when (source) {
-        RecallSource.REVIEW -> 1.0
-        RecallSource.MINIGAME -> 0.7
-        RecallSource.PRONUNCIATION -> 0.5
-    }
+    private fun sourceDeltaWeight(source: RecallSource): Double =
+        when (source) {
+            RecallSource.REVIEW -> 1.0
+            RecallSource.MINIGAME -> 0.7
+            RecallSource.PRONUNCIATION -> 0.5
+        }
 
     fun computeMastery(
         totalRecalls: Int,
         intervalDays: Int,
         hasNonPronunciationPass: Boolean,
-    ): Mastery = when {
-        totalRecalls == 0 -> Mastery.NEW
-        intervalDays >= MASTERED_INTERVAL_DAYS && hasNonPronunciationPass -> Mastery.MASTERED
-        else -> Mastery.LEARNING
-    }
+    ): Mastery =
+        when {
+            totalRecalls == 0 -> Mastery.NEW
+            intervalDays >= MASTERED_INTERVAL_DAYS && hasNonPronunciationPass -> Mastery.MASTERED
+            else -> Mastery.LEARNING
+        }
 
-    fun retrievability(elapsedDays: Double, stability: Double): Double {
+    fun retrievability(
+        elapsedDays: Double,
+        stability: Double,
+    ): Double {
         if (stability <= 0.0) return 0.0
         return (1.0 + FACTOR * (maxOf(0.0, elapsedDays) / stability)).pow(DECAY)
     }
 
-    fun retrievabilityForSchedule(schedule: CardSchedule, todayLocalDay: String): Double {
+    fun retrievabilityForSchedule(
+        schedule: CardSchedule,
+        todayLocalDay: String,
+    ): Double {
         if (schedule.stability <= 0.0) return 0.0
         val todayEpoch = LocalDateCodec.isoDateToEpochDay(todayLocalDay)
-        val elapsedDays = schedule.lastReviewLocalDay?.let { lastDay ->
-            maxOf(0L, todayEpoch - LocalDateCodec.isoDateToEpochDay(lastDay))
-        } ?: run {
-            val inferredLastEpoch = LocalDateCodec.isoDateToEpochDay(schedule.dueLocalDay) - schedule.intervalDays.toLong()
-            maxOf(0L, todayEpoch - inferredLastEpoch)
-        }
+        val elapsedDays =
+            schedule.lastReviewLocalDay?.let { lastDay ->
+                maxOf(0L, todayEpoch - LocalDateCodec.isoDateToEpochDay(lastDay))
+            } ?: run {
+                val inferredLastEpoch =
+                    LocalDateCodec.isoDateToEpochDay(schedule.dueLocalDay) - schedule.intervalDays.toLong()
+                maxOf(0L, todayEpoch - inferredLastEpoch)
+            }
         return retrievability(elapsedDays.toDouble(), schedule.stability)
     }
 
@@ -186,32 +216,46 @@ internal object Fsrs5Scheduler {
     private fun initDifficulty(rating: Int): Double =
         (FSRS5_W[4] - exp(FSRS5_W[5] * (rating - 1)) + 1.0).coerceIn(1.0, 10.0)
 
-    private fun nextDifficulty(d: Double, rating: Int): Double {
+    private fun nextDifficulty(
+        d: Double,
+        rating: Int,
+    ): Double {
         val deltaD = -FSRS5_W[6] * (rating - 3)
         val dNext = d + deltaD * ((10.0 - d) / 9.0)
         val d0Good = initDifficulty(RATING_GOOD)
         return (FSRS5_W[7] * d0Good + (1.0 - FSRS5_W[7]) * dNext).coerceIn(1.0, 10.0)
     }
 
-    private fun nextRecallStability(d: Double, s: Double, r: Double, rating: Int): Double {
+    private fun nextRecallStability(
+        d: Double,
+        s: Double,
+        r: Double,
+        rating: Int,
+    ): Double {
         val hardPenalty = if (rating == 2) FSRS5_W[15] else 1.0
         val easyBonus = if (rating == 4) FSRS5_W[16] else 1.0
-        val sInc = exp(FSRS5_W[8]) *
-            (11.0 - d) *
-            s.pow(-FSRS5_W[9]) *
-            (exp((1.0 - r) * FSRS5_W[10]) - 1.0) *
-            hardPenalty *
-            easyBonus
+        val sInc =
+            exp(FSRS5_W[8]) *
+                (11.0 - d) *
+                s.pow(-FSRS5_W[9]) *
+                (exp((1.0 - r) * FSRS5_W[10]) - 1.0) *
+                hardPenalty *
+                easyBonus
         return maxOf(0.1, s * (1.0 + sInc))
     }
 
-    private fun nextForgetStability(d: Double, s: Double, r: Double): Double = maxOf(
-        0.1,
-        FSRS5_W[11] *
-            d.pow(-FSRS5_W[12]) *
-            ((s + 1.0).pow(FSRS5_W[13]) - 1.0) *
-            exp((1.0 - r) * FSRS5_W[14]),
-    )
+    private fun nextForgetStability(
+        d: Double,
+        s: Double,
+        r: Double,
+    ): Double =
+        maxOf(
+            0.1,
+            FSRS5_W[11] *
+                d.pow(-FSRS5_W[12]) *
+                ((s + 1.0).pow(FSRS5_W[13]) - 1.0) *
+                exp((1.0 - r) * FSRS5_W[14]),
+        )
 
     private fun intervalFromStability(s: Double): Int {
         val raw = (s / FACTOR) * (DESIRED_RETENTION.pow(1.0 / DECAY) - 1.0)
