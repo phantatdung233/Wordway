@@ -118,15 +118,13 @@ final class IosSoundEffectsBridgeAdapter: NSObject, IosSoundEffectsBridge {
     private func configureAmbientPlaybackSessionIfSafe() {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        if !isDucked {
-            if session.category != .ambient {
-                try? session.setCategory(.ambient, options: [.mixWithOthers])
-            }
-            try? session.setActive(true)
-        } else if session.category != .playAndRecord {
-            try? session.setCategory(.ambient, options: [.mixWithOthers])
-            try? session.setActive(true)
+        if isDucked || session.category == .playAndRecord || session.category == .record {
+            return
         }
+        if session.category != .ambient {
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+        }
+        try? session.setActive(true)
         #endif
     }
 
@@ -224,8 +222,13 @@ final class IosSpeechRecognizerBridgeAdapter: NSObject, IosSpeechRecognizerBridg
                     if !cleaned.isEmpty {
                         mapped = SpeechRecognitionResultTranscript(text: cleaned)
                     } else {
+                        let explicitError = dictationResult.errorMessage?
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        let reason = (explicitError?.isEmpty == false)
+                            ? explicitError!
+                            : "Không nghe rõ giọng nói."
                         mapped = SpeechRecognitionResultFailed(
-                            reason: "Không nghe rõ giọng nói.",
+                            reason: reason,
                             shouldFallbackToAudio: dictationResult.shouldFallbackToAudioCapture
                         )
                     }

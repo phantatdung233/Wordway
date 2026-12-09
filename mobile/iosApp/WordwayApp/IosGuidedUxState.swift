@@ -388,6 +388,21 @@ enum IosCameraCapturePlanner {
     }
 }
 
+/// Pure Foundation parser for Debug `WORDWAY_ENABLE_MOMENTS` build-setting strings where
+/// XcodeGen serializes `"true"` into plist string `"YES"` (`ADR-0016`).
+/// Release builds stay strictly fail-closed via `IosMomentsReleaseGate.isReleaseMomentsAllowed`.
+enum IosMomentsDebugFlag {
+    static func isEnabled(_ rawValue: String?) -> Bool {
+        guard let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !(trimmed.hasPrefix("$(") && trimmed.hasSuffix(")")) else {
+            return true
+        }
+        let normalized = trimmed.lowercased()
+        return normalized == "true" || normalized == "1" || normalized == "yes"
+    }
+}
+
 /// Preserves the learner's active onboarding step and draft selections while presenting
 /// the full-screen pre-onboarding Moments auth overlay with non-destructive Back (ADR-0012).
 struct IosPreOnboardingAuthFlow: Equatable, Sendable {
