@@ -368,18 +368,28 @@ class TtsOrchestrator(
         prevQueue?.cancel()
         prevChannel?.close()
         port.stop()
-        lock.withLock {
-            if (playbackGeneration == stoppedGen) {
-                updateState {
-                    it.copy(
+        val (nextState, listenersSnapshot) =
+            lock.withLock {
+                if (playbackGeneration != stoppedGen) {
+                    return@withLock null to emptyList()
+                }
+                val current = _state.value
+                val cleared =
+                    current.copy(
                         isSpeaking = false,
                         isSynthesizing = false,
                         activeSegmentSeq = null,
                         activeLanguage = null,
                         activeUtteranceKey = null,
                     )
+                if (cleared == current) {
+                    return@withLock null to emptyList()
                 }
+                _state.value = cleared
+                cleared to stateListeners.toList()
             }
+        if (nextState != null) {
+            listenersSnapshot.forEach { it(nextState) }
         }
     }
 

@@ -495,6 +495,7 @@ fun WordwayPulsingOrb(
     contentDescription: String? = null,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val ringScale: Float =
         if (isPulsing && enabled) {
             val infinite = rememberInfiniteTransition(label = "orbPulse")
@@ -534,7 +535,7 @@ fun WordwayPulsingOrb(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        performWordwayHapticIfEnabled(haptic, hapticsEnabled, HapticFeedbackType.LongPress)
                         onClick()
                     },
                 ),
@@ -671,6 +672,7 @@ fun WordwayOrangeCardBack(
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val shape = RoundedCornerShape(18.dp)
     Box(
         modifier =
@@ -679,7 +681,7 @@ fun WordwayOrangeCardBack(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                         onClick()
                     },
                 ),
