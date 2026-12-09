@@ -25,6 +25,9 @@ import Vision
 #if canImport(Darwin)
 import Darwin
 #endif
+#if canImport(LiteRTLM) && !targetEnvironment(simulator)
+import LiteRTLM
+#endif
 import WordwayShared
 
 /// Probes real iOS hardware capabilities including Jetsam per-process memory headroom
@@ -417,9 +420,14 @@ enum IosPhotoCompressor {
     static let batterySaverLongEdgePx: CGFloat = 720
 
     static func compressAndStripExif(image: UIImage, batterySaver: Bool = false) -> URL? {
+        guard image.size.width > 0, image.size.height > 0 else { return nil }
         let maxEdge = batterySaver ? batterySaverLongEdgePx : defaultMaxLongEdgePx
         let targetSize = computeTargetSize(size: image.size, maxLongEdge: maxEdge)
-        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        guard targetSize.width > 0, targetSize.height > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1.0
+        format.preferredRange = .standard
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let resized = renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: targetSize))
         }
@@ -443,8 +451,12 @@ enum IosPhotoCompressor {
     }
 
     static func computeTargetSize(size: CGSize, maxLongEdge: CGFloat) -> CGSize {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              maxLongEdge.isFinite, maxLongEdge > 0 else {
+            return .zero
+        }
         let longEdge = max(size.width, size.height)
-        guard longEdge > maxLongEdge, longEdge > 0 else { return size }
+        guard longEdge > maxLongEdge else { return size }
         let scale = maxLongEdge / longEdge
         return CGSize(
             width: max(1, (size.width * scale).rounded()),
@@ -467,6 +479,7 @@ enum IosPhotoCompressor {
     ) -> UIImage {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1.0
+        format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(size: outputSize, format: format)
         return renderer.image { _ in
             image.draw(
@@ -488,7 +501,11 @@ enum IosPhotoCompressor {
         zoom: CGFloat = 1.45,
         batterySaver: Bool = false
     ) -> URL? {
-        guard let image = UIImage(contentsOfFile: sourceUrl.path) else { return nil }
+        guard let image = UIImage(contentsOfFile: sourceUrl.path),
+              image.size.width > 0,
+              image.size.height > 0 else {
+            return nil
+        }
         let clampedZoom = max(1.0, min(4.0, zoom))
         let shortEdge = min(image.size.width, image.size.height)
         let cropSide = max(1, shortEdge / clampedZoom)
@@ -532,7 +549,11 @@ enum IosPhotoCompressor {
         zoom: CGFloat,
         contextMargin: CGFloat = 0.25
     ) -> SpotlightStickerSource? {
-        guard let image = UIImage(contentsOfFile: sourceUrl.path) else { return nil }
+        guard let image = UIImage(contentsOfFile: sourceUrl.path),
+              image.size.width > 0,
+              image.size.height > 0 else {
+            return nil
+        }
         let clampedZoom = max(1.0, min(4.0, zoom))
         let imgW = max(1, image.size.width)
         let imgH = max(1, image.size.height)
@@ -1087,10 +1108,9 @@ extension WordwayEndpointConfig {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
         #if DEBUG
-        if let raw = resolveConfigValue(key: "WORDWAY_ENABLE_MOMENTS", bundle: bundle, environment: environment) {
-            return raw.lowercased() == "true" || raw == "1"
-        }
-        return true
+        return IosMomentsDebugFlag.isEnabled(
+            resolveConfigValue(key: "WORDWAY_ENABLE_MOMENTS", bundle: bundle, environment: environment)
+        )
         #else
         return IosMomentsReleaseGate.isReleaseMomentsAllowed(
             requestedFlag: resolveConfigValue(key: "WORDWAY_ENABLE_MOMENTS", bundle: bundle, environment: environment),
@@ -1126,6 +1146,9 @@ extension WordwayEndpointConfig {
         }
         if let plistValue = bundle.infoDictionary?[key] as? String {
             return sanitizeConfigString(plistValue)
+        }
+        if let plistBool = bundle.infoDictionary?[key] as? Bool {
+            return plistBool ? "true" : "false"
         }
         return nil
     }
@@ -2741,6 +2764,19 @@ struct IosSpeechDictationResult {
     let transcript: String?
     let usedOnDeviceAsr: Bool
     let shouldFallbackToAudioCapture: Bool
+    let errorMessage: String?
+
+    init(
+        transcript: String?,
+        usedOnDeviceAsr: Bool,
+        shouldFallbackToAudioCapture: Bool,
+        errorMessage: String? = nil
+    ) {
+        self.transcript = transcript
+        self.usedOnDeviceAsr = usedOnDeviceAsr
+        self.shouldFallbackToAudioCapture = shouldFallbackToAudioCapture
+        self.errorMessage = errorMessage
+    }
 }
 
 enum IosSpeechAuthorizationState: Equatable {
@@ -2844,6 +2880,14 @@ final class IosSpeechRecognizerAdapter: NSObject {
         #endif
     }
 
+    private static func hasMicrophonePermission() -> Bool {
+        #if os(iOS)
+        return AVAudioApplication.shared.recordPermission == .granted
+        #else
+        return false
+        #endif
+    }
+
     func startListening(
         localeIdentifier: String = "vi-VN",
         onPartial: ((String) -> Void)? = nil,
@@ -2851,6 +2895,20 @@ final class IosSpeechRecognizerAdapter: NSObject {
         onResult: @escaping (IosSpeechDictationResult) -> Void
     ) -> Bool {
         #if canImport(Speech) && os(iOS) && !targetEnvironment(simulator)
+        guard Self.hasMicrophonePermission() else {
+            if isListening {
+                stopInternal()
+            }
+            onResult(
+                IosSpeechDictationResult(
+                    transcript: nil,
+                    usedOnDeviceAsr: false,
+                    shouldFallbackToAudioCapture: false,
+                    errorMessage: "Cần cấp quyền Micro để sử dụng giọng nói."
+                )
+            )
+            return true
+        }
         guard SFSpeechRecognizer.authorizationStatus() == .authorized,
               let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)),
               recognizer.isAvailable else {
@@ -2875,8 +2933,22 @@ final class IosSpeechRecognizerAdapter: NSObject {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
+            audioEngine.inputNode.removeTap(onBus: 0)
+            audioEngine.stop()
+            audioEngine.reset()
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
+            guard format.sampleRate > 0 && format.channelCount > 0 else {
+                finishSession(
+                    IosSpeechDictationResult(
+                        transcript: nil,
+                        usedOnDeviceAsr: false,
+                        shouldFallbackToAudioCapture: false,
+                        errorMessage: "Micro chưa sẵn sàng. Hãy thử lại sau giây lát."
+                    )
+                )
+                return true
+            }
             inputNode.removeTap(onBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 request.append(buffer)
@@ -2924,6 +2996,8 @@ final class IosSpeechRecognizerAdapter: NSObject {
             }
             return true
         } catch {
+            completedSession = true
+            activeCallback = nil
             stopInternal()
             return false
         }
@@ -2988,9 +3062,10 @@ final class IosSpeechRecognizerAdapter: NSObject {
         #if canImport(Speech) && os(iOS)
         if audioEngine.isRunning {
             wasActive = true
-            audioEngine.stop()
-            audioEngine.inputNode.removeTap(onBus: 0)
         }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        audioEngine.stop()
+        audioEngine.reset()
         if recognitionRequest != nil || recognitionTask != nil {
             wasActive = true
         }
@@ -3072,11 +3147,430 @@ enum IosLocalMediaLoader {
     }
 }
 
+#if canImport(LiteRTLM) && !targetEnvironment(simulator)
+/// Cached actor coordinating native Google AI Edge `LiteRTLM` (`v0.20.2`) Gemma 4 `Engine`
+/// lifecycle, Metal GPU-first fallback chain, live multimodal streaming, per-ask cancellation,
+/// benchmark telemetry, and low-memory eviction on physical iOS devices (`ADR-0016`).
+private actor IosLiteRtEngineCoordinator {
+    private enum BackendProfile {
+        case gpuAll
+        case gpuTextCpuVision
+        case cpuAll
+        case cpuVisionOnly
+
+        var backend: LiteRTLM.Backend {
+            switch self {
+            case .gpuAll, .gpuTextCpuVision: return .gpu
+            case .cpuAll, .cpuVisionOnly: return .cpu()
+            }
+        }
+
+        var visionBackend: LiteRTLM.Backend? {
+            switch self {
+            case .gpuAll: return .gpu
+            case .gpuTextCpuVision, .cpuAll, .cpuVisionOnly: return .cpu()
+            }
+        }
+
+        var audioBackend: LiteRTLM.Backend? {
+            switch self {
+            case .gpuAll, .gpuTextCpuVision, .cpuAll: return .cpu()
+            case .cpuVisionOnly: return nil
+            }
+        }
+
+        var supportsVision: Bool { visionBackend != nil }
+        var supportsAudio: Bool { audioBackend != nil }
+
+        var diagnosticName: String {
+            switch self {
+            case .gpuAll: return "gpu+visionGpu+audioCpu"
+            case .gpuTextCpuVision: return "gpu+visionCpu+audioCpu"
+            case .cpuAll: return "cpu+visionCpu+audioCpu"
+            case .cpuVisionOnly: return "cpu+visionCpu"
+            }
+        }
+    }
+
+    private struct CachedEngineKey: Equatable {
+        let modelPath: String
+        let supportsVision: Bool
+        let supportsAudio: Bool
+    }
+
+    private static let defaultMaxNumTokens: Int = 1024
+    private static let defaultMaxOutputTokens: Int = 256
+    private static let maxCancelledAskIds: Int = 128
+
+    private var cachedEngine: LiteRTLM.Engine?
+    private var cachedKey: CachedEngineKey?
+    private var preferredProfile: BackendProfile?
+    private var activeConversations: [String: LiteRTLM.Conversation] = [:]
+    private var cancelledAskIds: Set<String> = []
+    private var cancelledAskOrder: [String] = []
+    private var isClosed: Bool = false
+
+    func prewarm(modelPath: String) async throws {
+        guard !isClosed else { return }
+        _ = try await ensureEngine(
+            modelPath: modelPath,
+            needsVision: true,
+            needsAudio: true,
+            askId: nil
+        )
+    }
+
+    func generateStreaming(
+        modelPath: String,
+        prompt: String,
+        photoData: Data?,
+        audioData: Data?,
+        askId: String,
+        onChunk: @escaping (String) -> Void
+    ) async throws -> String {
+        if isClosed || consumeCancelledAskId(askId) {
+            throw CancellationError()
+        }
+
+        let hasPhoto = photoData?.isEmpty == false
+        let hasAudio = audioData?.isEmpty == false
+        let engine = try await ensureEngine(
+            modelPath: modelPath,
+            needsVision: hasPhoto,
+            needsAudio: hasAudio,
+            askId: askId
+        )
+
+        if isClosed || cancelledAskIds.contains(askId) || Task.isCancelled {
+            _ = consumeCancelledAskId(askId)
+            throw CancellationError()
+        }
+
+        let conversation = try await engine.createConversation(with: Self.makeConversationConfig())
+        activeConversations[askId] = conversation
+        defer {
+            if activeConversations[askId] === conversation {
+                activeConversations.removeValue(forKey: askId)
+            }
+            _ = consumeCancelledAskId(askId)
+        }
+
+        if isClosed || cancelledAskIds.contains(askId) || Task.isCancelled {
+            try? conversation.cancel()
+            throw CancellationError()
+        }
+
+        var contents: [LiteRTLM.Content] = []
+        if let photoData, !photoData.isEmpty {
+            contents.append(.imageData(photoData))
+        }
+        if let audioData, !audioData.isEmpty {
+            contents.append(.audioData(audioData))
+        }
+        contents.append(.text(prompt))
+        let message = LiteRTLM.Message(contents: contents, role: .user)
+
+        var accumulated = ""
+        do {
+            try await withTaskCancellationHandler {
+                for try await chunk in conversation.sendMessageStream(
+                    message,
+                    maxOutputTokens: Self.defaultMaxOutputTokens,
+                    thinkingConfig: LiteRTLM.ThinkingConfig(enableThinking: false)
+                ) {
+                    if isClosed || cancelledAskIds.contains(askId) || Task.isCancelled {
+                        try? conversation.cancel()
+                        throw CancellationError()
+                    }
+                    let piece = chunk.toString
+                    if !piece.isEmpty {
+                        accumulated += piece
+                        onChunk(piece)
+                    }
+                }
+            } onCancel: {
+                try? conversation.cancel()
+            }
+            if isClosed || cancelledAskIds.contains(askId) || Task.isCancelled {
+                throw CancellationError()
+            }
+            return accumulated
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if isClosed || cancelledAskIds.contains(askId) || Task.isCancelled {
+                throw CancellationError()
+            }
+            evictEngine()
+            throw error
+        }
+    }
+
+    func runBenchmark(
+        modelPath: String,
+        prompt: String,
+        askId: String
+    ) async throws -> NativeBenchmarkSample {
+        if isClosed || consumeCancelledAskId(askId) {
+            throw CancellationError()
+        }
+
+        let engine = try await ensureEngine(
+            modelPath: modelPath,
+            needsVision: false,
+            needsAudio: false,
+            askId: askId
+        )
+
+        if isClosed || cancelledAskIds.contains(askId) || Task.isCancelled {
+            _ = consumeCancelledAskId(askId)
+            throw CancellationError()
+        }
+
+        let conversation = try await engine.createConversation(with: Self.makeConversationConfig())
+        activeConversations[askId] = conversation
+        defer {
+            if activeConversations[askId] === conversation {
+                activeConversations.removeValue(forKey: askId)
+            }
+            _ = consumeCancelledAskId(askId)
+        }
+
+        let message = LiteRTLM.Message(contents: [.text(prompt)], role: .user)
+        let start = Date()
+        var output = ""
+        do {
+            try await withTaskCancellationHandler {
+                for try await chunk in conversation.sendMessageStream(
+                    message,
+                    maxOutputTokens: Self.defaultMaxOutputTokens,
+                    thinkingConfig: LiteRTLM.ThinkingConfig(enableThinking: false)
+                ) {
+                    if isClosed || cancelledAskIds.contains(askId) || Task.isCancelled {
+                        try? conversation.cancel()
+                        throw CancellationError()
+                    }
+                    let piece = chunk.toString
+                    if !piece.isEmpty {
+                        output += piece
+                    }
+                }
+            } onCancel: {
+                try? conversation.cancel()
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if isClosed || cancelledAskIds.contains(askId) || Task.isCancelled {
+                throw CancellationError()
+            }
+            evictEngine()
+            throw error
+        }
+
+        let wallElapsedMs = max(Int64(1), Int64(Date().timeIntervalSince(start) * 1000))
+        let ramMb = IosNativeLiteRtRuntimeAdapter.currentProcessFootprintMb()
+        let info = try? conversation.getBenchmarkInfo()
+
+        let initTimeMs: KotlinLong? = info.flatMap { sample in
+            guard sample.initTimeInSecond.isFinite, sample.initTimeInSecond > 0 else { return nil }
+            return KotlinLong(value: max(Int64(1), Int64(sample.initTimeInSecond * 1000.0)))
+        }
+        let ttftMs: KotlinLong? = info.flatMap { sample in
+            guard sample.timeToFirstTokenInSecond.isFinite, sample.timeToFirstTokenInSecond > 0 else {
+                return nil
+            }
+            return KotlinLong(value: max(Int64(1), Int64(sample.timeToFirstTokenInSecond * 1000.0)))
+        }
+        let prefillTps: KotlinDouble? = info.flatMap { sample in
+            guard sample.lastPrefillTokensPerSecond.isFinite, sample.lastPrefillTokensPerSecond > 0 else {
+                return nil
+            }
+            return KotlinDouble(value: sample.lastPrefillTokensPerSecond)
+        }
+        let decodeTps: KotlinDouble? = info.flatMap { sample in
+            guard sample.lastDecodeTokensPerSecond.isFinite, sample.lastDecodeTokensPerSecond > 0 else {
+                return nil
+            }
+            return KotlinDouble(value: sample.lastDecodeTokensPerSecond)
+        }
+
+        return NativeBenchmarkSample(
+            outputText: output,
+            wallElapsedMs: wallElapsedMs,
+            ramUsedMb: ramMb,
+            initTimeMs: initTimeMs,
+            ttftMs: ttftMs,
+            prefillTokensPerSec: prefillTps,
+            decodeTokensPerSec: decodeTps
+        )
+    }
+
+    func cancel(askId: String) {
+        recordCancelledAskId(askId)
+        if let conversation = activeConversations[askId] {
+            try? conversation.cancel()
+        }
+    }
+
+    func evictEngine() {
+        cachedEngine = nil
+        cachedKey = nil
+    }
+
+    func close() {
+        isClosed = true
+        for conversation in activeConversations.values {
+            try? conversation.cancel()
+        }
+        activeConversations.removeAll()
+        cancelledAskIds.removeAll()
+        cancelledAskOrder.removeAll()
+        cachedEngine = nil
+        cachedKey = nil
+    }
+
+    private func ensureEngine(
+        modelPath: String,
+        needsVision: Bool,
+        needsAudio: Bool,
+        askId: String?
+    ) async throws -> LiteRTLM.Engine {
+        if let existing = cachedEngine,
+           let key = cachedKey,
+           key.modelPath == modelPath,
+           (!needsVision || key.supportsVision),
+           (!needsAudio || key.supportsAudio),
+           await existing.isInitialized() {
+            return existing
+        }
+
+        cachedEngine = nil
+        cachedKey = nil
+
+        LiteRTLM.ExperimentalFlags.optIntoExperimentalAPIs()
+        LiteRTLM.ExperimentalFlags.enableBenchmark = true
+
+        let cacheDir = Self.resolveCacheDirectory()
+        let profiles = Self.candidateProfiles(
+            preferred: preferredProfile,
+            needsAudio: needsAudio
+        )
+
+        var lastError: Error?
+        for profile in profiles {
+            if isClosed || Task.isCancelled || (askId.map { cancelledAskIds.contains($0) } ?? false) {
+                throw CancellationError()
+            }
+            do {
+                let config = try LiteRTLM.EngineConfig(
+                    modelPath: modelPath,
+                    backend: profile.backend,
+                    visionBackend: profile.visionBackend,
+                    audioBackend: profile.audioBackend,
+                    maxNumTokens: Self.defaultMaxNumTokens,
+                    cacheDir: cacheDir
+                )
+                let engine = LiteRTLM.Engine(engineConfig: config)
+                try await engine.initialize()
+
+                if isClosed || Task.isCancelled || (askId.map { cancelledAskIds.contains($0) } ?? false) {
+                    throw CancellationError()
+                }
+                preferredProfile = profile
+                cachedEngine = engine
+                cachedKey = CachedEngineKey(
+                    modelPath: modelPath,
+                    supportsVision: profile.supportsVision,
+                    supportsAudio: profile.supportsAudio
+                )
+                NSLog("[WordwayLiteRt] Initialized LiteRTLM on iOS (%@)", profile.diagnosticName)
+                return engine
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+                NSLog(
+                    "[WordwayLiteRt] Backend %@ unavailable (%@); trying next fallback.",
+                    profile.diagnosticName,
+                    error.localizedDescription
+                )
+            }
+        }
+
+        throw lastError ?? NSError(
+            domain: "com.wordway.litert",
+            code: 503,
+            userInfo: [NSLocalizedDescriptionKey: "Không thể khởi tạo mô hình LiteRT-LM trên thiết bị iOS này."]
+        )
+    }
+
+    private static func candidateProfiles(
+        preferred: BackendProfile?,
+        needsAudio: Bool
+    ) -> [BackendProfile] {
+        var ordered: [BackendProfile] = [
+            .gpuAll,
+            .gpuTextCpuVision,
+            .cpuAll,
+        ]
+        if !needsAudio {
+            ordered.append(.cpuVisionOnly)
+        }
+        if let preferred, let idx = ordered.firstIndex(of: preferred), idx > 0 {
+            ordered.remove(at: idx)
+            ordered.insert(preferred, at: 0)
+        }
+        return ordered
+    }
+
+    private static func makeConversationConfig() -> LiteRTLM.ConversationConfig {
+        let sampler = try? LiteRTLM.SamplerConfig(topK: 40, topP: 0.95, temperature: 0.3)
+        return LiteRTLM.ConversationConfig(
+            samplerConfig: sampler,
+            thinkingConfig: LiteRTLM.ThinkingConfig(enableThinking: false)
+        )
+    }
+
+    private static func resolveCacheDirectory() -> String? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = caches.appendingPathComponent("litert_lm_cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        IosMediaStorage.excludeFromBackupBestEffort(dir)
+        return dir.path
+    }
+
+    private func recordCancelledAskId(_ askId: String) {
+        if cancelledAskIds.insert(askId).inserted {
+            cancelledAskOrder.append(askId)
+            while cancelledAskOrder.count > Self.maxCancelledAskIds {
+                let evicted = cancelledAskOrder.removeFirst()
+                cancelledAskIds.remove(evicted)
+            }
+        }
+    }
+
+    private func consumeCancelledAskId(_ askId: String) -> Bool {
+        guard cancelledAskIds.remove(askId) != nil else { return false }
+        if let idx = cancelledAskOrder.firstIndex(of: askId) {
+            cancelledAskOrder.remove(at: idx)
+        }
+        return true
+    }
+}
+#endif
+
 /// Thin 5-method native iOS LiteRT-LM runtime adapter behind KMP `IosNativeLiteRtRuntimeBridge`.
 /// Shared KMP `LiteRtOnDeviceInferencePort` owns all 8 multimodal orchestration steps above this seam.
 final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridge {
     private let engineHandler: LiteRtSwiftEngineHandler?
     private let streamingEngineHandler: LiteRtSwiftStreamingEngineHandler?
+    #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+    private let engineCoordinator = IosLiteRtEngineCoordinator()
+    private var memoryWarningObserver: NSObjectProtocol?
+    #endif
     private let lock = NSLock()
     private var activeTasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     private var cancelledAskIds: Set<String> = []
@@ -3091,6 +3585,27 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
         self.engineHandler = engineHandler
         self.streamingEngineHandler = streamingEngineHandler
         super.init()
+        #if canImport(LiteRTLM) && !targetEnvironment(simulator) && canImport(UIKit) && os(iOS)
+        let coordinator = engineCoordinator
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            Task.detached(priority: .utility) {
+                await coordinator.evictEngine()
+            }
+        }
+        #endif
+    }
+
+    deinit {
+        #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+        if let observer = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(observer)
+            memoryWarningObserver = nil
+        }
+        #endif
     }
 
     func prewarm(modelPath: String, completion: @escaping () -> Void) {
@@ -3099,6 +3614,12 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
             defer { completion() }
             guard let self, !self.isClosed() else { return }
             guard FileManager.default.isReadableFile(atPath: modelUrl.path) else { return }
+            #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+            if self.engineHandler == nil && self.streamingEngineHandler == nil {
+                try? await self.engineCoordinator.prewarm(modelPath: modelUrl.path)
+                return
+            }
+            #endif
             if let handle = try? FileHandle(forReadingFrom: modelUrl) {
                 _ = try? handle.read(upToCount: 4096)
                 try? handle.close()
@@ -3192,8 +3713,19 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
         completion: @escaping (NativeBenchmarkSample?) -> Void
     ) {
         let modelUrl = Self.fileUrl(for: modelPath)
-        guard FileManager.default.isReadableFile(atPath: modelUrl.path),
-              let activeHandler = resolveEngineHandler() else {
+        guard FileManager.default.isReadableFile(atPath: modelUrl.path) else {
+            completion(nil)
+            return
+        }
+
+        #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+        let useNativeCoordinator = (engineHandler == nil && streamingEngineHandler == nil)
+        #else
+        let useNativeCoordinator = false
+        #endif
+
+        let activeHandler = useNativeCoordinator ? nil : resolveEngineHandler()
+        if !useNativeCoordinator && activeHandler == nil {
             completion(nil)
             return
         }
@@ -3219,6 +3751,31 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
                 return
             }
 
+            #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+            if useNativeCoordinator {
+                do {
+                    let sample = try await self.engineCoordinator.runBenchmark(
+                        modelPath: modelUrl.path,
+                        prompt: prompt,
+                        askId: askId
+                    )
+                    if Task.isCancelled || self.isCancelledOrClosed(askId) {
+                        completion(nil)
+                    } else {
+                        completion(sample)
+                    }
+                } catch {
+                    completion(nil)
+                }
+                return
+            }
+            #endif
+
+            guard let activeHandler else {
+                completion(nil)
+                return
+            }
+
             let start = Date()
             do {
                 let output = try await activeHandler(modelUrl, prompt, nil, nil, askId)
@@ -3227,7 +3784,7 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
                     return
                 }
                 let elapsedMs = max(Int64(1), Int64(Date().timeIntervalSince(start) * 1000))
-                let ramMb = Int32(max(256, ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 4)))
+                let ramMb = Self.currentProcessFootprintMb()
                 completion(
                     NativeBenchmarkSample(
                         outputText: output,
@@ -3253,6 +3810,12 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
         let running = activeTasks.removeValue(forKey: askId)?.task
         lock.unlock()
         running?.cancel()
+        #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+        let coordinator = engineCoordinator
+        Task.detached(priority: .userInitiated) {
+            await coordinator.cancel(askId: askId)
+        }
+        #endif
     }
 
     func close() {
@@ -3262,7 +3825,20 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
         activeTasks.removeAll()
         cancelledAskIds.removeAll()
         cancelledAskOrder.removeAll()
+        #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+        let observer = memoryWarningObserver
+        memoryWarningObserver = nil
+        #endif
         lock.unlock()
+        #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        let coordinator = engineCoordinator
+        Task.detached(priority: .utility) {
+            await coordinator.close()
+        }
+        #endif
         for task in tasks {
             task.cancel()
         }
@@ -3272,16 +3848,30 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
         if let injectedStream = streamingEngineHandler {
             return injectedStream
         }
-        if let fallback = resolveEngineHandler() {
+        if let injected = engineHandler {
             return { modelUrl, prompt, photoData, audioData, askId, onChunk in
-                let full = try await fallback(modelUrl, prompt, photoData, audioData, askId)
+                let full = try await injected(modelUrl, prompt, photoData, audioData, askId)
                 if !full.isEmpty {
                     onChunk(full)
                 }
                 return full
             }
         }
+        #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+        let coordinator = engineCoordinator
+        return { modelUrl, prompt, photoData, audioData, askId, onChunk in
+            try await coordinator.generateStreaming(
+                modelPath: modelUrl.path,
+                prompt: prompt,
+                photoData: photoData,
+                audioData: audioData,
+                askId: askId,
+                onChunk: onChunk
+            )
+        }
+        #else
         return nil
+        #endif
     }
 
     private func resolveEngineHandler() -> LiteRtSwiftEngineHandler? {
@@ -3294,13 +3884,15 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
             }
         }
         #if canImport(LiteRTLM) && !targetEnvironment(simulator)
+        let coordinator = engineCoordinator
         return { modelUrl, prompt, photoData, audioData, askId in
-            try await Self.runLinkedLiteRtLm(
-                modelUrl: modelUrl,
+            try await coordinator.generateStreaming(
+                modelPath: modelUrl.path,
                 prompt: prompt,
                 photoData: photoData,
                 audioData: audioData,
-                askId: askId
+                askId: askId,
+                onChunk: { _ in }
             )
         }
         #else
@@ -3308,24 +3900,21 @@ final class IosNativeLiteRtRuntimeAdapter: NSObject, IosNativeLiteRtRuntimeBridg
         #endif
     }
 
-    #if canImport(LiteRTLM) && !targetEnvironment(simulator)
-    private static func runLinkedLiteRtLm(
-        modelUrl: URL,
-        prompt: String,
-        photoData: Data?,
-        audioData: Data?,
-        askId: String
-    ) async throws -> String {
-        throw NSError(
-            domain: "com.wordway.litert",
-            code: 501,
-            userInfo: [
-                NSLocalizedDescriptionKey:
-                    "Link physical LiteRTLM Swift engine handler for \(modelUrl.lastPathComponent) (askId=\(askId))"
-            ]
-        )
+    static func currentProcessFootprintMb() -> Int32 {
+        #if canImport(Darwin)
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size) / 4
+        let status = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
+            }
+        }
+        if status == KERN_SUCCESS, info.phys_footprint > 0 {
+            return Int32(max(1, info.phys_footprint / (1024 * 1024)))
+        }
+        #endif
+        return Int32(max(256, ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 4)))
     }
-    #endif
 
     private static func fileUrl(for path: String) -> URL {
         if let url = URL(string: path), url.isFileURL {
@@ -3395,14 +3984,17 @@ final class IosImageResizerAdapter: NSObject, ImageResizerPort {
         guard !data.isEmpty else { return nil }
         let maxLongEdge = CGFloat(max(1, maxLongEdgePx))
         if let image = UIImage(data: data) {
+            guard image.size.width > 0, image.size.height > 0 else { return nil }
             let maxDim = max(image.size.width * image.scale, image.size.height * image.scale)
             if LiteRtOnDeviceInferencePort.companion.isSupportedLiteRtImageBytes(bytes: rawBytes),
                maxDim <= maxLongEdge {
                 return rawBytes
             }
             let targetSize = IosPhotoCompressor.computeTargetSize(size: image.size, maxLongEdge: maxLongEdge)
+            guard targetSize.width > 0, targetSize.height > 0 else { return nil }
             let format = UIGraphicsImageRendererFormat.default()
             format.scale = 1.0
+            format.preferredRange = .standard
             let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
             let resized = renderer.image { _ in
                 image.draw(in: CGRect(origin: .zero, size: targetSize))
@@ -3455,13 +4047,17 @@ enum IosMagicTouchStickerProcessor {
         maskBuffer: CVPixelBuffer,
         extent: CGRect
     ) -> CGRect? {
-        CVPixelBufferLockBaseAddress(maskBuffer, .readOnly)
+        guard !CVPixelBufferIsPlanar(maskBuffer),
+              CVPixelBufferLockBaseAddress(maskBuffer, .readOnly) == kCVReturnSuccess else {
+            return nil
+        }
         defer { CVPixelBufferUnlockBaseAddress(maskBuffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(maskBuffer) else { return nil }
         let width = CVPixelBufferGetWidth(maskBuffer)
         let height = CVPixelBufferGetHeight(maskBuffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(maskBuffer)
-        guard width > 0, height > 0 else { return nil }
+        let dataSize = CVPixelBufferGetDataSize(maskBuffer)
+        guard width > 0, height > 0, bytesPerRow > 0, dataSize > 0 else { return nil }
 
         let pixelFormat = CVPixelBufferGetPixelFormatType(maskBuffer)
         let step = max(1, min(width, height) / 512)
@@ -3471,6 +4067,11 @@ enum IosMagicTouchStickerProcessor {
         var maxY = -1
 
         if pixelFormat == kCVPixelFormatType_OneComponent32Float {
+            let floatStride = MemoryLayout<Float32>.stride
+            guard bytesPerRow >= width * floatStride,
+                  (height - 1) * bytesPerRow + width * floatStride <= dataSize else {
+                return nil
+            }
             for y in stride(from: 0, to: height, by: step) {
                 let rowPtr = base.advanced(by: y * bytesPerRow)
                     .assumingMemoryBound(to: Float32.self)
@@ -3484,6 +4085,10 @@ enum IosMagicTouchStickerProcessor {
                 }
             }
         } else if pixelFormat == kCVPixelFormatType_OneComponent8 {
+            guard bytesPerRow >= width,
+                  (height - 1) * bytesPerRow + width <= dataSize else {
+                return nil
+            }
             for y in stride(from: 0, to: height, by: step) {
                 let rowPtr = base.advanced(by: y * bytesPerRow)
                     .assumingMemoryBound(to: UInt8.self)
@@ -3589,16 +4194,25 @@ enum IosMagicTouchStickerProcessor {
                 }
 
                 // Prefer the instance under the learner's upright focus tap point (0.5, 0.5 default).
+                let safeTapX: CGFloat = tapNormalizedX.isFinite ? max(0, min(1, tapNormalizedX)) : 0.5
+                let safeTapY: CGFloat = tapNormalizedY.isFinite ? max(0, min(1, tapNormalizedY)) : 0.5
                 let chosenInstances: IndexSet = {
                     let instanceMap = observation.instanceMask
-                    CVPixelBufferLockBaseAddress(instanceMap, .readOnly)
+                    guard CVPixelBufferGetPixelFormatType(instanceMap) == kCVPixelFormatType_OneComponent8,
+                          !CVPixelBufferIsPlanar(instanceMap) else {
+                        return allInstances
+                    }
+                    guard CVPixelBufferLockBaseAddress(instanceMap, .readOnly) == kCVReturnSuccess else {
+                        return allInstances
+                    }
                     defer { CVPixelBufferUnlockBaseAddress(instanceMap, .readOnly) }
                     let w = CVPixelBufferGetWidth(instanceMap)
                     let h = CVPixelBufferGetHeight(instanceMap)
-                    if let base = CVPixelBufferGetBaseAddress(instanceMap), w > 0, h > 0 {
-                        let px = max(0, min(w - 1, Int(tapNormalizedX * CGFloat(w))))
-                        let py = max(0, min(h - 1, Int(tapNormalizedY * CGFloat(h))))
-                        let rowBytes = CVPixelBufferGetBytesPerRow(instanceMap)
+                    let rowBytes = CVPixelBufferGetBytesPerRow(instanceMap)
+                    let dataSize = CVPixelBufferGetDataSize(instanceMap)
+                    if let base = CVPixelBufferGetBaseAddress(instanceMap), w > 0, h > 0, rowBytes >= w, dataSize > 0 {
+                        let px = max(0, min(w - 1, Int(safeTapX * CGFloat(w))))
+                        let py = max(0, min(h - 1, Int(safeTapY * CGFloat(h))))
                         let radius = max(1, min(w, h) / 20)
                         let probes = [
                             (px, py),
@@ -3608,7 +4222,9 @@ enum IosMagicTouchStickerProcessor {
                             (px, min(h - 1, py + radius)),
                         ]
                         for (sx, sy) in probes {
-                            let label = Int(base.load(fromByteOffset: sy * rowBytes + sx, as: UInt8.self))
+                            let offset = sy * rowBytes + sx
+                            guard offset >= 0 && offset < dataSize else { continue }
+                            let label = Int(base.load(fromByteOffset: offset, as: UInt8.self))
                             if label > 0 && allInstances.contains(label) {
                                 return IndexSet(integer: label)
                             }

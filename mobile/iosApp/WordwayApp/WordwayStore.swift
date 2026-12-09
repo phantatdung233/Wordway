@@ -26,6 +26,7 @@ final class WordwayStore {
     private let modelPackStorageAdapter: IosModelPackStorageAdapter
     private let soundEffectsAdapter: IosSoundEffectsBridgeAdapter
     private let speechRecognizerBridgeAdapter: IosSpeechRecognizerBridgeAdapter
+    private let speechMemoryGate: SpeechMemoryGate
     private let neuralTtsBridgeAdapter: IosNeuralTtsBridgeAdapter
     private let neuralAsrBridgeAdapter: IosNeuralAsrBridgeAdapter
     let tts = IosTextToSpeechAdapter()
@@ -97,6 +98,20 @@ final class WordwayStore {
         )
         let neuralTtsBridge = IosNeuralTtsBridgeAdapter()
         let neuralAsrBridge = IosNeuralAsrBridgeAdapter()
+        let probedTotalRamMb = probe.probe().totalRamMb
+        let speechMemoryGate = SpeechMemoryGate(isLowRamConstrained: {
+            let assessedRamMb = coreRef?.learner.state.value.deviceAssessment?.capabilities.totalRamMb
+            let effectiveRamMb = assessedRamMb ?? probedTotalRamMb
+            return KotlinBoolean(
+                bool: SpeechMemoryGate.companion.isLowRamConstrained(
+                    totalRamMb: KotlinInt(value: effectiveRamMb)
+                )
+            )
+        })
+        speechMemoryGate.registerEvictionListener { [weak neuralTtsBridge, weak neuralAsrBridge] in
+            neuralTtsBridge?.evictSessions()
+            neuralAsrBridge?.evictSessions()
+        }
         weak var inferencePortRef: LiteRtOnDeviceInferencePort? = nil
         #if DEBUG
         let allowDemoMomentsFallback = true
@@ -136,7 +151,7 @@ final class WordwayStore {
             secureTokenStorageBridge: tokenStorageBridge,
             soundEffectsBridge: soundBridge,
             speechRecognizerBridge: speechBridge,
-            speechMemoryGate: nil,
+            speechMemoryGate: speechMemoryGate,
             neuralTtsBridge: neuralTtsBridge,
             neuralAsrBridge: neuralAsrBridge,
             preferredTtsPackIdProvider: { coreRef?.learner.current().preferredTtsPackId },
@@ -160,6 +175,7 @@ final class WordwayStore {
         self.modelPackStorageAdapter = storageAdapter
         self.soundEffectsAdapter = soundBridge
         self.speechRecognizerBridgeAdapter = speechBridge
+        self.speechMemoryGate = speechMemoryGate
         self.neuralTtsBridgeAdapter = neuralTtsBridge
         self.neuralAsrBridgeAdapter = neuralAsrBridge
         self.speechRecognizer = speechAdapter
@@ -276,6 +292,7 @@ final class WordwayStore {
         startupReconcileTask?.cancel()
         httpTransport.cancelAllAskStreams()
         soundEffectsAdapter.stopAll()
+        speechMemoryGate.evictAll()
         neuralTtsBridgeAdapter.evictSessions()
         neuralAsrBridgeAdapter.evictSessions()
         tts.stop()

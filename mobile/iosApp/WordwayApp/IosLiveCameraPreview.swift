@@ -1,4 +1,7 @@
-import AVFoundation
+@preconcurrency import AVFoundation
+#if canImport(CoreImage)
+import CoreImage
+#endif
 import Observation
 import SwiftUI
 #if canImport(UIKit)
@@ -12,23 +15,61 @@ enum IosCameraAvailabilityState: Equatable {
     case unavailable
 }
 
-/// Queue-confined configuration flag serialized strictly on `sessionQueue`.
-private final class SessionConfigState {
+/// Queue-confined configuration & run intent serialized strictly on `sessionQueue`.
+private final class SessionConfigState: @unchecked Sendable {
     var configured: Bool = false
+    var shouldRun: Bool = false
 }
 
-/// Manages real iOS `AVCaptureSession` + `AVCapturePhotoOutput` capture with graceful fallback
-/// to Bé Cam Studio on Simulator or denied camera permissions.
+/// Tiny lock-guarded holder retaining at most the latest live preview `CVPixelBuffer` for
+/// synchronous Frame-0 snapshots on shutter tap, released immediately on pause/stop (`ADR-0016`).
+private final class LatestFrameStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latestPixelBuffer: CVPixelBuffer?
+
+    func store(_ pixelBuffer: CVPixelBuffer) {
+        lock.lock()
+        latestPixelBuffer = pixelBuffer
+        lock.unlock()
+    }
+
+    func snapshotPixelBuffer() -> CVPixelBuffer? {
+        lock.lock()
+        let buffer = latestPixelBuffer
+        lock.unlock()
+        return buffer
+    }
+
+    func clear() {
+        lock.lock()
+        latestPixelBuffer = nil
+        lock.unlock()
+    }
+}
+
+/// Manages real iOS `AVCaptureSession` + `AVCapturePhotoOutput` capture with synchronous Frame-0
+/// preview snapshots, overlay pause/resume, and graceful fallback to Bé Cam Studio on Simulator
+/// or denied camera permissions (`ADR-0016`).
 @MainActor
 @Observable
 final class IosCameraController: NSObject {
     var availability: IosCameraAvailabilityState = .unavailable
     var isCapturing: Bool = false
+    var isPausedForOverlay: Bool = false
 
-    @ObservationIgnored let session = AVCaptureSession()
+    @ObservationIgnored nonisolated let session = AVCaptureSession()
     @ObservationIgnored private let photoOutput = AVCapturePhotoOutput()
+    @ObservationIgnored private let videoOutput = AVCaptureVideoDataOutput()
     @ObservationIgnored private let sessionQueue = DispatchQueue(label: "com.wordway.ios.camera.session")
-    @ObservationIgnored private let configState = SessionConfigState()
+    @ObservationIgnored private let frameQueue = DispatchQueue(
+        label: "com.wordway.ios.camera.frames",
+        qos: .userInteractive
+    )
+    @ObservationIgnored nonisolated private let configState = SessionConfigState()
+    @ObservationIgnored private let latestFrameStore = LatestFrameStore()
+    #if canImport(CoreImage)
+    @ObservationIgnored private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    #endif
     @ObservationIgnored private var isConfigured: Bool = false
     @ObservationIgnored private var pendingContinuation: CheckedContinuation<String?, Never>?
     @ObservationIgnored private var pendingBatterySaver: Bool = false
@@ -46,9 +87,16 @@ final class IosCameraController: NSObject {
             NotificationCenter.default.removeObserver(token)
         }
         captureTimeoutTask?.cancel()
+        if let continuation = pendingContinuation {
+            pendingContinuation = nil
+            continuation.resume(returning: nil)
+        }
+        latestFrameStore.clear()
         stopSessionImmediate()
     }
 
+    /// Read-only status probe; never configures or starts `AVCaptureSession` so non-camera tabs
+    /// (Onboarding, Home, Học tập, Moments, Settings) keep the camera hardware idle (`ADR-0016`).
     func refreshAvailability() {
         #if targetEnvironment(simulator)
         availability = .unavailable
@@ -60,7 +108,6 @@ final class IosCameraController: NSObject {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             availability = .liveReady
-            configureAndStartIfNeeded()
         case .notDetermined:
             availability = .permissionRequired
         case .denied, .restricted:
@@ -87,12 +134,7 @@ final class IosCameraController: NSObject {
                     completion(granted)
                     return
                 }
-                if granted {
-                    self.availability = .liveReady
-                    self.configureAndStartIfNeeded()
-                } else {
-                    self.availability = .permissionDenied
-                }
+                self.availability = granted ? .liveReady : .permissionDenied
                 completion(granted)
             }
         }
@@ -100,29 +142,69 @@ final class IosCameraController: NSObject {
     }
 
     func startSession() {
+        guard availability == .liveReady, !isPausedForOverlay else { return }
+        configureAndStartIfNeeded()
+    }
+
+    /// Stops live `AVCaptureSession` streaming during Thinking/Result overlays or photo pickers so
+    /// 30 fps ISP/GPU frames never contend with Gemma 4 inference (`ADR-0016`).
+    func pausePreview() {
+        isPausedForOverlay = true
+        resumePendingCapture(nil)
+        latestFrameStore.clear()
+        stopSessionImmediate()
+    }
+
+    /// Resumes live `AVCaptureSession` streaming when returning to the Camera viewfinder.
+    func resumePreview() {
+        isPausedForOverlay = false
         guard availability == .liveReady else { return }
         configureAndStartIfNeeded()
     }
 
     func stopSession() {
         resumePendingCapture(nil)
+        latestFrameStore.clear()
         stopSessionImmediate()
     }
 
     nonisolated func stopSessionImmediate() {
         let captureSession = session
+        let stateBox = configState
         sessionQueue.async {
+            stateBox.shouldRun = false
             if captureSession.isRunning {
                 captureSession.stopRunning()
             }
         }
     }
 
+    #if canImport(UIKit)
+    /// Renders the latest video preview frame synchronously on shutter tap so Frame 0 freezes
+    /// immediately before `capturePhoto` finishes encoding (`ADR-0016`).
+    func capturePreviewSnapshotImage() -> UIImage? {
+        #if targetEnvironment(simulator) || !canImport(CoreImage)
+        return nil
+        #else
+        guard let pixelBuffer = latestFrameStore.snapshotPixelBuffer() else {
+            return nil
+        }
+        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        let extent = ciImage.extent
+        guard !extent.isEmpty,
+              let cgImage = ciContext.createCGImage(ciImage, from: extent) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
+        #endif
+    }
+    #endif
+
     func capturePhoto(batterySaver: Bool = false) async -> String? {
         #if targetEnvironment(simulator) || !canImport(UIKit)
         return nil
         #else
-        guard availability == .liveReady, isConfigured, !isCapturing else {
+        guard availability == .liveReady, isConfigured, !isCapturing, !isPausedForOverlay else {
             return nil
         }
         isCapturing = true
@@ -137,16 +219,20 @@ final class IosCameraController: NSObject {
             }
             let captureSession = self.session
             let output = self.photoOutput
-            let settings = AVCapturePhotoSettings()
             self.sessionQueue.async { [weak self] in
                 guard captureSession.isRunning,
-                      output.connection(with: .video)?.isActive == true else {
+                      !captureSession.isInterrupted,
+                      let conn = output.connection(with: .video),
+                      conn.isActive,
+                      conn.isEnabled,
+                      !output.availablePhotoCodecTypes.isEmpty else {
                     Task { @MainActor [weak self] in
                         self?.resumePendingCapture(nil)
                     }
                     return
                 }
                 guard let self else { return }
+                let settings = AVCapturePhotoSettings()
                 output.capturePhoto(with: settings, delegate: self)
             }
         }
@@ -191,11 +277,19 @@ final class IosCameraController: NSObject {
         #if !targetEnvironment(simulator)
         let captureSession = session
         let output = photoOutput
+        let previewVideoOutput = videoOutput
+        let previewFrameQueue = frameQueue
         let stateBox = configState
         sessionQueue.async { [weak self] in
+            stateBox.shouldRun = true
             if !stateBox.configured {
+                #if os(iOS)
+                captureSession.automaticallyConfiguresApplicationAudioSession = false
+                #endif
                 captureSession.beginConfiguration()
-                captureSession.sessionPreset = .photo
+                if captureSession.canSetSessionPreset(.photo) {
+                    captureSession.sessionPreset = .photo
+                }
                 do {
                     guard let device = Self.preferredCameraDevice() else {
                         captureSession.commitConfiguration()
@@ -205,12 +299,43 @@ final class IosCameraController: NSObject {
                         return
                     }
                     let input = try AVCaptureDeviceInput(device: device)
-                    if captureSession.canAddInput(input) {
-                        captureSession.addInput(input)
+                    guard captureSession.canAddInput(input) else {
+                        captureSession.commitConfiguration()
+                        Task { @MainActor [weak self] in
+                            self?.availability = .unavailable
+                        }
+                        return
                     }
-                    if captureSession.canAddOutput(output) {
-                        captureSession.addOutput(output)
+                    captureSession.addInput(input)
+                    guard captureSession.canAddOutput(output) else {
+                        captureSession.removeInput(input)
+                        captureSession.commitConfiguration()
+                        Task { @MainActor [weak self] in
+                            self?.availability = .unavailable
+                        }
+                        return
                     }
+                    captureSession.addOutput(output)
+
+                    previewVideoOutput.alwaysDiscardsLateVideoFrames = true
+                    previewVideoOutput.videoSettings = [
+                        kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+                    ]
+                    if let self {
+                        previewVideoOutput.setSampleBufferDelegate(self, queue: previewFrameQueue)
+                    }
+                    if captureSession.canAddOutput(previewVideoOutput) {
+                        captureSession.addOutput(previewVideoOutput)
+                        if let videoConnection = previewVideoOutput.connection(with: .video) {
+                            if #available(iOS 17.0, *), videoConnection.isVideoRotationAngleSupported(90) {
+                                videoConnection.videoRotationAngle = 90
+                            }
+                            if device.position == .front, videoConnection.isVideoMirroringSupported {
+                                videoConnection.isVideoMirrored = true
+                            }
+                        }
+                    }
+
                     captureSession.commitConfiguration()
                     stateBox.configured = true
                     Task { @MainActor [weak self] in
@@ -224,7 +349,7 @@ final class IosCameraController: NSObject {
                     return
                 }
             }
-            if !captureSession.isRunning {
+            if stateBox.shouldRun && !captureSession.isRunning {
                 captureSession.startRunning()
             }
         }
@@ -239,6 +364,17 @@ final class IosCameraController: NSObject {
 }
 
 #if canImport(UIKit)
+extension IosCameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
+    nonisolated func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        latestFrameStore.store(pixelBuffer)
+    }
+}
+
 extension IosCameraController: AVCapturePhotoCaptureDelegate {
     nonisolated func photoOutput(
         _ output: AVCapturePhotoOutput,
@@ -287,6 +423,12 @@ struct IosLiveCameraPreview: UIViewRepresentable {
         host.backgroundColor = UIColor(red: 0.078, green: 0.067, blue: 0.059, alpha: 1.0)
         host.previewLayer?.videoGravity = .resizeAspectFill
         host.previewLayer?.session = controller.session
+        if controller.availability == .liveReady && !controller.isPausedForOverlay {
+            let activeController = controller
+            Task { @MainActor in
+                activeController.startSession()
+            }
+        }
         return host
     }
 

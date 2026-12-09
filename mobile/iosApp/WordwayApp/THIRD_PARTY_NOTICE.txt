@@ -50,6 +50,10 @@ downloaded on demand by the learner with instant fallback to Apple OS speech):
 
 The following components are licensed under the Apache License, Version 2.0:
 
+- Google AI Edge LiteRT-LM Swift SDK (LiteRTLM v0.20.2)
+  Copyright (c) Google LLC
+  License: Apache License, Version 2.0
+  Source: https://github.com/google-ai-edge/LiteRT-LM
 - Google AI Edge Gallery (XR Language Teacher architectural reference)
   Copyright (c) Google LLC
 - Kotlin Multiplatform Standard Library, kotlinx.coroutines, kotlinx.serialization
@@ -60,8 +64,7 @@ The following components are licensed under the Apache License, Version 2.0:
   Copyright (c) Touchlab, Inc.
 
 Optional local native runtime (MIT License, linked only as an optional local
-XCFramework when enabled in native Xcode builds; zero Swift Package Manager
-dependencies):
+XCFramework when enabled in native Xcode builds):
 
 - ONNX Runtime
   Copyright (c) Microsoft Corporation
@@ -69,7 +72,7 @@ dependencies):
   Source: https://github.com/microsoft/onnxruntime
 
 ============================================================================
-3. APPLE PLATFORM FRAMEWORKS & ZERO-SPM ISOLATION
+3. APPLE PLATFORM FRAMEWORKS & PINNED ON-DEVICE AI ISOLATION
 ============================================================================
 
 On-device vision, foreground object masking, camera, speech recognition,
@@ -79,7 +82,9 @@ cryptographic hashing, hardware-backed Keychain token storage, and widgets on
 iOS use Apple first-party frameworks (SwiftUI, Vision, CoreImage,
 AVFoundation, Speech, Compression, DeviceCheck / App Attest,
 AuthenticationServices, CryptoKit, Security, WidgetKit) with zero third-party
-Swift Package Manager dependencies.
+auth or UI Swift Package Manager dependencies. Only Google AI Edge LiteRT-LM
+Swift SDK (LiteRTLM v0.20.2, Apache License 2.0) is linked via pinned Swift
+Package Manager for on-device Gemma 4 inference.
 
 All on-device iOS speech pipelines use Unicode or permissive text frontends
 and contain zero copyleft native speech dependencies inside the Wordway iOS

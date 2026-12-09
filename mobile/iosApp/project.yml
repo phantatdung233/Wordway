@@ -6,6 +6,11 @@ options:
   xcodeVersion: "16.2"
   createIntermediateGroups: true
 
+packages:
+  LiteRTLM:
+    url: https://github.com/google-ai-edge/LiteRT-LM
+    exactVersion: 0.20.2
+
 settings:
   base:
     SWIFT_VERSION: "5.9"
@@ -77,6 +82,7 @@ targets:
         com.apple.developer.applesignin:
           - Default
         com.apple.developer.devicecheck.appattest-environment: production
+        com.apple.developer.kernel.increased-memory-limit: true
         com.apple.security.application-groups:
           - group.com.wordway.app
     info:
@@ -119,6 +125,8 @@ targets:
     dependencies:
       - framework: ../shared/build/XCFrameworks/release/WordwayShared.xcframework
         embed: false
+      - package: LiteRTLM
+        product: LiteRTLM
       - target: WordwayMomentWidgetExtension
         embed: true
 
