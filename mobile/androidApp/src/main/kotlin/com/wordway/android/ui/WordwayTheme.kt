@@ -50,6 +50,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -293,6 +295,18 @@ data class WordwayTextStyles(
 
 private val LocalWordwayTypography = staticCompositionLocalOf { WordwayTextStyles() }
 
+val LocalWordwayHapticsEnabled = compositionLocalOf { true }
+
+fun performWordwayHapticIfEnabled(
+    haptics: HapticFeedback,
+    enabled: Boolean,
+    type: HapticFeedbackType = HapticFeedbackType.TextHandleMove,
+) {
+    if (enabled) {
+        haptics.performHapticFeedback(type)
+    }
+}
+
 object WordwayDesign {
     val typography: WordwayTextStyles
         @Composable get() = LocalWordwayTypography.current
@@ -377,6 +391,7 @@ fun WordwayPrimaryButton(
     compact: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -440,7 +455,7 @@ fun WordwayPrimaryButton(
                     indication = null,
                     enabled = enabled,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                         onClick()
                     },
                 ),
@@ -506,6 +521,7 @@ fun WordwaySecondaryButton(
     inkColor: Color = WordwayColors.InkPrimary,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -539,7 +555,7 @@ fun WordwaySecondaryButton(
                     indication = null,
                     enabled = enabled,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                         onClick()
                     },
                 ),
@@ -604,6 +620,7 @@ fun WordwayTonalChip(
     unselectedInk: Color = WordwayColors.InkSecondary,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val bg = if (selected) selectedBg else unselectedBg
     val fg = if (selected) selectedInk else unselectedInk
     val border = if (selected) selectedInk.copy(alpha = 0.45f) else WordwayColors.BorderCrisp
@@ -619,7 +636,7 @@ fun WordwayTonalChip(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                                 onClick()
                             },
                         )
@@ -725,6 +742,7 @@ fun WordwayIconButton(
     isPulsing: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressOffset by animateDpAsState(
@@ -748,7 +766,7 @@ fun WordwayIconButton(
                     interactionSource = interactionSource,
                     indication = null,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                         onClick()
                     },
                 ),
@@ -914,6 +932,7 @@ fun WordwayToggle(
     enabled: Boolean = true,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val trackColor by animateColorAsState(
         targetValue =
             when {
@@ -943,7 +962,7 @@ fun WordwayToggle(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onValueChange = { next ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                         onCheckedChange(next)
                     },
                 ),
@@ -1248,6 +1267,7 @@ fun WordwaySheetCloseButton(
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressOffset by animateDpAsState(
@@ -1264,7 +1284,7 @@ fun WordwaySheetCloseButton(
                     interactionSource = interactionSource,
                     indication = null,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                         onClick()
                     },
                 ),
@@ -1510,6 +1530,7 @@ fun WordwaySegmentedBar(
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val outerShape = RoundedCornerShape(18.dp)
     Row(
         modifier =
@@ -1533,7 +1554,7 @@ fun WordwaySegmentedBar(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                                 onSelectIndex(idx)
                             },
                         ),
@@ -2083,6 +2104,7 @@ fun WordwayBottomNavBar(
     isDarkSurface: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val visibleTabs =
         remember(enableMoments) {
             WordwayNavigationPolicy.visibleBottomTabs(enableMoments)
@@ -2172,7 +2194,7 @@ fun WordwayBottomNavBar(
                                     interactionSource = interactionSource,
                                     indication = null,
                                     onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                                         onSelectTab(tab)
                                     },
                                 ).padding(bottom = labelBaselineBottomPadding),
@@ -2297,7 +2319,7 @@ fun WordwayBottomNavBar(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                                         onSelectTab(tab)
                                     },
                                 ),
@@ -2385,6 +2407,7 @@ fun WordwayGoogleSignInButton(
     enabled: Boolean = true,
 ) {
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val lipDepth = 3.5.dp
@@ -2417,7 +2440,7 @@ fun WordwayGoogleSignInButton(
                     indication = null,
                     enabled = enabled,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                         onClick()
                     },
                 ),

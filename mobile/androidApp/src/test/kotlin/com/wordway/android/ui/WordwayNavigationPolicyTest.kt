@@ -1,5 +1,7 @@
 package com.wordway.android.ui
 
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.WordwayDisplayLabels
 import com.wordway.shared.core.packs.ModelPackCatalog
@@ -285,5 +287,35 @@ class WordwayNavigationPolicyTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `performWordwayHapticIfEnabled suppresses haptics when disabled and invokes when enabled`() {
+        val recorded = mutableListOf<HapticFeedbackType>()
+        val fakeHaptics =
+            object : HapticFeedback {
+                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                    recorded += hapticFeedbackType
+                }
+            }
+
+        performWordwayHapticIfEnabled(haptics = fakeHaptics, enabled = false)
+        performWordwayHapticIfEnabled(
+            haptics = fakeHaptics,
+            enabled = false,
+            type = HapticFeedbackType.LongPress,
+        )
+        assertTrue(recorded.isEmpty(), "Haptics must stay silent when learner hapticsEnabled is false")
+
+        performWordwayHapticIfEnabled(haptics = fakeHaptics, enabled = true)
+        performWordwayHapticIfEnabled(
+            haptics = fakeHaptics,
+            enabled = true,
+            type = HapticFeedbackType.LongPress,
+        )
+        assertEquals(
+            listOf(HapticFeedbackType.TextHandleMove, HapticFeedbackType.LongPress),
+            recorded,
+        )
     }
 }
