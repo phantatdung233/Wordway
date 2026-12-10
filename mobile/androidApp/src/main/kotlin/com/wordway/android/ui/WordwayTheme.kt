@@ -867,7 +867,7 @@ fun WordwayTextField(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 50.dp)
+                    .heightIn(min = 52.dp)
                     .clip(shape)
                     .background(bgColor)
                     .border(if (isFocused) 2.dp else 1.5.dp, borderColor, shape)
@@ -1000,12 +1000,12 @@ fun WordwayToggle(
                 modifier =
                     Modifier
                         .offset(x = thumbOffset)
-                        .size(width = 25.dp, height = 26.dp),
+                        .size(width = 24.dp, height = 26.dp),
             ) {
                 Box(
                     modifier =
                         Modifier
-                            .size(25.dp)
+                            .size(24.dp)
                             .align(Alignment.BottomCenter)
                             .clip(CircleShape)
                             .background(if (checked) WordwayColors.ActionGreenLip else WordwayColors.LipNeutral),
@@ -1013,7 +1013,7 @@ fun WordwayToggle(
                 Box(
                     modifier =
                         Modifier
-                            .size(25.dp)
+                            .size(24.dp)
                             .align(Alignment.TopCenter)
                             .clip(CircleShape)
                             .background(WordwayColors.SurfaceElevated),
@@ -1056,7 +1056,7 @@ fun WordwayProgressBar(
                 .height(height)
                 .clip(shape)
                 .background(WordwayColors.SurfaceTrack)
-                .border(1.5.dp, WordwayColors.BorderCrisp, shape),
+                .border(1.dp, WordwayColors.BorderCrisp, shape),
     ) {
         if (clamped > 0f) {
             Box(
@@ -1399,7 +1399,7 @@ fun WordwayDialog(
         animationSpec = tween(170),
         label = "dialogAlpha",
     )
-    val cardShape = RoundedCornerShape(30.dp)
+    val cardShape = RoundedCornerShape(28.dp)
 
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -1413,7 +1413,7 @@ fun WordwayDialog(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF1F1610).copy(alpha = 0.50f * alpha))
+                    .background(WordwayColors.CameraDark.copy(alpha = 0.52f * alpha))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1449,7 +1449,7 @@ fun WordwayDialog(
                             .padding(bottom = 5.dp)
                             .clip(cardShape)
                             .background(WordwayColors.SurfaceElevated)
-                            .border(1.5.dp, WordwayColors.BorderCrisp, cardShape),
+                            .border(2.dp, WordwayColors.BorderCrisp, cardShape),
                 ) {
                     // Pastel Storybook header band with floating emblem & close button
                     Box(
