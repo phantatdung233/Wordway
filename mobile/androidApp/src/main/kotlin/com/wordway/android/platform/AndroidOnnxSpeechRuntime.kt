@@ -33,15 +33,19 @@ import java.nio.IntBuffer
 import java.nio.LongBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.tanh
 
 private const val ONNX_SPEECH_LOG_TAG = "WordwayOnnxSpeech"
 private const val WAV_HEADER_SIZE_BYTES = 44
 private const val DEFAULT_MAX_LISTEN_DURATION_MS = 8_000L
-private const val DEFAULT_ORT_BIG_CORE_THREADS = 2
+private const val DEFAULT_ORT_BIG_CORE_THREADS = 4
 private const val AUDIO_PLAYBACK_DRAIN_POLL_MS = 15L
 private const val AUDIO_PLAYBACK_DRAIN_GRACE_MS = 500L
-private const val STATIC_AUDIO_MAX_SECONDS = 6
+private const val STATIC_AUDIO_MAX_SECONDS = 3
 private const val ORT_OPT_CACHE_DIR_NAME = "ort_opt"
 private const val DEFAULT_PCM_LRU_MAX_ENTRIES = 28
 private const val DEFAULT_PCM_LRU_MAX_BYTES = 16L * 1024L * 1024L
@@ -712,8 +716,8 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
         ) {
             return false
         }
-        val pcm16 = floatToPcm16(samples)
-        return playPcm16(pcm16 = pcm16, sampleRateHz = sampleRateHz)
+        val conditioned = conditionTtsToPcm16(samples = samples, sampleRateHz = sampleRateHz)
+        return playPcm16(pcm16 = conditioned, sampleRateHz = sampleRateHz)
     }
 
     override fun playPcm16(
@@ -727,12 +731,13 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
         }
         val myGen = playbackGen.incrementAndGet()
         stopActiveTrackOnly()
+        val paddedPcm = padPcm16SilenceEdges(pcm16 = pcm16, sampleRateHz = sampleRateHz)
 
         val attributes =
             AudioAttributes
                 .Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build()
         val format =
             AudioFormat
@@ -742,11 +747,22 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .build()
 
-        val useStatic = pcm16.size <= sampleRateHz * STATIC_AUDIO_MAX_SECONDS
-        if (useStatic) {
+        val streamed =
+            playStreamTrack(
+                pcm16 = paddedPcm,
+                sampleRateHz = sampleRateHz,
+                attributes = attributes,
+                format = format,
+                generation = myGen,
+            )
+        if (streamed || playbackGen.get() != myGen) {
+            return streamed
+        }
+        val allowStaticFallback = paddedPcm.size <= sampleRateHz * STATIC_AUDIO_MAX_SECONDS
+        if (allowStaticFallback) {
             val staticResult =
                 playStaticTrack(
-                    pcm16 = pcm16,
+                    pcm16 = paddedPcm,
                     sampleRateHz = sampleRateHz,
                     attributes = attributes,
                     format = format,
@@ -756,13 +772,7 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
                 return staticResult
             }
         }
-        return playStreamTrack(
-            pcm16 = pcm16,
-            sampleRateHz = sampleRateHz,
-            attributes = attributes,
-            format = format,
-            generation = myGen,
-        )
+        return false
     }
 
     private fun playStaticTrack(
@@ -839,7 +849,7 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
                 AudioFormat.ENCODING_PCM_16BIT,
             )
         if (minBufBytes <= 0) return false
-        val bufferBytes = maxOf(minBufBytes * 2, 65_536).coerceAtMost(256 * 1024)
+        val bufferBytes = maxOf(minBufBytes * 2, pcm16.size * 2, 65_536).coerceAtMost(256 * 1024)
         val track =
             runCatching {
                 AudioTrack
@@ -864,9 +874,18 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
             activeTrack = track
         }
         return try {
-            track.play()
             var offset = 0
             val chunkShorts = 4096
+            val prefillTarget = minOf(bufferBytes / 2, pcm16.size)
+            while (offset < prefillTarget && playbackGen.get() == generation) {
+                val count = minOf(chunkShorts, prefillTarget - offset)
+                val written = track.write(pcm16, offset, count)
+                if (written <= 0) break
+                offset += written
+            }
+            if (playbackGen.get() == generation && offset > 0) {
+                track.play()
+            }
             while (offset < pcm16.size && playbackGen.get() == generation) {
                 val count = minOf(chunkShorts, pcm16.size - offset)
                 val written = track.write(pcm16, offset, count)
@@ -906,6 +925,7 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
     private fun stopActiveTrackOnly() {
         val track = synchronized(lock) { activeTrack }
         if (track != null) {
+            runCatching { track.setVolume(0f) }
             runCatching { track.pause() }
             runCatching { track.flush() }
             runCatching { track.stop() }
@@ -915,9 +935,120 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
 
 internal fun floatToPcm16(samples: FloatArray): ShortArray =
     ShortArray(samples.size) { index ->
-        val clamped = samples[index].coerceIn(-1f, 1f)
+        val raw = samples[index]
+        val clamped = if (raw.isFinite()) raw.coerceIn(-1f, 1f) else 0f
         (clamped * Short.MAX_VALUE.toFloat()).roundToInt().toShort()
     }
+
+private fun centerAndFindPeak(samples: FloatArray): Pair<FloatArray, Float> {
+    var sum = 0.0
+    var validCount = 0
+    for (s in samples) {
+        if (s.isFinite()) {
+            sum += s.toDouble()
+            validCount++
+        }
+    }
+    val mean = if (validCount > 0) (sum / validCount.toDouble()).toFloat() else 0f
+    val centered = FloatArray(samples.size)
+    var peak = 0f
+    for (i in samples.indices) {
+        val raw = samples[i]
+        val clean = if (raw.isFinite()) raw - mean else 0f
+        centered[i] = clean
+        val absVal = abs(clean)
+        if (absVal > peak) {
+            peak = absVal
+        }
+    }
+    return centered to peak
+}
+
+/**
+ * Conditions raw neural TTS waveforms (DC removal, 0.88f peak limit + tanh soft clip guard,
+ * smooth cosine fade-in/out) preserving exact frame count for caching and test contracts.
+ */
+internal fun conditionTtsToPcm16(
+    samples: FloatArray,
+    sampleRateHz: Int,
+): ShortArray {
+    if (samples.isEmpty()) return ShortArray(0)
+    val safeRate =
+        sampleRateHz.coerceIn(
+            OnnxSpeechPackManifest.MIN_SAMPLE_RATE_HZ,
+            OnnxSpeechPackManifest.MAX_SAMPLE_RATE_HZ,
+        )
+    val (centered, peak) = centerAndFindPeak(samples)
+
+    val gain = if (peak > 0.78f) 0.78f / peak else 1f
+    val fadeInSamples = minOf(centered.size / 4, (safeRate * 10L / 1_000L).toInt())
+    val fadeOutSamples = minOf(centered.size / 4, (safeRate * 14L / 1_000L).toInt())
+
+    val out = ShortArray(centered.size)
+    for (i in centered.indices) {
+        var sample = centered[i] * gain
+        if (fadeInSamples > 0 && i < fadeInSamples) {
+            val w = 0.5f * (1f - cos(PI * (i + 1).toDouble() / fadeInSamples.toDouble()).toFloat())
+            sample *= w
+        }
+        val distFromEnd = centered.size - 1 - i
+        if (fadeOutSamples > 0 && distFromEnd < fadeOutSamples) {
+            val w = 0.5f * (1f - cos(PI * (distFromEnd + 1).toDouble() / fadeOutSamples.toDouble()).toFloat())
+            sample *= w
+        }
+        val limited = if (abs(sample) > 0.90f) tanh(sample.toDouble()).toFloat() else sample
+        val clamped = limited.coerceIn(-1f, 1f)
+        out[i] = (clamped * Short.MAX_VALUE.toFloat()).roundToInt().toShort()
+    }
+    return out
+}
+
+/**
+ * Pads 25 ms leading silence and 60 ms trailing silence around 16-bit PCM speech so Android's
+ * AudioFlinger mixer/resampler starts and drains cleanly without hardware pops or tail crackle.
+ */
+internal fun padPcm16SilenceEdges(
+    pcm16: ShortArray,
+    sampleRateHz: Int,
+): ShortArray {
+    if (pcm16.isEmpty()) return pcm16
+    val safeRate =
+        sampleRateHz.coerceIn(
+            OnnxSpeechPackManifest.MIN_SAMPLE_RATE_HZ,
+            OnnxSpeechPackManifest.MAX_SAMPLE_RATE_HZ,
+        )
+    val leadZeros = (safeRate * 25L / 1_000L).toInt().coerceAtLeast(1)
+    val trailZeros = (safeRate * 60L / 1_000L).toInt().coerceAtLeast(1)
+    val padded = ShortArray(leadZeros + pcm16.size + trailZeros)
+    pcm16.copyInto(destination = padded, destinationOffset = leadZeros)
+    return padded
+}
+
+internal fun prepareCleanPcm16(
+    samples: FloatArray,
+    sampleRateHz: Int,
+): ShortArray =
+    padPcm16SilenceEdges(
+        pcm16 = conditionTtsToPcm16(samples = samples, sampleRateHz = sampleRateHz),
+        sampleRateHz = sampleRateHz,
+    )
+
+/**
+ * Removes DC offset and boosts quiet handheld speech recordings safely without amplifying
+ * digital silence, improving Kaldi/Whisper ONNX ASR accuracy on low-gain mobile microphones.
+ */
+internal fun normalizeSpeechPcmForAsr(samples: FloatArray): FloatArray {
+    if (samples.isEmpty()) return samples
+    val (centered, peak) = centerAndFindPeak(samples)
+    if (peak < 0.0008f || peak >= 0.45f) {
+        return centered
+    }
+    val gain = minOf(0.70f / peak, 32f)
+    for (i in centered.indices) {
+        centered[i] = (centered[i] * gain).coerceIn(-1f, 1f)
+    }
+    return centered
+}
 
 internal data class TtsCacheKey(
     val packId: String,
@@ -1017,13 +1148,15 @@ class AndroidAudioRecorderAsrCapture(
                 if (sampleCount <= 0) {
                     null
                 } else {
-                    FloatArray(sampleCount) { idx ->
-                        val offset = WAV_HEADER_SIZE_BYTES + idx * 2
-                        val low = bytes[offset].toInt() and 0xFF
-                        val high = bytes[offset + 1].toInt()
-                        val sample16 = ((high shl 8) or low).toShort()
-                        (sample16.toFloat() / Short.MAX_VALUE.toFloat()).coerceIn(-1f, 1f)
-                    }
+                    val rawSamples =
+                        FloatArray(sampleCount) { idx ->
+                            val offset = WAV_HEADER_SIZE_BYTES + idx * 2
+                            val low = bytes[offset].toInt() and 0xFF
+                            val high = bytes[offset + 1].toInt()
+                            val sample16 = ((high shl 8) or low).toShort()
+                            (sample16.toFloat() / Short.MAX_VALUE.toFloat()).coerceIn(-1f, 1f)
+                        }
+                    normalizeSpeechPcmForAsr(rawSamples)
                 }
             }
         } finally {
@@ -1138,6 +1271,27 @@ class AndroidOnnxTtsRunner(
     }
 
     /**
+     * Warms all Supertonic 3 ONNX sessions in advance on a background dispatcher so the first
+     * speaker tap synthesizes immediately without cold session compilation latency.
+     */
+    suspend fun warmUpSessions(pack: ResolvedSpeechPack) {
+        withContext(ioDispatcher) {
+            try {
+                val packDir = File(pack.directoryPath)
+                val validated = resolveValidatedPack(pack, packDir) ?: return@withContext
+                if (!validated.hasRequiredAssets) return@withContext
+                synthesisMutex.withLock {
+                    supertonicPipeline.warmUpSessions(packDir)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                logOnnxSpeechWarning("ONNX TTS warmup bỏ qua (${pack.packId}): ${err.message}", err)
+            }
+        }
+    }
+
+    /**
      * Best-effort silent background pre-warm populating the in-memory PCM LRU cache without
      * playing audio or interrupting active speech; aborts immediately if the learner taps anything.
      */
@@ -1154,13 +1308,12 @@ class AndroidOnnxTtsRunner(
         val cacheKey = buildCacheKey(pack.packId, language, voiceId, speechRate, cleanedText)
         if (pcmCache.get(cacheKey) != null) return
 
-        val packDir = File(pack.directoryPath)
-        val validated = resolveValidatedPack(pack, packDir) ?: return
-        if (!validated.hasRequiredAssets) return
-
         withContext(ioDispatcher) {
             if (activeGeneration.get() != startGen || !isActive) return@withContext
             try {
+                val packDir = File(pack.directoryPath)
+                val validated = resolveValidatedPack(pack, packDir) ?: return@withContext
+                if (!validated.hasRequiredAssets) return@withContext
                 synthesisMutex.withLock {
                     if (activeGeneration.get() != startGen || !isActive) return@withLock
                     if (pcmCache.get(cacheKey) != null) return@withLock
@@ -1176,7 +1329,10 @@ class AndroidOnnxTtsRunner(
                     if (activeGeneration.get() == startGen && isActive && waveform.isNotEmpty()) {
                         pcmCache.put(
                             cacheKey,
-                            CachedPcmAudio(samples = floatToPcm16(waveform), sampleRateHz = sampleRateHz),
+                            CachedPcmAudio(
+                                samples = conditionTtsToPcm16(waveform, sampleRateHz),
+                                sampleRateHz = sampleRateHz,
+                            ),
                         )
                     }
                 }
@@ -1250,7 +1406,7 @@ class AndroidOnnxTtsRunner(
                             }
                             val encoded =
                                 CachedPcmAudio(
-                                    samples = floatToPcm16(waveform),
+                                    samples = conditionTtsToPcm16(waveform, sampleRateHz),
                                     sampleRateHz = sampleRateHz,
                                 )
                             pcmCache.put(cacheKey, encoded)
@@ -1353,6 +1509,36 @@ class AndroidOnnxAsrRunner(
             else ->
                 ZipformerOnnxAsrPipeline.hasRequiredModels(dir, resolved) ||
                     WhisperOnnxAsrPipeline.hasRequiredModels(dir, resolved)
+        }
+    }
+
+    /**
+     * Warms Zipformer-vi ONNX sessions into cache on a background dispatcher so first Voice Ask
+     * starts transcribing without cold session initialization delay.
+     */
+    suspend fun warmUpSessions(pack: ResolvedSpeechPack) {
+        withContext(ioDispatcher) {
+            try {
+                val packDir = File(pack.directoryPath)
+                val resolved =
+                    OnnxSpeechManifestLoader.loadAndValidate(
+                        packDirectory = packDir,
+                        expectedPackId = pack.packId,
+                    ) ?: return@withContext
+                val isZipformer =
+                    pack.packId == ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID ||
+                        (
+                            pack.packId != ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID &&
+                                ZipformerOnnxAsrPipeline.hasRequiredModels(packDir, resolved)
+                        )
+                if (isZipformer && ZipformerOnnxAsrPipeline.hasRequiredModels(packDir, resolved)) {
+                    zipformerPipeline.warmUpSessions(packDirectory = packDir, resolvedFiles = resolved)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                logOnnxSpeechWarning("ONNX ASR warmup bỏ qua (${pack.packId}): ${err.message}", err)
+            }
         }
     }
 

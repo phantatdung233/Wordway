@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,7 +82,6 @@ import com.wordway.shared.core.CardSaveOutcome
 import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.TargetLanguage
 import com.wordway.shared.core.Track
-import com.wordway.shared.core.TripMutationOutcome
 import com.wordway.shared.core.WordwayCore
 import com.wordway.shared.core.WordwayDisplayLabels
 import com.wordway.shared.core.cards.Card
@@ -93,7 +93,6 @@ import com.wordway.shared.core.speech.SoundCue
 import com.wordway.shared.core.speech.TtsOrchestrator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -149,14 +148,13 @@ fun CollectionScreen(
     stickerProcessor: AndroidMagicTouchStickerProcessor,
     pendingCreateCard: Boolean = false,
     onConsumePendingCreateCard: () -> Unit = {},
-    pendingTripSheet: Boolean = false,
-    onConsumePendingTripSheet: () -> Unit = {},
     onShareCardToFriends: ((String) -> Unit)? = null,
     onStartReview: () -> Unit = {},
     onOpenCamera: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    val toast = LocalWordwayToast.current
     val learnerState by core.learner.state.collectAsState()
     val cardsState by core.cards.state.collectAsState()
     val ttsState by ttsOrchestrator.state.collectAsState()
@@ -165,9 +163,7 @@ fun CollectionScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedMastery by remember { mutableStateOf<Mastery?>(null) }
     var onlyIncomplete by remember { mutableStateOf(false) }
-    var filterByActiveTrip by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
-    var showTripDialog by remember { mutableStateOf(false) }
     var detailCardId by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
 
@@ -177,20 +173,16 @@ fun CollectionScreen(
             onConsumePendingCreateCard()
         }
     }
-    LaunchedEffect(pendingTripSheet) {
-        if (pendingTripSheet) {
-            showTripDialog = true
-            onConsumePendingTripSheet()
-        }
-    }
     LaunchedEffect(statusNotice) {
-        if (statusNotice != null) {
-            delay(3200L)
-            statusNotice = null
-        }
+        val msg = statusNotice ?: return@LaunchedEffect
+        val isError = msg.startsWith("Không") || msg.startsWith("Lỗi") || msg.startsWith("Chưa")
+        toast.show(
+            message = msg,
+            kind = if (isError) WordwayToastKind.ERROR else WordwayToastKind.SUCCESS,
+        )
+        statusNotice = null
     }
 
-    val activeTrip = cardsState.activeTrip
     val allTrackCards =
         remember(cardsState.activeTrackId, cardsState.revision) {
             core.cards.collection(CollectionFilter())
@@ -199,7 +191,6 @@ fun CollectionScreen(
 
     val filter =
         CollectionFilter(
-            tripId = if (filterByActiveTrip) activeTrip?.id else null,
             mastery = selectedMastery,
             completeness = if (onlyIncomplete) CardCompleteness.INCOMPLETE else null,
         )
@@ -223,6 +214,7 @@ fun CollectionScreen(
                 }
             }
         }
+    val cardRows = remember(cards) { cards.chunked(2) }
 
     Box(modifier = Modifier.fillMaxSize().background(WordwayColors.SunlitCream)) {
         LazyColumn(
@@ -230,16 +222,6 @@ fun CollectionScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            statusNotice?.let { msg ->
-                item {
-                    WordwayNoticeBanner(
-                        text = msg,
-                        actionLabel = "Đóng",
-                        onAction = { statusNotice = null },
-                    )
-                }
-            }
-
             if (cardsState.savedCardCount == 0) {
                 item {
                     WordwayCard(
@@ -297,16 +279,19 @@ fun CollectionScreen(
                     }
                 }
             } else {
-                if (cardsState.dueReviewCount > 0) {
-                    item {
-                        DueReviewNudgeBanner(
-                            dueCount = cardsState.dueReviewCount,
-                            onStartReview = onStartReview,
-                        )
-                    }
+                item {
+                    val hasDueCards = cardsState.dueReviewCount > 0
+                    WordwayPrimaryButton(
+                        text = if (hasDueCards) "Ôn tập (${cardsState.dueReviewCount})" else "Ôn tập",
+                        icon = WordwayIconGlyph.REFRESH,
+                        tone = if (hasDueCards) WordwayButtonTone.SUCCESS else WordwayButtonTone.TANGERINE,
+                        compact = true,
+                        onClick = onStartReview,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
-                // Compact search + single-row scrollable filters (includes active trip chip)
+                // Compact search + single-row scrollable mastery filters
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         WordwayTextField(
@@ -323,21 +308,12 @@ fun CollectionScreen(
                         ) {
                             WordwayTonalChip(
                                 text = "Tất cả (${allTrackCards.size})",
-                                selected = selectedMastery == null && !onlyIncomplete && !filterByActiveTrip,
+                                selected = selectedMastery == null && !onlyIncomplete,
                                 onClick = {
                                     selectedMastery = null
                                     onlyIncomplete = false
-                                    filterByActiveTrip = false
                                 },
                             )
-                            if (activeTrip != null) {
-                                WordwayTonalChip(
-                                    text = activeTrip.name,
-                                    icon = WordwayIconGlyph.FLAG,
-                                    selected = filterByActiveTrip,
-                                    onClick = { filterByActiveTrip = !filterByActiveTrip },
-                                )
-                            }
                             Mastery.entries.forEach { mastery ->
                                 val labelVi =
                                     when (mastery) {
@@ -398,33 +374,44 @@ fun CollectionScreen(
                                         searchQuery = ""
                                         selectedMastery = null
                                         onlyIncomplete = false
-                                        filterByActiveTrip = false
                                     },
                                 )
                             }
                         }
                     }
                 } else {
-                    items(cards, key = { it.id }) { card ->
-                        val isCardSpeaking =
-                            isTtsUtteranceActive(
-                                ttsState = ttsState,
-                                text = card.term,
-                                language = activeTargetLang.languageCode,
-                            )
-                        VocabularyCardRow(
-                            card = card,
-                            isSpeaking = isCardSpeaking,
-                            onOpenDetail = { detailCardId = card.id },
-                            onSpeak = {
-                                launchSpeakTerm(
-                                    scope = scope,
-                                    ttsOrchestrator = ttsOrchestrator,
-                                    activeTrack = learnerState.activeTrack,
-                                    term = card.term,
+                    items(cardRows, key = { row -> row.joinToString(":") { it.id } }) { rowCards ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            rowCards.forEach { card ->
+                                val isCardSpeaking =
+                                    isTtsUtteranceActive(
+                                        ttsState = ttsState,
+                                        text = card.term,
+                                        language = activeTargetLang.languageCode,
+                                    )
+                                VocabularyFlashcardTile(
+                                    card = card,
+                                    isSpeaking = isCardSpeaking,
+                                    onOpenDetail = { detailCardId = card.id },
+                                    onSpeak = {
+                                        launchSpeakTerm(
+                                            scope = scope,
+                                            ttsOrchestrator = ttsOrchestrator,
+                                            activeTrack = learnerState.activeTrack,
+                                            term = card.term,
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
                                 )
-                            },
-                        )
+                            }
+                            if (rowCards.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -568,308 +555,146 @@ fun CollectionScreen(
             }
         }
     }
-
-    if (showTripDialog) {
-        val todayIso = remember { core.currentLocalDateIso() }
-        val trips = remember(cardsState.activeTrackId, cardsState.revision) { core.cards.trips() }
-        var name by remember { mutableStateOf("") }
-        var startDate by remember { mutableStateOf(todayIso) }
-        WordwayBottomSheet(
-            title = "Chuyến đi",
-            subtitle = "Gom từ vựng theo chuyến đi",
-            onDismissRequest = { showTripDialog = false },
-            badgePose = WordwayMascotPose.EXPLORE,
-            headerTint = WordwayColors.HeroPeachBg,
-            footer = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    WordwaySecondaryButton(
-                        text = "Đóng",
-                        onClick = { showTripDialog = false },
-                        compact = true,
-                        modifier = Modifier.weight(0.7f),
-                    )
-                    WordwayPrimaryButton(
-                        text = "Tạo & bật",
-                        icon = WordwayIconGlyph.FLAG,
-                        tone = WordwayButtonTone.BURNT_ORANGE,
-                        enabled = name.isNotBlank(),
-                        onClick = {
-                            when (
-                                val res =
-                                    core.cards.createTrip(
-                                        name = name.trim(),
-                                        startDate = startDate.trim(),
-                                        activate = true,
-                                    )
-                            ) {
-                                is TripMutationOutcome.Succeeded -> {
-                                    statusNotice = "Đã bật chuyến đi '${res.trip.name}'."
-                                    showTripDialog = false
-                                }
-                                is TripMutationOutcome.Failed -> {
-                                    statusNotice = res.messageVi
-                                }
-                            }
-                        },
-                        compact = true,
-                        modifier = Modifier.weight(1.3f),
-                    )
-                }
-            },
-        ) {
-            if (trips.isNotEmpty()) {
-                WordwayText(text = "Chuyến đi hiện có", style = WordwayDesign.typography.titleSmall)
-                trips.forEach { trip ->
-                    val isCurrent = activeTrip?.id == trip.id
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isCurrent) WordwayColors.HeroPeachBg else WordwayColors.CanvasCream)
-                                .border(
-                                    width = if (isCurrent) 1.5.dp else 1.dp,
-                                    color =
-                                        if (isCurrent) {
-                                            WordwayColors.ActionOrangePrimary
-                                        } else {
-                                            WordwayColors.BorderCrisp
-                                        },
-                                    shape = RoundedCornerShape(14.dp),
-                                ).padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            WordwayText(text = trip.name, style = WordwayDesign.typography.titleSmall)
-                            WordwayText(
-                                text = if (isCurrent) "Đang bật · ${trip.startDate}" else trip.startDate,
-                                style = WordwayDesign.typography.labelNav,
-                                color = if (isCurrent) WordwayColors.ActionOrangeInk else WordwayColors.InkSecondary,
-                            )
-                        }
-                        WordwayTonalChip(
-                            text = if (isCurrent) "Tắt" else "Bật",
-                            selected = isCurrent,
-                            onClick = {
-                                when (val res = core.cards.setTripActive(trip.id, !isCurrent)) {
-                                    is TripMutationOutcome.Succeeded -> {
-                                        if (isCurrent) filterByActiveTrip = false
-                                    }
-                                    is TripMutationOutcome.Failed -> {
-                                        statusNotice = res.messageVi
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
-                WordwayDivider()
-            }
-
-            WordwayText(text = "Tạo chuyến đi mới", style = WordwayDesign.typography.titleSmall)
-            WordwayTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = "Tên chuyến đi",
-                placeholder = "Ví dụ: Đà Lạt cuối tuần",
-            )
-            WordwayTextField(
-                value = startDate,
-                onValueChange = { startDate = it },
-                label = "Ngày bắt đầu",
-                placeholder = todayIso,
-            )
-        }
-    }
 }
 
 @Composable
-private fun DueReviewNudgeBanner(
-    dueCount: Int,
-    onStartReview: () -> Unit,
-) {
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(WordwayColors.HeroMintBg)
-                .border(1.5.dp, WordwayColors.ActionGreenPrimary.copy(alpha = 0.35f), shape)
-                .clickable(onClick = onStartReview)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f),
-        ) {
-            WordwayIcon(
-                glyph = WordwayIconGlyph.STAR,
-                tint = WordwayColors.ActionGreenPrimary,
-                filled = true,
-                modifier = Modifier.size(16.dp),
-            )
-            WordwayText(
-                text = "$dueCount thẻ đến hạn ôn hôm nay",
-                style = WordwayDesign.typography.titleSmall,
-                color = WordwayColors.PamGoodInk,
-            )
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WordwayText(
-                text = "Ôn ngay",
-                style = WordwayDesign.typography.labelChip,
-                fontWeight = FontWeight.Bold,
-                color = WordwayColors.ActionGreenPrimary,
-            )
-            WordwayIcon(
-                glyph = WordwayIconGlyph.FORWARD,
-                tint = WordwayColors.ActionGreenPrimary,
-                modifier = Modifier.size(15.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun VocabularyCardRow(
+private fun VocabularyFlashcardTile(
     card: Card,
     isSpeaking: Boolean,
     onOpenDetail: () -> Unit,
     onSpeak: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val (masteryLabel, masteryBg, masteryInk) = cardMasteryBadge(card)
     val metaLine =
         remember(card.phonetic, card.topic?.name) {
-            listOfNotNull(
-                card.phonetic?.takeIf { it.isNotBlank() },
-                card.topic?.name?.takeIf { it.isNotBlank() },
-            ).joinToString(" · ")
+            card.phonetic?.takeIf { it.isNotBlank() }
+                ?: card.topic?.name?.takeIf { it.isNotBlank() }
+                ?: ""
         }
     val hasPhoto = !card.coverPhoto?.uri.isNullOrBlank()
+    val visualShape = RoundedCornerShape(14.dp)
 
     WordwayCard(
         cornerRadius = 20.dp,
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(10.dp),
         showBottomLip = true,
         lipDepth = 3.dp,
-        modifier = Modifier.clickable(onClick = onOpenDetail),
+        modifier = modifier.clickable(onClick = onOpenDetail),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (hasPhoto) {
-                WordwayPhotoVisual(
-                    photoUri = card.coverPhoto?.uri,
-                    label = card.term,
-                    modifier = Modifier.size(62.dp),
-                    cornerRadius = 14.dp,
-                )
-            } else {
-                val initial =
-                    card.term
-                        .trim()
-                        .firstOrNull()
-                        ?.uppercaseChar()
-                        ?.toString() ?: "W"
-                val tileBg =
-                    if (card.mastery ==
-                        Mastery.MASTERED
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(112.dp)
+                        .clip(visualShape),
+            ) {
+                if (hasPhoto) {
+                    WordwayPhotoVisual(
+                        photoUri = card.coverPhoto?.uri,
+                        label = card.term,
+                        modifier = Modifier.fillMaxSize(),
+                        cornerRadius = 14.dp,
+                    )
+                } else {
+                    val initial =
+                        card.term
+                            .trim()
+                            .firstOrNull()
+                            ?.uppercaseChar()
+                            ?.toString() ?: "W"
+                    val tileBg =
+                        if (card.mastery == Mastery.MASTERED) {
+                            WordwayColors.ActionGreenSoft
+                        } else {
+                            WordwayColors.HeroPeachBg
+                        }
+                    val tileInk =
+                        if (card.mastery == Mastery.MASTERED) {
+                            WordwayColors.PamGoodInk
+                        } else {
+                            WordwayColors.ActionOrangeInk
+                        }
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .background(tileBg)
+                                .border(1.dp, WordwayColors.BorderTonal, visualShape),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        WordwayColors.ActionGreenSoft
-                    } else {
-                        WordwayColors.HeroPeachBg
+                        WordwayText(
+                            text = initial,
+                            style = WordwayDesign.typography.headlineLarge,
+                            color = tileInk,
+                        )
                     }
-                val tileInk =
-                    if (card.mastery ==
-                        Mastery.MASTERED
-                    ) {
-                        WordwayColors.PamGoodInk
-                    } else {
-                        WordwayColors.ActionOrangeInk
-                    }
+                }
+
                 Box(
                     modifier =
                         Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(tileBg)
-                            .border(1.dp, WordwayColors.BorderTonal, RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center,
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
                 ) {
-                    WordwayText(
-                        text = initial,
-                        style = WordwayDesign.typography.headlineSmall,
-                        color = tileInk,
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WordwayText(
-                        text = card.term,
-                        style = WordwayDesign.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
                     WordwayPillTag(
                         text = masteryLabel,
-                        background = masteryBg,
+                        background = masteryBg.copy(alpha = 0.94f),
                         contentColor = masteryInk,
                         borderColor = null,
                     )
                 }
+
+                WordwayIconButton(
+                    glyph = WordwayIconGlyph.SPEAKER,
+                    size = 34.dp,
+                    cornerRadius = 11.dp,
+                    faceColor =
+                        if (isSpeaking) {
+                            WordwayColors.BrandTangerine
+                        } else {
+                            WordwayColors.SurfaceElevated.copy(alpha = 0.94f)
+                        },
+                    borderColor = if (isSpeaking) WordwayColors.ActionOrangePrimary else WordwayColors.BorderCrisp,
+                    lipColor = if (isSpeaking) WordwayColors.ActionOrangeLip else WordwayColors.LipNeutral,
+                    tint = if (isSpeaking) WordwayColors.InkPrimary else WordwayColors.ActionOrangeInk,
+                    contentDescription = "Nghe phát âm ${card.term}",
+                    isPulsing = isSpeaking,
+                    onClick = onSpeak,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                WordwayText(
+                    text = card.term,
+                    style = WordwayDesign.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 WordwayText(
                     text = card.sense?.takeIf { it.isNotBlank() } ?: "Chưa có nghĩa",
-                    style = WordwayDesign.typography.bodyMedium,
+                    style = WordwayDesign.typography.bodySmall,
                     color = WordwayColors.InkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (metaLine.isNotEmpty()) {
-                    WordwayText(
-                        text = metaLine,
-                        style = WordwayDesign.typography.labelNav,
-                        color = WordwayColors.InkTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                WordwayText(
+                    text = metaLine.ifEmpty { " " },
+                    style = WordwayDesign.typography.labelNav,
+                    color = WordwayColors.InkTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-
-            WordwayIconButton(
-                glyph = WordwayIconGlyph.SPEAKER,
-                size = 44.dp,
-                cornerRadius = 14.dp,
-                faceColor = if (isSpeaking) WordwayColors.SurfaceWarmActive else WordwayColors.SurfaceTonal,
-                borderColor = if (isSpeaking) WordwayColors.ActionOrangePrimary else WordwayColors.BorderTonal,
-                lipColor = if (isSpeaking) WordwayColors.ActionOrangeLip else WordwayColors.BorderCrisp,
-                tint = WordwayColors.ActionOrangeInk,
-                contentDescription = "Nghe phát âm",
-                isPulsing = isSpeaking,
-                onClick = onSpeak,
-            )
         }
     }
 }
@@ -879,7 +704,6 @@ private fun VocabularyCardRow(
 private fun CardDetailSheet(
     card: Card,
     targetLanguage: TargetLanguage,
-    tripName: String?,
     canShareToFriends: Boolean,
     isSpeaking: Boolean,
     onSpeak: () -> Unit,
@@ -1208,15 +1032,6 @@ private fun CardDetailSheet(
                 borderColor = WordwayColors.BorderCrisp,
                 tabularNums = true,
             )
-            tripName?.takeIf { it.isNotBlank() }?.let { trip ->
-                WordwayPillTag(
-                    text = trip,
-                    icon = WordwayIconGlyph.FLAG,
-                    background = WordwayColors.HeroMintBg,
-                    contentColor = WordwayColors.PamGoodInk,
-                    borderColor = null,
-                )
-            }
         }
     }
 
@@ -1488,10 +1303,6 @@ internal fun CardDetailHost(
         }
     }
 
-    val trackTrips =
-        remember(cardsState.activeTrackId, cardsState.revision) {
-            core.cards.trips()
-        }
     val activeDetailCard =
         remember(cardId, cardsState.activeTrackId, cardsState.revision) {
             val id = cardId ?: return@remember null
@@ -1499,11 +1310,9 @@ internal fun CardDetailHost(
         }
 
     activeDetailCard?.let { card ->
-        val tripName = card.tripId?.let { tid -> trackTrips.firstOrNull { it.id == tid }?.name }
         CardDetailSheet(
             card = card,
             targetLanguage = activeTargetLang,
-            tripName = tripName,
             canShareToFriends = card.isEligibleForDirectMoment && onShareCardToFriends != null,
             isSpeaking =
                 isTtsUtteranceActive(

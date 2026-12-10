@@ -1,0 +1,723 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0302E108964858801B06B798 /* ww_wrong_soft.wav in Resources */ = {isa = PBXBuildFile; fileRef = 7BE2CA364FAC1AF2821A4370 /* ww_wrong_soft.wav */; };
+		09A2430D288A4D5615C1196E /* WordwayColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25978942B91662432E487ABC /* WordwayColors.swift */; };
+		0A248DDC4650658EB026A90B /* WordwayTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16B03086648D432106E2168C /* WordwayTheme.swift */; };
+		0A3EF5EDEDA84E9288E2D217 /* WordwayArcadeBlitzView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BACF63A80AF77A16EF6D5CC /* WordwayArcadeBlitzView.swift */; };
+		0DB7A17669E18112E4B923B3 /* WordwayShared.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A782E151D50E4FA64491F5F /* WordwayShared.xcframework */; };
+		0E7E5D658CA0DA8B56E57B86 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3257C6F104CDB164E7510EB3 /* PrivacyInfo.xcprivacy */; };
+		1DAD98BDB8CA928F16A9325A /* IosGuidedUxState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DCC06133CD9DFF7022A9AE7 /* IosGuidedUxState.swift */; };
+		1F1F2294924825F75EA8BB60 /* ww_onboarding_welcome.wav in Resources */ = {isa = PBXBuildFile; fileRef = B4F69A005A1A624161B4A9A7 /* ww_onboarding_welcome.wav */; };
+		23D2639755942F77FDEBB5DE /* mascot_cards.png in Resources */ = {isa = PBXBuildFile; fileRef = 2F2CDD9120205267711F5833 /* mascot_cards.png */; };
+		23E7145D42AA29FEB1434EEB /* IosAudioFeedbackAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C943D3ED325F94C2C68416D0 /* IosAudioFeedbackAdapter.swift */; };
+		28D064702A9F37F475825D65 /* mascot_headphones.png in Resources */ = {isa = PBXBuildFile; fileRef = AA936EA0DB9383E3D4766A99 /* mascot_headphones.png */; };
+		3AB6D344543DF9BD2083F474 /* mascot_wave_bye.png in Resources */ = {isa = PBXBuildFile; fileRef = 9F856C01C28F83CE08E507F3 /* mascot_wave_bye.png */; };
+		3FDB051329E8BF88208276B4 /* WordwayAskTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB267213BE6743607BF213DF /* WordwayAskTabView.swift */; };
+		414F5C88941EE14FB9AAFCDF /* ww_correct_1.wav in Resources */ = {isa = PBXBuildFile; fileRef = 6FF579F982D75B6C5B4FA60F /* ww_correct_1.wav */; };
+		41B00D26829C749B8E0B5548 /* ww_tap.wav in Resources */ = {isa = PBXBuildFile; fileRef = BD12193B30B6AC56ADDD6A7A /* ww_tap.wav */; };
+		464D06DCBFE9ADB8F0A991A7 /* mascot_arcade.png in Resources */ = {isa = PBXBuildFile; fileRef = 7B31994C7E616CEB69D29619 /* mascot_arcade.png */; };
+		474B2157985D344F3DA02F4D /* IosOnnxSpeechRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149582F9D7872EE7E2FE9362 /* IosOnnxSpeechRuntime.swift */; };
+		48D2C317E9C994716469B9AE /* WordwayIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA426D270F0B7DA22C744A51 /* WordwayIcons.swift */; };
+		4BA00B13F99E7E67D60CBEC1 /* mascot_explore.png in Resources */ = {isa = PBXBuildFile; fileRef = 14B4D42BEDEAFE2A1E6AEEF0 /* mascot_explore.png */; };
+		5035714ACAE49D7D2D4A44BA /* WordwayLivingKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E709485E40CF45E3E49895C /* WordwayLivingKit.swift */; };
+		5532A7F02AE5CBEA86F53D9A /* BeVietnamPro-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0B33159B1FD229851B3CABAD /* BeVietnamPro-Regular.ttf */; };
+		5578CC4FE20FB674A099E6CE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3257C6F104CDB164E7510EB3 /* PrivacyInfo.xcprivacy */; };
+		5D2CBA1806766553B4567948 /* WordwayCompletionCelebrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E2E29B5F0751500D0B110CA /* WordwayCompletionCelebrationView.swift */; };
+		5D4951783CDAC2BACAA57897 /* WordwayStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D14EEBDE3BF8F2E03ACA88D /* WordwayStore.swift */; };
+		651C7C93922DA25CE3A178EE /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 45D1D2168A69391EE6E9C66E /* SwiftUI.framework */; };
+		670B10CCFFCF81EC0B25ABB6 /* IosMomentsAuthCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FDE015D435D7CD80A74F77 /* IosMomentsAuthCrypto.swift */; };
+		67DA0C199DE0483C13DB5CE8 /* WordwayMomentWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E714880B9E9A996E3C91448E /* WordwayMomentWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		6A2E1BC96718EB302D20A3AF /* Nunito-ExtraBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = EDFF47AF4FF99FA998F0E5F5 /* Nunito-ExtraBold.ttf */; };
+		6BE8D2996B6D4F05B4ACDE5A /* WordwayOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56FC74BF98A35539465B7E80 /* WordwayOnboardingView.swift */; };
+		6C7B6D828C1D7CF3C1BCB050 /* WordwayTabsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F709FBCA5F850E765240BFAA /* WordwayTabsView.swift */; };
+		70D018FC293DF5D5D214E7B5 /* mascot_celebrate.png in Resources */ = {isa = PBXBuildFile; fileRef = D8C21D474D19D980295278A5 /* mascot_celebrate.png */; };
+		714E070D60A485D824F0E164 /* mascot_camera.png in Resources */ = {isa = PBXBuildFile; fileRef = A7CCAF4F75FF04BBB64BD236 /* mascot_camera.png */; };
+		75B5C83E9EB75E114D0BC3F7 /* mascot_friends.png in Resources */ = {isa = PBXBuildFile; fileRef = 40A54F12CAD4428B194DF696 /* mascot_friends.png */; };
+		781C18435418E936BD0CB4BE /* Nunito-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6609AE45693B2F8CC6EB8BE4 /* Nunito-Bold.ttf */; };
+		817B1E4E0F126E5DEB07FBF3 /* THIRD_PARTY_NOTICE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 8DD2443C79800C1B91981D27 /* THIRD_PARTY_NOTICE.txt */; };
+		852F0020BD737E2FC2D157E8 /* IosPlatformAdapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = E32E34E9AFF3983B081F8DAC /* IosPlatformAdapters.swift */; };
+		86FDCFE23F7CF2FA36B509E0 /* IosLiveCameraPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA663D4381FC510AEE4D5EF /* IosLiveCameraPreview.swift */; };
+		941D9B95C38128A15018AAFE /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D122FDF59C56D0C172A7A731 /* WidgetKit.framework */; };
+		979835A3D2F535B578192139 /* WordwayMomentWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762F00D1BA87C1368453BC05 /* WordwayMomentWidget.swift */; };
+		99CAEC6E00B6E561B29BDC8F /* ww_card_saved.wav in Resources */ = {isa = PBXBuildFile; fileRef = 6C1ABBEC6DE8A0AE7B59BD61 /* ww_card_saved.wav */; };
+		9FEF3AAB285CDDD4956C00C1 /* WordwayMomentWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762F00D1BA87C1368453BC05 /* WordwayMomentWidget.swift */; };
+		A59F3A6305321289789E77D4 /* mascot_mic.png in Resources */ = {isa = PBXBuildFile; fileRef = F8AC91901992BEB3E37941E6 /* mascot_mic.png */; };
+		A80FF2D471FAF1D52A507DAB /* mascot_thinking.png in Resources */ = {isa = PBXBuildFile; fileRef = 7E1069D713F9E2ECFE15B287 /* mascot_thinking.png */; };
+		AD327C9096991242A641CC07 /* ww_correct_3.wav in Resources */ = {isa = PBXBuildFile; fileRef = 63B2257DDED319B4A2E7A9D3 /* ww_correct_3.wav */; };
+		B28AB36F05971853CFA8A5F4 /* IosOnnxSpeechBridges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5526056CBC5AF2CC90293A42 /* IosOnnxSpeechBridges.swift */; };
+		B34C4EBA6717F71C37959454 /* ww_upbeat_bgm_loop.wav in Resources */ = {isa = PBXBuildFile; fileRef = 2683F0701F3F0F612A51BCDA /* ww_upbeat_bgm_loop.wav */; };
+		BB05EA7000AB4C50144CFA7E /* mascot_book.png in Resources */ = {isa = PBXBuildFile; fileRef = F697BDE5D94C2FA3C6957206 /* mascot_book.png */; };
+		BE449D4C3A9D80C47E951DF9 /* ww_lesson_fanfare.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8FFA33B61B77BFC69FD8037F /* ww_lesson_fanfare.wav */; };
+		BFDB0147241C8B5BF9D1DDFF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A8B2FD8B409ABB6BAB52CB2B /* Assets.xcassets */; };
+		CA9E75B7C10DFFBE192B89F6 /* IosMomentsAuthAdapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A0353F6472858224756C519 /* IosMomentsAuthAdapters.swift */; };
+		CAB6DA1D105E0A10EAD00A9E /* WordwayColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25978942B91662432E487ABC /* WordwayColors.swift */; };
+		CD1BCF4679561D708579EEB6 /* BeVietnamPro-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9C0BD941DD87EF69F263BD43 /* BeVietnamPro-SemiBold.ttf */; };
+		D3F149DB2C468361FBA16D8B /* WordwayMomentsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FF7EE5BDB28F2D0C6C92E1D /* WordwayMomentsTabView.swift */; };
+		D875871FF8808FB2584B8C2A /* WordwayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05518E3DB8EF12BACEEC9DD4 /* WordwayApp.swift */; };
+		DA8D2AE9D387135EA13BCB7E /* WordwayPhotoCropSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1AE54D0BEE08452F4C2A48 /* WordwayPhotoCropSheet.swift */; };
+		F1ECACCFAEA1A2C67410FD01 /* ww_correct_2.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8196515E9D6CA34F2467E5A2 /* ww_correct_2.wav */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D7AA678E6A8DCE8F36151818 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6E0AFC6CF97B86A6CC496671 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 87AFE2455438CF7823AC879C;
+			remoteInfo = WordwayMomentWidgetExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		EFCB812E97FFBFD92259D076 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				67DA0C199DE0483C13DB5CE8 /* WordwayMomentWidgetExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		05518E3DB8EF12BACEEC9DD4 /* WordwayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayApp.swift; sourceTree = "<group>"; };
+		0B33159B1FD229851B3CABAD /* BeVietnamPro-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BeVietnamPro-Regular.ttf"; sourceTree = "<group>"; };
+		149582F9D7872EE7E2FE9362 /* IosOnnxSpeechRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosOnnxSpeechRuntime.swift; sourceTree = "<group>"; };
+		14B4D42BEDEAFE2A1E6AEEF0 /* mascot_explore.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_explore.png; sourceTree = "<group>"; };
+		16B03086648D432106E2168C /* WordwayTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayTheme.swift; sourceTree = "<group>"; };
+		23EB255CDB1D3B6D28CE9499 /* WordwayApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = WordwayApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		25978942B91662432E487ABC /* WordwayColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayColors.swift; sourceTree = "<group>"; };
+		2683F0701F3F0F612A51BCDA /* ww_upbeat_bgm_loop.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_upbeat_bgm_loop.wav; sourceTree = "<group>"; };
+		2F2CDD9120205267711F5833 /* mascot_cards.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_cards.png; sourceTree = "<group>"; };
+		2FF7EE5BDB28F2D0C6C92E1D /* WordwayMomentsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayMomentsTabView.swift; sourceTree = "<group>"; };
+		3257C6F104CDB164E7510EB3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		37FDE015D435D7CD80A74F77 /* IosMomentsAuthCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosMomentsAuthCrypto.swift; sourceTree = "<group>"; };
+		3A782E151D50E4FA64491F5F /* WordwayShared.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = WordwayShared.xcframework; path = ../shared/build/XCFrameworks/release/WordwayShared.xcframework; sourceTree = "<group>"; };
+		3DCC06133CD9DFF7022A9AE7 /* IosGuidedUxState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosGuidedUxState.swift; sourceTree = "<group>"; };
+		40A54F12CAD4428B194DF696 /* mascot_friends.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_friends.png; sourceTree = "<group>"; };
+		45D1D2168A69391EE6E9C66E /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		5526056CBC5AF2CC90293A42 /* IosOnnxSpeechBridges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosOnnxSpeechBridges.swift; sourceTree = "<group>"; };
+		56FC74BF98A35539465B7E80 /* WordwayOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayOnboardingView.swift; sourceTree = "<group>"; };
+		63B2257DDED319B4A2E7A9D3 /* ww_correct_3.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_correct_3.wav; sourceTree = "<group>"; };
+		6609AE45693B2F8CC6EB8BE4 /* Nunito-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Nunito-Bold.ttf"; sourceTree = "<group>"; };
+		6A0353F6472858224756C519 /* IosMomentsAuthAdapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosMomentsAuthAdapters.swift; sourceTree = "<group>"; };
+		6BACF63A80AF77A16EF6D5CC /* WordwayArcadeBlitzView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayArcadeBlitzView.swift; sourceTree = "<group>"; };
+		6C1ABBEC6DE8A0AE7B59BD61 /* ww_card_saved.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_card_saved.wav; sourceTree = "<group>"; };
+		6FF579F982D75B6C5B4FA60F /* ww_correct_1.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_correct_1.wav; sourceTree = "<group>"; };
+		762F00D1BA87C1368453BC05 /* WordwayMomentWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayMomentWidget.swift; sourceTree = "<group>"; };
+		7B31994C7E616CEB69D29619 /* mascot_arcade.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_arcade.png; sourceTree = "<group>"; };
+		7BE2CA364FAC1AF2821A4370 /* ww_wrong_soft.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_wrong_soft.wav; sourceTree = "<group>"; };
+		7E1069D713F9E2ECFE15B287 /* mascot_thinking.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_thinking.png; sourceTree = "<group>"; };
+		7E709485E40CF45E3E49895C /* WordwayLivingKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayLivingKit.swift; sourceTree = "<group>"; };
+		8196515E9D6CA34F2467E5A2 /* ww_correct_2.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_correct_2.wav; sourceTree = "<group>"; };
+		8D14EEBDE3BF8F2E03ACA88D /* WordwayStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayStore.swift; sourceTree = "<group>"; };
+		8DD2443C79800C1B91981D27 /* THIRD_PARTY_NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = THIRD_PARTY_NOTICE.txt; sourceTree = "<group>"; };
+		8FFA33B61B77BFC69FD8037F /* ww_lesson_fanfare.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_lesson_fanfare.wav; sourceTree = "<group>"; };
+		9C0BD941DD87EF69F263BD43 /* BeVietnamPro-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BeVietnamPro-SemiBold.ttf"; sourceTree = "<group>"; };
+		9E2E29B5F0751500D0B110CA /* WordwayCompletionCelebrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayCompletionCelebrationView.swift; sourceTree = "<group>"; };
+		9F856C01C28F83CE08E507F3 /* mascot_wave_bye.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_wave_bye.png; sourceTree = "<group>"; };
+		A7CCAF4F75FF04BBB64BD236 /* mascot_camera.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_camera.png; sourceTree = "<group>"; };
+		A8B2FD8B409ABB6BAB52CB2B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AA936EA0DB9383E3D4766A99 /* mascot_headphones.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_headphones.png; sourceTree = "<group>"; };
+		AAA663D4381FC510AEE4D5EF /* IosLiveCameraPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosLiveCameraPreview.swift; sourceTree = "<group>"; };
+		B4F69A005A1A624161B4A9A7 /* ww_onboarding_welcome.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_onboarding_welcome.wav; sourceTree = "<group>"; };
+		BD12193B30B6AC56ADDD6A7A /* ww_tap.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_tap.wav; sourceTree = "<group>"; };
+		C943D3ED325F94C2C68416D0 /* IosAudioFeedbackAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosAudioFeedbackAdapter.swift; sourceTree = "<group>"; };
+		D122FDF59C56D0C172A7A731 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		D8C21D474D19D980295278A5 /* mascot_celebrate.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_celebrate.png; sourceTree = "<group>"; };
+		DB267213BE6743607BF213DF /* WordwayAskTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayAskTabView.swift; sourceTree = "<group>"; };
+		DE1AE54D0BEE08452F4C2A48 /* WordwayPhotoCropSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayPhotoCropSheet.swift; sourceTree = "<group>"; };
+		E32E34E9AFF3983B081F8DAC /* IosPlatformAdapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosPlatformAdapters.swift; sourceTree = "<group>"; };
+		E714880B9E9A996E3C91448E /* WordwayMomentWidgetExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = WordwayMomentWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		EA426D270F0B7DA22C744A51 /* WordwayIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayIcons.swift; sourceTree = "<group>"; };
+		EDFF47AF4FF99FA998F0E5F5 /* Nunito-ExtraBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Nunito-ExtraBold.ttf"; sourceTree = "<group>"; };
+		F697BDE5D94C2FA3C6957206 /* mascot_book.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_book.png; sourceTree = "<group>"; };
+		F709FBCA5F850E765240BFAA /* WordwayTabsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayTabsView.swift; sourceTree = "<group>"; };
+		F8AC91901992BEB3E37941E6 /* mascot_mic.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_mic.png; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		34C2717FBF3AE0153620E928 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0DB7A17669E18112E4B923B3 /* WordwayShared.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D2F4CB7AACB60C7A7DDAC2FA /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				941D9B95C38128A15018AAFE /* WidgetKit.framework in Frameworks */,
+				651C7C93922DA25CE3A178EE /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1A837C4D49A4022F66B7BF3A /* Sounds */ = {
+			isa = PBXGroup;
+			children = (
+				6C1ABBEC6DE8A0AE7B59BD61 /* ww_card_saved.wav */,
+				6FF579F982D75B6C5B4FA60F /* ww_correct_1.wav */,
+				8196515E9D6CA34F2467E5A2 /* ww_correct_2.wav */,
+				63B2257DDED319B4A2E7A9D3 /* ww_correct_3.wav */,
+				8FFA33B61B77BFC69FD8037F /* ww_lesson_fanfare.wav */,
+				B4F69A005A1A624161B4A9A7 /* ww_onboarding_welcome.wav */,
+				BD12193B30B6AC56ADDD6A7A /* ww_tap.wav */,
+				2683F0701F3F0F612A51BCDA /* ww_upbeat_bgm_loop.wav */,
+				7BE2CA364FAC1AF2821A4370 /* ww_wrong_soft.wav */,
+			);
+			path = Sounds;
+			sourceTree = "<group>";
+		};
+		26E9701AFA454472F8E42557 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				45D1D2168A69391EE6E9C66E /* SwiftUI.framework */,
+				D122FDF59C56D0C172A7A731 /* WidgetKit.framework */,
+				3A782E151D50E4FA64491F5F /* WordwayShared.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		6A95360DC15198B8B3866396 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				23EB255CDB1D3B6D28CE9499 /* WordwayApp.app */,
+				E714880B9E9A996E3C91448E /* WordwayMomentWidgetExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		8FC8C29EE34CA3D700741702 /* WordwayApp */ = {
+			isa = PBXGroup;
+			children = (
+				A8B2FD8B409ABB6BAB52CB2B /* Assets.xcassets */,
+				C943D3ED325F94C2C68416D0 /* IosAudioFeedbackAdapter.swift */,
+				3DCC06133CD9DFF7022A9AE7 /* IosGuidedUxState.swift */,
+				AAA663D4381FC510AEE4D5EF /* IosLiveCameraPreview.swift */,
+				6A0353F6472858224756C519 /* IosMomentsAuthAdapters.swift */,
+				37FDE015D435D7CD80A74F77 /* IosMomentsAuthCrypto.swift */,
+				5526056CBC5AF2CC90293A42 /* IosOnnxSpeechBridges.swift */,
+				149582F9D7872EE7E2FE9362 /* IosOnnxSpeechRuntime.swift */,
+				E32E34E9AFF3983B081F8DAC /* IosPlatformAdapters.swift */,
+				3257C6F104CDB164E7510EB3 /* PrivacyInfo.xcprivacy */,
+				8DD2443C79800C1B91981D27 /* THIRD_PARTY_NOTICE.txt */,
+				05518E3DB8EF12BACEEC9DD4 /* WordwayApp.swift */,
+				6BACF63A80AF77A16EF6D5CC /* WordwayArcadeBlitzView.swift */,
+				DB267213BE6743607BF213DF /* WordwayAskTabView.swift */,
+				25978942B91662432E487ABC /* WordwayColors.swift */,
+				9E2E29B5F0751500D0B110CA /* WordwayCompletionCelebrationView.swift */,
+				EA426D270F0B7DA22C744A51 /* WordwayIcons.swift */,
+				7E709485E40CF45E3E49895C /* WordwayLivingKit.swift */,
+				2FF7EE5BDB28F2D0C6C92E1D /* WordwayMomentsTabView.swift */,
+				762F00D1BA87C1368453BC05 /* WordwayMomentWidget.swift */,
+				56FC74BF98A35539465B7E80 /* WordwayOnboardingView.swift */,
+				DE1AE54D0BEE08452F4C2A48 /* WordwayPhotoCropSheet.swift */,
+				8D14EEBDE3BF8F2E03ACA88D /* WordwayStore.swift */,
+				F709FBCA5F850E765240BFAA /* WordwayTabsView.swift */,
+				16B03086648D432106E2168C /* WordwayTheme.swift */,
+				9E056BBA04CA426FAE07E519 /* Assets */,
+				A0C3CAE3830427A23A278105 /* Fonts */,
+				A806A5FEEB815C2E518AE1EE /* Resources */,
+			);
+			path = WordwayApp;
+			sourceTree = "<group>";
+		};
+		9E056BBA04CA426FAE07E519 /* Assets */ = {
+			isa = PBXGroup;
+			children = (
+				7B31994C7E616CEB69D29619 /* mascot_arcade.png */,
+				F697BDE5D94C2FA3C6957206 /* mascot_book.png */,
+				A7CCAF4F75FF04BBB64BD236 /* mascot_camera.png */,
+				2F2CDD9120205267711F5833 /* mascot_cards.png */,
+				D8C21D474D19D980295278A5 /* mascot_celebrate.png */,
+				14B4D42BEDEAFE2A1E6AEEF0 /* mascot_explore.png */,
+				40A54F12CAD4428B194DF696 /* mascot_friends.png */,
+				AA936EA0DB9383E3D4766A99 /* mascot_headphones.png */,
+				F8AC91901992BEB3E37941E6 /* mascot_mic.png */,
+				7E1069D713F9E2ECFE15B287 /* mascot_thinking.png */,
+				9F856C01C28F83CE08E507F3 /* mascot_wave_bye.png */,
+			);
+			path = Assets;
+			sourceTree = "<group>";
+		};
+		A0C3CAE3830427A23A278105 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				0B33159B1FD229851B3CABAD /* BeVietnamPro-Regular.ttf */,
+				9C0BD941DD87EF69F263BD43 /* BeVietnamPro-SemiBold.ttf */,
+				6609AE45693B2F8CC6EB8BE4 /* Nunito-Bold.ttf */,
+				EDFF47AF4FF99FA998F0E5F5 /* Nunito-ExtraBold.ttf */,
+			);
+			path = Fonts;
+			sourceTree = "<group>";
+		};
+		A806A5FEEB815C2E518AE1EE /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				1A837C4D49A4022F66B7BF3A /* Sounds */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		D851D62BEFE591388F01FFC4 = {
+			isa = PBXGroup;
+			children = (
+				8FC8C29EE34CA3D700741702 /* WordwayApp */,
+				26E9701AFA454472F8E42557 /* Frameworks */,
+				6A95360DC15198B8B3866396 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		87AFE2455438CF7823AC879C /* WordwayMomentWidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4789103F592A3D6A83833009 /* Build configuration list for PBXNativeTarget "WordwayMomentWidgetExtension" */;
+			buildPhases = (
+				5609E71F8DD62E0EB3D3F3C1 /* Sources */,
+				71E26C0B35A864E0D97E3D4B /* Resources */,
+				D2F4CB7AACB60C7A7DDAC2FA /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WordwayMomentWidgetExtension;
+			packageProductDependencies = (
+			);
+			productName = WordwayMomentWidgetExtension;
+			productReference = E714880B9E9A996E3C91448E /* WordwayMomentWidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		F5ED44632491B3D2FE06FDB8 /* WordwayApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 23E2CA56337B7FB30F052F7C /* Build configuration list for PBXNativeTarget "WordwayApp" */;
+			buildPhases = (
+				67F2DACB5FD5E8C32019B8CF /* Sources */,
+				87B4CE043D163C955ED5E725 /* Resources */,
+				34C2717FBF3AE0153620E928 /* Frameworks */,
+				EFCB812E97FFBFD92259D076 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B1381AB843A23EAA2766F7B4 /* PBXTargetDependency */,
+			);
+			name = WordwayApp;
+			packageProductDependencies = (
+			);
+			productName = WordwayApp;
+			productReference = 23EB255CDB1D3B6D28CE9499 /* WordwayApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		6E0AFC6CF97B86A6CC496671 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1620;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 363EAD8A96F95B6460351AE3 /* Build configuration list for PBXProject "Wordway" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = D851D62BEFE591388F01FFC4;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 6A95360DC15198B8B3866396 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F5ED44632491B3D2FE06FDB8 /* WordwayApp */,
+				87AFE2455438CF7823AC879C /* WordwayMomentWidgetExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		71E26C0B35A864E0D97E3D4B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5578CC4FE20FB674A099E6CE /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		87B4CE043D163C955ED5E725 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BFDB0147241C8B5BF9D1DDFF /* Assets.xcassets in Resources */,
+				5532A7F02AE5CBEA86F53D9A /* BeVietnamPro-Regular.ttf in Resources */,
+				CD1BCF4679561D708579EEB6 /* BeVietnamPro-SemiBold.ttf in Resources */,
+				781C18435418E936BD0CB4BE /* Nunito-Bold.ttf in Resources */,
+				6A2E1BC96718EB302D20A3AF /* Nunito-ExtraBold.ttf in Resources */,
+				0E7E5D658CA0DA8B56E57B86 /* PrivacyInfo.xcprivacy in Resources */,
+				817B1E4E0F126E5DEB07FBF3 /* THIRD_PARTY_NOTICE.txt in Resources */,
+				464D06DCBFE9ADB8F0A991A7 /* mascot_arcade.png in Resources */,
+				BB05EA7000AB4C50144CFA7E /* mascot_book.png in Resources */,
+				714E070D60A485D824F0E164 /* mascot_camera.png in Resources */,
+				23D2639755942F77FDEBB5DE /* mascot_cards.png in Resources */,
+				70D018FC293DF5D5D214E7B5 /* mascot_celebrate.png in Resources */,
+				4BA00B13F99E7E67D60CBEC1 /* mascot_explore.png in Resources */,
+				75B5C83E9EB75E114D0BC3F7 /* mascot_friends.png in Resources */,
+				28D064702A9F37F475825D65 /* mascot_headphones.png in Resources */,
+				A59F3A6305321289789E77D4 /* mascot_mic.png in Resources */,
+				A80FF2D471FAF1D52A507DAB /* mascot_thinking.png in Resources */,
+				3AB6D344543DF9BD2083F474 /* mascot_wave_bye.png in Resources */,
+				99CAEC6E00B6E561B29BDC8F /* ww_card_saved.wav in Resources */,
+				414F5C88941EE14FB9AAFCDF /* ww_correct_1.wav in Resources */,
+				F1ECACCFAEA1A2C67410FD01 /* ww_correct_2.wav in Resources */,
+				AD327C9096991242A641CC07 /* ww_correct_3.wav in Resources */,
+				BE449D4C3A9D80C47E951DF9 /* ww_lesson_fanfare.wav in Resources */,
+				1F1F2294924825F75EA8BB60 /* ww_onboarding_welcome.wav in Resources */,
+				41B00D26829C749B8E0B5548 /* ww_tap.wav in Resources */,
+				B34C4EBA6717F71C37959454 /* ww_upbeat_bgm_loop.wav in Resources */,
+				0302E108964858801B06B798 /* ww_wrong_soft.wav in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5609E71F8DD62E0EB3D3F3C1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09A2430D288A4D5615C1196E /* WordwayColors.swift in Sources */,
+				979835A3D2F535B578192139 /* WordwayMomentWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		67F2DACB5FD5E8C32019B8CF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				23E7145D42AA29FEB1434EEB /* IosAudioFeedbackAdapter.swift in Sources */,
+				1DAD98BDB8CA928F16A9325A /* IosGuidedUxState.swift in Sources */,
+				86FDCFE23F7CF2FA36B509E0 /* IosLiveCameraPreview.swift in Sources */,
+				CA9E75B7C10DFFBE192B89F6 /* IosMomentsAuthAdapters.swift in Sources */,
+				670B10CCFFCF81EC0B25ABB6 /* IosMomentsAuthCrypto.swift in Sources */,
+				B28AB36F05971853CFA8A5F4 /* IosOnnxSpeechBridges.swift in Sources */,
+				474B2157985D344F3DA02F4D /* IosOnnxSpeechRuntime.swift in Sources */,
+				852F0020BD737E2FC2D157E8 /* IosPlatformAdapters.swift in Sources */,
+				D875871FF8808FB2584B8C2A /* WordwayApp.swift in Sources */,
+				0A3EF5EDEDA84E9288E2D217 /* WordwayArcadeBlitzView.swift in Sources */,
+				3FDB051329E8BF88208276B4 /* WordwayAskTabView.swift in Sources */,
+				CAB6DA1D105E0A10EAD00A9E /* WordwayColors.swift in Sources */,
+				5D2CBA1806766553B4567948 /* WordwayCompletionCelebrationView.swift in Sources */,
+				48D2C317E9C994716469B9AE /* WordwayIcons.swift in Sources */,
+				5035714ACAE49D7D2D4A44BA /* WordwayLivingKit.swift in Sources */,
+				9FEF3AAB285CDDD4956C00C1 /* WordwayMomentWidget.swift in Sources */,
+				D3F149DB2C468361FBA16D8B /* WordwayMomentsTabView.swift in Sources */,
+				6BE8D2996B6D4F05B4ACDE5A /* WordwayOnboardingView.swift in Sources */,
+				DA8D2AE9D387135EA13BCB7E /* WordwayPhotoCropSheet.swift in Sources */,
+				5D4951783CDAC2BACAA57897 /* WordwayStore.swift in Sources */,
+				6C7B6D828C1D7CF3C1BCB050 /* WordwayTabsView.swift in Sources */,
+				0A248DDC4650658EB026A90B /* WordwayTheme.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B1381AB843A23EAA2766F7B4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 87AFE2455438CF7823AC879C /* WordwayMomentWidgetExtension */;
+			targetProxy = D7AA678E6A8DCE8F36151818 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		014867EDA474A22DAE832302 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WordwayApp/WordwayMomentWidget.entitlements;
+				INFOPLIST_FILE = "WordwayApp/WordwayMomentWidget-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wordway.app.MomentWidget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WORDWAY_WIDGET_EXTENSION";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		1FDFD7BF1201EE630E3B3925 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WordwayApp/WordwayMomentWidget.entitlements;
+				INFOPLIST_FILE = "WordwayApp/WordwayMomentWidget-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wordway.app.MomentWidget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WORDWAY_WIDGET_EXTENSION";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		334A796F4FA38C8355F0B292 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = WordwayApp/WordwayApp.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../shared/build/XCFrameworks/release",
+					"$(PROJECT_DIR)/../shared/build/XCFrameworks/debug",
+					"\"../shared/build/XCFrameworks/release\"",
+				);
+				INFOPLIST_FILE = WordwayApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wordway.app;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		9D96FB27BB2CBBCD90203EF4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.9;
+				WORDWAY_APP_VERSION = 1.0.0;
+				WORDWAY_ATTESTATION_SECRET_DEV = "";
+				WORDWAY_CLOUD_BASE_URL = "";
+				WORDWAY_ENABLE_MOMENTS = NO;
+				WORDWAY_GOOGLE_IOS_CLIENT_ID = "";
+				WORDWAY_MODEL_PACK_BASE_URL = "";
+				WORDWAY_MOMENTS_BASE_URL = "";
+				WORDWAY_PRIVACY_POLICY_URL = "https://wordway.app/privacy";
+				WORDWAY_TERMS_URL = "https://wordway.app/terms";
+			};
+			name = Release;
+		};
+		C657034507C09C659211A46A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.9;
+				WORDWAY_APP_VERSION = 1.0.0;
+				WORDWAY_ATTESTATION_SECRET_DEV = "";
+				WORDWAY_CLOUD_BASE_URL = "";
+				WORDWAY_ENABLE_MOMENTS = YES;
+				WORDWAY_GOOGLE_IOS_CLIENT_ID = "";
+				WORDWAY_MODEL_PACK_BASE_URL = "";
+				WORDWAY_MOMENTS_BASE_URL = "";
+				WORDWAY_PRIVACY_POLICY_URL = "https://wordway.app/privacy";
+				WORDWAY_TERMS_URL = "https://wordway.app/terms";
+			};
+			name = Debug;
+		};
+		ED3359F270E833D131C41A9D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = WordwayApp/WordwayApp.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../shared/build/XCFrameworks/release",
+					"$(PROJECT_DIR)/../shared/build/XCFrameworks/debug",
+					"\"../shared/build/XCFrameworks/release\"",
+				);
+				INFOPLIST_FILE = WordwayApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.wordway.app;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		23E2CA56337B7FB30F052F7C /* Build configuration list for PBXNativeTarget "WordwayApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				334A796F4FA38C8355F0B292 /* Debug */,
+				ED3359F270E833D131C41A9D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		363EAD8A96F95B6460351AE3 /* Build configuration list for PBXProject "Wordway" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C657034507C09C659211A46A /* Debug */,
+				9D96FB27BB2CBBCD90203EF4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4789103F592A3D6A83833009 /* Build configuration list for PBXNativeTarget "WordwayMomentWidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				014867EDA474A22DAE832302 /* Debug */,
+				1FDFD7BF1201EE630E3B3925 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 6E0AFC6CF97B86A6CC496671 /* Project object */;
+}

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -13,6 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import com.wordway.android.platform.AndroidAudioRecorder
 import com.wordway.android.platform.AndroidAudioRecorderAsrCapture
@@ -43,6 +46,7 @@ import com.wordway.android.platform.MomentsReleaseGate
 import com.wordway.android.platform.OrtOnnxSessionEngine
 import com.wordway.android.ui.WordwayAppShell
 import com.wordway.android.ui.WordwayNavTab
+import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.Level
 import com.wordway.shared.core.ProcessingMode
 import com.wordway.shared.core.TargetLanguage
@@ -58,11 +62,15 @@ import com.wordway.shared.core.speech.CompositeNeuralSpeechRecognizerPort
 import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
 import com.wordway.shared.core.speech.OnnxSpeechPackRouter
 import com.wordway.shared.core.speech.SpeechMemoryGate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -73,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var onnxTtsRunner: AndroidOnnxTtsRunner? = null
     private var onnxAsrRunner: AndroidOnnxAsrRunner? = null
     private var speechMemoryGate: SpeechMemoryGate? = null
+    private var liteRtAdapter: GoogleAiEdgeLiteRtAdapter? = null
     private var liteRtInferencePort: LiteRtOnDeviceInferencePort? = null
     private var cameraController: AndroidCameraController? = null
     private var audioRecorder: AndroidAudioRecorder? = null
@@ -237,13 +246,30 @@ class MainActivity : ComponentActivity() {
                 },
             )
 
+        val liteRtPrefs = applicationContext.getSharedPreferences("wordway_litert_prefs", Context.MODE_PRIVATE)
+        val backendPrefKey = "preferred_backend_v1_${Build.FINGERPRINT}"
+        val nativeLiteRtAdapter =
+            GoogleAiEdgeLiteRtAdapter(
+                cacheDirProvider = { applicationContext.cacheDir.absolutePath },
+                backendPreferenceLoad = { liteRtPrefs.getString(backendPrefKey, null) },
+                backendPreferenceSave = { strategyName ->
+                    liteRtPrefs
+                        .edit()
+                        .apply {
+                            if (strategyName == null) {
+                                remove(backendPrefKey)
+                            } else {
+                                putString(backendPrefKey, strategyName)
+                            }
+                        }.apply()
+                },
+            )
+        liteRtAdapter = nativeLiteRtAdapter
+
         val inferencePort =
             LiteRtOnDeviceInferencePort(
                 modelPathProvider = { core?.modelPacks?.activeInstalledCoreFilePath() },
-                nativeRuntime =
-                    GoogleAiEdgeLiteRtAdapter(
-                        cacheDirProvider = { applicationContext.cacheDir.absolutePath },
-                    ),
+                nativeRuntime = nativeLiteRtAdapter,
                 imageResizer = AndroidImageResizerAdapter,
                 localMediaLoader = AndroidHttpTransport::readLocalUriBytes,
                 allowDemoFallback = false,
@@ -342,27 +368,74 @@ class MainActivity : ComponentActivity() {
                 ?.ttftMs
         wordwayCore.learner.assessDevice(deviceCapabilities.copy(benchmarkLatencyMs = savedBenchmarkTtftMs))
 
-        // Run pack startup reconciliation, stale temp-media pruning, and offline pre-warm off the UI thread.
+        // Run pack startup reconciliation, then parallelize Gemma 4 prewarm + reactive trigger,
+        // ONNX TTS/ASR warmup, and temp-media housekeeping off the UI thread.
         activityIoScope.launch {
             runCatching { wordwayCore.modelPacks.reconcileOnStartup() }
-            runCatching { camera.pruneStaleCaptures() }
-            runCatching { recorder.pruneStaleCaptures() }
-            runCatching { privacyBlurProcessor.pruneStaleUploads() }
-            runCatching {
-                if (wordwayCore.learner.state.value.tracks.size <= 1) {
-                    val retainedPhotoUris =
-                        wordwayCore.cards
-                            .collection()
-                            .flatMap { card -> card.photos.map { photo -> photo.uri } }
-                            .toSet()
-                    photoCompressor.pruneOrphanedPhotos(retainedPhotoUris)
-                    magicTouchProcessor.pruneOrphanedStickers(retainedPhotoUris)
+            launch {
+                launchPrewarm()
+                combine(
+                    wordwayCore.learner.state.map { it.processingMode },
+                    wordwayCore.modelPacks.state.map { it.isOfflineCoreReady },
+                ) { mode, ready ->
+                    mode == ProcessingMode.OFFLINE && ready
+                }.distinctUntilChanged().collect { shouldPrewarm ->
+                    if (shouldPrewarm) {
+                        launchPrewarm()
+                    }
                 }
             }
-            launchPrewarm()
+            launch {
+                if (!isLowRamConstrained()) {
+                    var acquired = false
+                    try {
+                        if (memoryGate.tryAcquireSpeechExecution()) {
+                            acquired = true
+                            val resolvedTts =
+                                OnnxSpeechPackRouter.resolveTtsPack(
+                                    language = LanguageCode.EN,
+                                    preferredPackId = wordwayCore.learner.current().preferredTtsPackId,
+                                    directoryLookup = speechDirectoryLookup,
+                                )
+                            if (resolvedTts != null) {
+                                runCatching { neuralTtsRunner.warmUpSessions(resolvedTts) }
+                            }
+                            val resolvedAsr =
+                                OnnxSpeechPackRouter.resolveAsrPack(
+                                    language = LanguageCode.VI,
+                                    directoryLookup = speechDirectoryLookup,
+                                )
+                            if (resolvedAsr != null) {
+                                runCatching { neuralAsrRunner.warmUpSessions(resolvedAsr) }
+                            }
+                        }
+                    } finally {
+                        if (acquired) {
+                            memoryGate.releaseSpeechExecution()
+                        }
+                    }
+                }
+            }
+            launch {
+                runCatching { camera.pruneStaleCaptures() }
+                runCatching { recorder.pruneStaleCaptures() }
+                runCatching { privacyBlurProcessor.pruneStaleUploads() }
+                runCatching {
+                    if (wordwayCore.learner.state.value.tracks.size <= 1) {
+                        val retainedPhotoUris =
+                            wordwayCore.cards
+                                .collection()
+                                .flatMap { card -> card.photos.map { photo -> photo.uri } }
+                                .toSet()
+                        photoCompressor.pruneOrphanedPhotos(retainedPhotoUris)
+                        magicTouchProcessor.pruneOrphanedStickers(retainedPhotoUris)
+                    }
+                }
+            }
         }
 
         setContent {
+            val offlineAiWarmupState by nativeLiteRtAdapter.warmupState.collectAsState()
             WordwayAppShell(
                 core = wordwayCore,
                 ttsOrchestrator = ttsOrchestrator,
@@ -386,27 +459,40 @@ class MainActivity : ComponentActivity() {
                 onRequestGoogleSignIn = { googleAuthAdapter.signIn() },
                 externalNoticeMessage = ttsNoticeState.value,
                 onDismissExternalNotice = { ttsNoticeState.value = null },
+                offlineAiWarmupState = offlineAiWarmupState,
                 onPrewarmTtsTerm = { term, lang ->
-                    if (memoryGate.tryAcquireSpeechExecution()) {
+                    withContext(Dispatchers.IO) {
+                        var acquired = false
                         try {
-                            val resolved =
-                                OnnxSpeechPackRouter.resolveTtsPack(
-                                    language = lang,
-                                    preferredPackId = wordwayCore.learner.current().preferredTtsPackId,
-                                    directoryLookup = speechDirectoryLookup,
-                                )
-                            if (resolved != null) {
-                                val prefs = ttsOrchestrator.preferences.value
-                                neuralTtsRunner.prewarm(
-                                    pack = resolved,
-                                    text = term,
-                                    language = lang,
-                                    speechRate = prefs.speechRate,
-                                    voiceId = prefs.preferredVoices[lang],
-                                )
+                            if (memoryGate.tryAcquireSpeechExecution()) {
+                                acquired = true
+                                val resolved =
+                                    OnnxSpeechPackRouter.resolveTtsPack(
+                                        language = lang,
+                                        preferredPackId = wordwayCore.learner.current().preferredTtsPackId,
+                                        directoryLookup = speechDirectoryLookup,
+                                    )
+                                if (resolved != null) {
+                                    val prefs = ttsOrchestrator.preferences.value
+                                    neuralTtsRunner.prewarm(
+                                        pack = resolved,
+                                        text = term,
+                                        language = lang,
+                                        speechRate = prefs.speechRate,
+                                        voiceId = prefs.preferredVoices[lang],
+                                    )
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            runCatching {
+                                Log.w("WordwayOnnxSpeech", "Prewarm TTS failed: ${err.message}", err)
                             }
                         } finally {
-                            memoryGate.releaseSpeechExecution()
+                            if (acquired) {
+                                memoryGate.releaseSpeechExecution()
+                            }
                         }
                     }
                 },
@@ -466,6 +552,7 @@ class MainActivity : ComponentActivity() {
         soundEffectsAdapter = null
         liteRtInferencePort?.close()
         liteRtInferencePort = null
+        liteRtAdapter = null
         stickerProcessor?.close()
         stickerProcessor = null
         cameraController?.shutdown()

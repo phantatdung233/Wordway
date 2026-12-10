@@ -227,4 +227,149 @@ class AndroidMagicTouchStickerProcessorTest {
         assertNotNull(composed)
         assertTrue(composed.foregroundCoverage in 0.006f..0.011f)
     }
+
+    @Test
+    fun mlKitCrashGuardTripsOnStaleInflightAndResetsWhenGmsUpdates() {
+        val gmsV1 = 264633029L
+        val gmsV2 = 264700000L
+
+        // Fresh state -> allowed
+        val fresh =
+            MlKitCrashGuardPolicy.evaluate(
+                currentGmsVersion = gmsV1,
+                inflightGmsVersion = -1L,
+                trippedGmsVersion = -1L,
+            )
+        assertTrue(fresh.allowMlKit)
+        assertFalse(fresh.newlyTripped)
+
+        // Prior session crashed mid-JNI on the same GMS version -> trips breaker
+        val staleInflight =
+            MlKitCrashGuardPolicy.evaluate(
+                currentGmsVersion = gmsV1,
+                inflightGmsVersion = gmsV1,
+                trippedGmsVersion = -1L,
+            )
+        assertFalse(staleInflight.allowMlKit)
+        assertTrue(staleInflight.newlyTripped)
+
+        // Already tripped on same GMS version -> stays bypassed without re-tripping
+        val alreadyTripped =
+            MlKitCrashGuardPolicy.evaluate(
+                currentGmsVersion = gmsV1,
+                inflightGmsVersion = -1L,
+                trippedGmsVersion = gmsV1,
+            )
+        assertFalse(alreadyTripped.allowMlKit)
+        assertFalse(alreadyTripped.newlyTripped)
+
+        // GMS updated -> breaker resets and allows retry
+        val updatedGms =
+            MlKitCrashGuardPolicy.evaluate(
+                currentGmsVersion = gmsV2,
+                inflightGmsVersion = gmsV1,
+                trippedGmsVersion = gmsV1,
+            )
+        assertTrue(updatedGms.allowMlKit)
+        assertFalse(updatedGms.newlyTripped)
+
+        // Explicit runtime kill switch disables ML Kit immediately
+        val runtimeDisabled =
+            MlKitCrashGuardPolicy.evaluate(
+                currentGmsVersion = gmsV2,
+                inflightGmsVersion = -1L,
+                trippedGmsVersion = -1L,
+                runtimeEnabled = false,
+            )
+        assertFalse(runtimeDisabled.allowMlKit)
+        assertFalse(runtimeDisabled.newlyTripped)
+    }
+
+    @Test
+    fun cropPaddedConfidenceMaskExtractsCenteredPortraitRegionAccurately() {
+        val paddedW = 20
+        val paddedH = 20
+        val targetW = 12
+        val targetH = 20
+        val offsetX = (paddedW - targetW) / 2 // 4
+        val offsetY = 0
+        val paddedMask = FloatArray(paddedW * paddedH) { 0f }
+
+        for (y in 0 until targetH) {
+            for (x in 0 until targetW) {
+                paddedMask[y * paddedW + (offsetX + x)] = (y * 100 + x) / 10000f
+            }
+        }
+
+        val cropped =
+            MagicTouchStickerCompositor.cropPaddedConfidenceMask(
+                paddedMask = paddedMask,
+                paddedWidth = paddedW,
+                paddedHeight = paddedH,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                targetWidth = targetW,
+                targetHeight = targetH,
+            )
+
+        assertNotNull(cropped)
+        assertEquals(targetW * targetH, cropped.size)
+        for (y in 0 until targetH) {
+            for (x in 0 until targetW) {
+                assertEquals((y * 100 + x) / 10000f, cropped[y * targetW + x])
+            }
+        }
+        assertNull(
+            MagicTouchStickerCompositor.cropPaddedConfidenceMask(
+                paddedMask = paddedMask,
+                paddedWidth = paddedW,
+                paddedHeight = paddedH,
+                offsetX = 10,
+                offsetY = 0,
+                targetWidth = targetW,
+                targetHeight = targetH,
+            ),
+        )
+    }
+
+    @Test
+    fun pixelRoiHelpersConvertNormalizedTapToClampedPixelCoordinates() {
+        val center =
+            MagicTouchStickerCompositor.toPixelRoiPoint(
+                tapNormalizedX = 0.5f,
+                tapNormalizedY = 0.5f,
+                imageWidth = 384,
+                imageHeight = 512,
+            )
+        assertEquals(191.5f, center.first)
+        assertEquals(255.5f, center.second)
+
+        val centerCross =
+            MagicTouchStickerCompositor.toPixelScribbleCross(
+                tapNormalizedX = 0.5f,
+                tapNormalizedY = 0.5f,
+                imageWidth = 384,
+                imageHeight = 512,
+            )
+        assertEquals(5, centerCross.size)
+        assertEquals(5, centerCross.toSet().size)
+        centerCross.forEach { (x, y) ->
+            assertTrue(x in 1f..382f, "Expected clamped x inside [1, 382], got $x")
+            assertTrue(y in 1f..510f, "Expected clamped y inside [1, 510], got $y")
+        }
+
+        val edgeCross =
+            MagicTouchStickerCompositor.toPixelScribbleCross(
+                tapNormalizedX = 0.05f,
+                tapNormalizedY = 0.95f,
+                imageWidth = 384,
+                imageHeight = 512,
+            )
+        assertEquals(5, edgeCross.size)
+        assertEquals(5, edgeCross.toSet().size)
+        edgeCross.forEach { (x, y) ->
+            assertTrue(x in 1f..382f, "Expected clamped edge x inside [1, 382], got $x")
+            assertTrue(y in 1f..510f, "Expected clamped edge y inside [1, 510], got $y")
+        }
+    }
 }

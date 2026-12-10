@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
 import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -14,6 +15,7 @@ import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.math.log10
 import kotlin.math.sqrt
 
 enum class AudioCaptureAvailability {
@@ -64,13 +66,22 @@ object WavPcmEncoder {
         return sqrt(sumSquares / safeCount.toDouble()).toFloat()
     }
 
+    private const val QUIET_RMS_FLOOR = 0.0005f
+    private const val MIN_DBFS_FOR_METER = -60f
+
     fun computeNormalizedAmplitude(
         samples: ShortArray,
         count: Int,
-    ): Float {
-        val rms = computeRawRms(samples, count)
-        // Boost conversational speech levels smoothly while capping strictly at 1.0f.
-        return (rms * 2.2f).coerceIn(0f, 1f)
+    ): Float = computeNormalizedAmplitudeFromRms(computeRawRms(samples, count))
+
+    /**
+     * Maps normalized RMS (`[0..1]`) to perceptual logarithmic meter scale (`-60 dBFS .. 0 dBFS`)
+     * so quiet mobile microphones still animate speech bars clearly while silence stays `0f`.
+     */
+    fun computeNormalizedAmplitudeFromRms(rawRms: Float): Float {
+        if (!rawRms.isFinite() || rawRms <= QUIET_RMS_FLOOR) return 0f
+        val db = (20.0 * log10(rawRms.toDouble())).toFloat()
+        return ((db - MIN_DBFS_FOR_METER) / -MIN_DBFS_FOR_METER).coerceIn(0f, 1f)
     }
 
     fun buildWavHeader(
@@ -143,6 +154,7 @@ class AndroidAudioRecorder(
     private val lock = Any()
 
     private var audioRecord: AudioRecord? = null
+    private var agcEffect: AutomaticGainControl? = null
     private var captureThread: Thread? = null
     private var pcmBuffer: ByteArrayOutputStream? = null
     private var startedAtMs: Long = 0L
@@ -200,13 +212,24 @@ class AndroidAudioRecorder(
 
             val bufferBytes = (minBuffer * 2).coerceAtLeast(4096)
             val recorder =
-                createAudioRecordSafe(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferBytes)
-                    ?: createAudioRecordSafe(MediaRecorder.AudioSource.MIC, bufferBytes)
+                createAudioRecordSafe(MediaRecorder.AudioSource.MIC, bufferBytes)
+                    ?: createAudioRecordSafe(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferBytes)
 
             if (recorder == null) {
                 lastInitFailed = true
                 return false
             }
+
+            agcEffect =
+                runCatching {
+                    if (AutomaticGainControl.isAvailable()) {
+                        AutomaticGainControl.create(recorder.audioSessionId)?.apply {
+                            enabled = true
+                        }
+                    } else {
+                        null
+                    }
+                }.getOrNull()
 
             val started =
                 runCatching {
@@ -215,6 +238,8 @@ class AndroidAudioRecorder(
                 }.getOrDefault(false)
 
             if (!started) {
+                runCatching { agcEffect?.release() }
+                agcEffect = null
                 runCatching { recorder.release() }
                 lastInitFailed = true
                 return false
@@ -246,7 +271,7 @@ class AndroidAudioRecorder(
                             continue
                         }
                         val rawRms = WavPcmEncoder.computeRawRms(readShorts, readCount)
-                        val level = (rawRms * 2.2f).coerceIn(0f, 1f)
+                        val level = WavPcmEncoder.computeNormalizedAmplitudeFromRms(rawRms)
                         if (level > peakAmplitude) {
                             peakAmplitude = level
                         }
@@ -281,6 +306,7 @@ class AndroidAudioRecorder(
     fun stopRecording(): AudioRecordingResult {
         val wasRecording = recordingFlag.getAndSet(false)
         val recorder: AudioRecord?
+        val agc: AutomaticGainControl?
         val worker: Thread?
         val buffer: ByteArrayOutputStream?
         val elapsedMs: Long
@@ -288,9 +314,11 @@ class AndroidAudioRecorder(
 
         synchronized(lock) {
             recorder = audioRecord
+            agc = agcEffect
             worker = captureThread
             buffer = pcmBuffer
             audioRecord = null
+            agcEffect = null
             captureThread = null
             pcmBuffer = null
             elapsedMs = if (startedAtMs > 0L) (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L) else 0L
@@ -300,6 +328,7 @@ class AndroidAudioRecorder(
 
         runCatching { recorder?.stop() }
         runCatching { worker?.join(350) }
+        runCatching { agc?.release() }
         runCatching { recorder?.release() }
 
         if (!wasRecording || buffer == null) {
@@ -359,12 +388,18 @@ class AndroidAudioRecorder(
         if (recordingFlag.get()) {
             stopRecording()
         } else {
+            val agcToRelease: AutomaticGainControl?
+            val recorderToRelease: AudioRecord?
             synchronized(lock) {
-                runCatching { audioRecord?.release() }
+                agcToRelease = agcEffect
+                recorderToRelease = audioRecord
+                agcEffect = null
                 audioRecord = null
                 captureThread = null
                 pcmBuffer = null
             }
+            runCatching { agcToRelease?.release() }
+            runCatching { recorderToRelease?.release() }
         }
     }
 

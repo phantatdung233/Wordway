@@ -549,7 +549,8 @@ def _build_ask_system_prompt(request: InferAskRequest) -> str:
         "segments (non-empty list of {seq: int starting at 0, lang: one of "
         f"'{request.native_language}' or '{request.target_language}', text: non-empty string}} "
         "alternating languages cleanly for voice switching), and optional follow_up_suggestion. "
-        "'card_candidates' MUST be a list (0-3 items) where each item includes: "
+        "'card_candidates' MUST be a list with at most 1 item (0 if unclear/low-confidence, or strictly 1 single "
+        "most accurate primary word/phrase — NEVER return multiple words) where that item includes: "
         "term, canonical_term (trimmed lowercase), part_of_speech (one of noun, verb, adjective, "
         "adverb, phrase, interjection, preposition, conjunction, pronoun, numeral, other), "
         "sense (in native_language), phonetic, example ({target, native}), topic, "
@@ -788,7 +789,22 @@ def _normalize_ask(
             ) from exc
         normalized_candidates.append(cand_payload)
 
+    if len(normalized_candidates) > 1:
+        best_idx = max(
+            range(len(normalized_candidates)),
+            key=lambda idx: _candidate_sort_key(idx, normalized_candidates[idx]),
+        )
+        normalized_candidates = [normalized_candidates[best_idx]]
+        parsed_candidates = [parsed_candidates[best_idx]]
+
     return response_payload, normalized_candidates, parsed_response, tuple(parsed_candidates)
+
+
+def _candidate_sort_key(idx: int, item: dict[str, Any]) -> tuple[float, int]:
+    raw_conf = item.get("confidence")
+    if isinstance(raw_conf, (int, float)) and not isinstance(raw_conf, bool):
+        return (float(raw_conf), -idx)
+    return (-1.0, -idx)
 
 
 def _normalize_pronunciation(
@@ -1304,6 +1320,7 @@ _GEMINI_ASK_RESPONSE_SCHEMA: dict[str, Any] = {
         },
         "card_candidates": {
             "type": "ARRAY",
+            "maxItems": 1,
             "items": {
                 "type": "OBJECT",
                 "required": [

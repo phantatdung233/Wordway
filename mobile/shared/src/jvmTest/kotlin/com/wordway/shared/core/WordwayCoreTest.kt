@@ -41,7 +41,6 @@ class WordwayCoreTest {
             assertFalse(initialState.isCloudConsentActive)
             assertFalse(initialState.learner.autoSave)
             assertFalse(initialState.learner.batterySaver)
-            assertFalse(initialState.learner.handsFree)
             assertEquals(initialTime, initialState.learner.createdAtUtcMs)
             assertEquals(initialTime, initialState.learner.updatedAtUtcMs)
 
@@ -424,20 +423,16 @@ class WordwayCoreTest {
                 val afterBatterySaver = core.learner.setBatterySaver(true)
                 assertFalse(afterBatterySaver.autoSave)
                 assertTrue(afterBatterySaver.batterySaver)
-                assertFalse(afterBatterySaver.handsFree)
 
                 clock.advanceMinutes(1)
-                core.learner.setAutoSave(true)
-                val afterAutoSaveAndHandsFree = core.learner.setHandsFree(true)
-                assertTrue(afterAutoSaveAndHandsFree.autoSave)
-                assertTrue(afterAutoSaveAndHandsFree.batterySaver)
-                assertTrue(afterAutoSaveAndHandsFree.handsFree)
+                val afterAutoSave = core.learner.setAutoSave(true)
+                assertTrue(afterAutoSave.autoSave)
+                assertTrue(afterAutoSave.batterySaver)
             }
 
             WordwayCore(driver = it, clock = clock).use { restarted ->
                 assertTrue(restarted.learner.current().autoSave)
                 assertTrue(restarted.learner.current().batterySaver)
-                assertTrue(restarted.learner.current().handsFree)
             }
         }
     }

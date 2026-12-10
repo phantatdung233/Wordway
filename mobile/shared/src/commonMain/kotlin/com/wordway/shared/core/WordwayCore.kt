@@ -539,7 +539,6 @@ class WordwayCore(
             offlineBenchmarkPassed = null,
             autoSave = false,
             batterySaver = false,
-            handsFree = false,
             persona = Persona.BUDDY,
             activeCorePackId = ModelPackCatalog.CORE_OFFLINE_PACK_ID,
             lastBenchmark = null,

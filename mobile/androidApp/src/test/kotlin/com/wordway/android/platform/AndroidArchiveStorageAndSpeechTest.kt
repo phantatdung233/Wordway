@@ -283,7 +283,7 @@ class AndroidArchiveStorageAndSpeechTest {
     }
 
     @Test
-    fun `onnx TTS runner caches 4 Supertonic sessions, runs 5 steps, plays 44kHz PCM, and evicts on Gemma 4`() =
+    fun `onnx TTS runner caches 4 Supertonic sessions, runs adaptive steps, plays 44kHz PCM, and evicts`() =
         runBlocking {
             val packDir = Files.createTempDirectory("wordway-onnx-tts-pack").toFile()
             try {
@@ -402,9 +402,9 @@ class AndroidArchiveStorageAndSpeechTest {
                     "4 Supertonic sessions should be cached across TTS calls",
                 )
                 assertEquals(
-                    6,
+                    16,
                     vectorStepCalls.get(),
-                    "Short utterances (<= 25 chars) use 3 adaptive diffusion steps each (2 x 3 = 6)",
+                    "Short utterances (<= 25 chars) use 8 adaptive diffusion steps each (2 x 8 = 16)",
                 )
                 assertEquals(2, fakePlayer.playedClips.size)
                 assertEquals(44_100, fakePlayer.playedClips[0].second)
@@ -425,12 +425,12 @@ class AndroidArchiveStorageAndSpeechTest {
                 )
                 assertEquals(3, fakePlayer.playedClips.size)
 
-                // Longer sentence (> 25 chars) runs full 5 diffusion steps
+                // Longer sentence (> 25 chars) runs full 6 diffusion steps
                 composite.speak("This is a longer example sentence for full synthesis.", LanguageCode.EN, 1.0f, null)
                 assertEquals(
-                    stepsBeforeCacheHit + 5,
+                    stepsBeforeCacheHit + 6,
                     vectorStepCalls.get(),
-                    "Longer sentences (> 25 chars) must execute 5 diffusion steps",
+                    "Longer sentences (> 25 chars) must execute 6 diffusion steps",
                 )
 
                 // Chinese (ZH) is excluded from Supertonic 3 -> routes cleanly to OS TTS without invoking ONNX

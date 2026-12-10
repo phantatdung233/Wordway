@@ -88,7 +88,6 @@ private data class GameCardTheme(
     val lipColor: Color,
     val badgeBg: Color,
     val badgeInk: Color,
-    val glyph: WordwayIconGlyph,
     val mascotPose: WordwayMascotPose,
 )
 
@@ -490,17 +489,18 @@ fun ProgressAndPlayScreen(
                             Box(
                                 modifier =
                                     Modifier
-                                        .size(54.dp)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(18.dp))
                                         .background(theme.badgeBg)
-                                        .border(1.5.dp, theme.badgeInk.copy(alpha = 0.25f), RoundedCornerShape(16.dp)),
+                                        .border(1.5.dp, theme.badgeInk.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                                        .padding(4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                WordwayIcon(
-                                    glyph = theme.glyph,
-                                    tint = theme.badgeInk,
-                                    modifier = Modifier.size(26.dp),
-                                    strokeWidth = 2.4.dp,
+                                WordwayMascotView(
+                                    pose = theme.mascotPose,
+                                    height = 56.dp,
+                                    animated = false,
+                                    showShadow = false,
                                 )
                             }
                             Column(
@@ -517,12 +517,6 @@ fun ProgressAndPlayScreen(
                                     color = WordwayColors.InkSecondary,
                                 )
                             }
-                            WordwayMascotView(
-                                pose = theme.mascotPose,
-                                height = 54.dp,
-                                animated = false,
-                                showShadow = false,
-                            )
                         }
 
                         val needsWhisperOfflineCta =
@@ -739,7 +733,7 @@ private fun MinigameArenaStage(
             )
         }
 
-        roundNotice?.let { notice -> WordwayNoticeBanner(text = notice) }
+        roundNotice?.let { notice -> WordwayInlineFeedback(text = notice) }
 
         if (question == null) {
             WordwayCard(
@@ -1341,7 +1335,7 @@ private fun SayTheWordArena(
 
         if (!isQuestionLocked) {
             feedbackNotice?.let { msg ->
-                WordwayNoticeBanner(text = msg, isError = feedbackIsError)
+                WordwayInlineFeedback(text = msg, isError = feedbackIsError)
             }
             if (asrUnavailable) {
                 WordwaySecondaryButton(
@@ -1766,7 +1760,6 @@ private fun gameCardTheme(kind: MinigameKind): GameCardTheme =
                 lipColor = WordwayColors.BrandTangerineLip,
                 badgeBg = WordwayColors.SurfaceElevated,
                 badgeInk = WordwayColors.ActionOrangePrimary,
-                glyph = WordwayIconGlyph.GAMEPAD,
                 mascotPose = WordwayMascotPose.ARCADE,
             )
         MinigameKind.MATCH_PHOTO_TERM ->
@@ -1776,7 +1769,6 @@ private fun gameCardTheme(kind: MinigameKind): GameCardTheme =
                 lipColor = WordwayColors.BlobPeach,
                 badgeBg = WordwayColors.SurfaceElevated,
                 badgeInk = WordwayColors.ActionOrangePrimary,
-                glyph = WordwayIconGlyph.PHOTO,
                 mascotPose = WordwayMascotPose.CARDS,
             )
         MinigameKind.LISTEN_AND_PICK ->
@@ -1786,7 +1778,6 @@ private fun gameCardTheme(kind: MinigameKind): GameCardTheme =
                 lipColor = WordwayColors.BlobSage,
                 badgeBg = WordwayColors.SurfaceElevated,
                 badgeInk = WordwayColors.ActionGreenPrimary,
-                glyph = WordwayIconGlyph.SPEAKER,
                 mascotPose = WordwayMascotPose.HEADPHONES,
             )
         MinigameKind.SAY_THE_WORD ->
@@ -1796,7 +1787,6 @@ private fun gameCardTheme(kind: MinigameKind): GameCardTheme =
                 lipColor = Color(0xFFD5E5FF),
                 badgeBg = WordwayColors.SurfaceElevated,
                 badgeInk = WordwayColors.AccentBlueInk,
-                glyph = WordwayIconGlyph.MIC,
                 mascotPose = WordwayMascotPose.MIC,
             )
         MinigameKind.MEMORY_FLIP ->
@@ -1806,7 +1796,6 @@ private fun gameCardTheme(kind: MinigameKind): GameCardTheme =
                 lipColor = WordwayColors.BlobButter,
                 badgeBg = WordwayColors.SurfaceElevated,
                 badgeInk = WordwayColors.ActionOrangeInk,
-                glyph = WordwayIconGlyph.LIBRARY,
                 mascotPose = WordwayMascotPose.THINKING,
             )
         MinigameKind.LETTER_SCRAMBLE ->
@@ -1816,7 +1805,6 @@ private fun gameCardTheme(kind: MinigameKind): GameCardTheme =
                 lipColor = Color(0xFFE0D7FF),
                 badgeBg = WordwayColors.SurfaceElevated,
                 badgeInk = WordwayColors.LavenderInk,
-                glyph = WordwayIconGlyph.EDIT,
                 mascotPose = WordwayMascotPose.BOOK,
             )
         MinigameKind.FILL_IN_THE_BLANK ->
@@ -1826,7 +1814,6 @@ private fun gameCardTheme(kind: MinigameKind): GameCardTheme =
                 lipColor = WordwayColors.BlobSage,
                 badgeBg = WordwayColors.SurfaceElevated,
                 badgeInk = WordwayColors.PamGoodInk,
-                glyph = WordwayIconGlyph.CHAT_BUBBLE,
                 mascotPose = WordwayMascotPose.EXPLORE,
             )
         MinigameKind.OBJECT_HUNT ->
@@ -1836,7 +1823,6 @@ private fun gameCardTheme(kind: MinigameKind): GameCardTheme =
                 lipColor = WordwayColors.BlobPeach,
                 badgeBg = WordwayColors.SurfaceElevated,
                 badgeInk = WordwayColors.ActionOrangePrimary,
-                glyph = WordwayIconGlyph.CAMERA,
                 mascotPose = WordwayMascotPose.CAMERA,
             )
     }

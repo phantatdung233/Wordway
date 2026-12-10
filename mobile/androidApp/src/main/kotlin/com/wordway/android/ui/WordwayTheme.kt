@@ -3,11 +3,19 @@ package com.wordway.android.ui
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,6 +45,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -50,11 +59,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -62,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,11 +82,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -88,21 +103,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.wordway.android.R
 import com.wordway.android.platform.AndroidBitmapLoader
 import com.wordway.shared.core.WordwayUiTextFormatters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
-import kotlin.math.roundToInt
 
 /**
  * 100% custom Tactile Crisp design system (zero Material 3 controls, zero blurry shadows).
@@ -1082,44 +1100,74 @@ fun WordwayBottomSheet(
     footer: (@Composable () -> Unit)? = null,
     body: @Composable ColumnScope.() -> Unit,
 ) {
-    var appeared by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val scrimAlpha = remember { Animatable(0f) }
+    val sheetTranslatePx = remember { Animatable(420f) }
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) { appeared = true }
+    var isClosing by remember { mutableStateOf(false) }
 
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(200),
-        label = "sheetScrim",
-    )
-    val enterOffsetDp by animateDpAsState(
-        targetValue = if (appeared) 0.dp else 180.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "sheetEnter",
-    )
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            launch { scrimAlpha.animateTo(1f, tween(durationMillis = 190, easing = FastOutSlowInEasing)) }
+            launch { sheetTranslatePx.animateTo(0f, tween(durationMillis = 240, easing = FastOutSlowInEasing)) }
+        }
+    }
+
+    val dismissSmoothly: () -> Unit = {
+        if (!isClosing) {
+            isClosing = true
+            scope.launch {
+                coroutineScope {
+                    launch { scrimAlpha.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing)) }
+                    launch {
+                        sheetTranslatePx.animateTo(
+                            420f,
+                            tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        )
+                    }
+                }
+                onDismissRequest()
+            }
+        }
+    }
+
     val animatedDragPx by animateFloatAsState(
         targetValue = dragOffsetPx,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "sheetDrag",
     )
     val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
 
     Dialog(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = dismissSmoothly,
         properties =
             DialogProperties(
                 usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false,
             ),
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            window.setDimAmount(0f)
+            window.setWindowAnimations(0)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            @Suppress("DEPRECATION")
+            run {
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            }
+        }
+        BackHandler(enabled = true, onBack = dismissSmoothly)
         Box(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF1F1610).copy(alpha = 0.48f * scrimAlpha))
+                    .background(Color(0xFF1F1610).copy(alpha = 0.48f * scrimAlpha.value))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onDismissRequest,
+                        onClick = dismissSmoothly,
                     ),
             contentAlignment = Alignment.BottomCenter,
         ) {
@@ -1129,9 +1177,9 @@ fun WordwayBottomSheet(
                         .fillMaxWidth()
                         .padding(top = 56.dp)
                         .imePadding()
-                        .offset(y = enterOffsetDp)
-                        .offset { IntOffset(0, animatedDragPx.roundToInt().coerceAtLeast(0)) }
-                        .clip(sheetShape)
+                        .graphicsLayer {
+                            translationY = (sheetTranslatePx.value + animatedDragPx).coerceAtLeast(0f)
+                        }.clip(sheetShape)
                         .background(WordwayColors.SurfaceElevated)
                         .border(1.5.dp, WordwayColors.BorderCrisp, sheetShape)
                         .clickable(
@@ -1154,7 +1202,7 @@ fun WordwayBottomSheet(
                                     },
                                 onDragStopped = { velocity ->
                                     if (dragOffsetPx > 140f || velocity > 900f) {
-                                        onDismissRequest()
+                                        dismissSmoothly()
                                     } else {
                                         dragOffsetPx = 0f
                                     }
@@ -1224,7 +1272,7 @@ fun WordwayBottomSheet(
                                 )
                             }
                         }
-                        WordwaySheetCloseButton(onClick = onDismissRequest)
+                        WordwaySheetCloseButton(onClick = dismissSmoothly)
                     }
                 }
 
@@ -1801,55 +1849,189 @@ fun WordwayPillTag(
     }
 }
 
+enum class WordwayToastKind {
+    INFO,
+    SUCCESS,
+    ERROR,
+}
+
+data class WordwayToastData(
+    val id: Long,
+    val message: String,
+    val kind: WordwayToastKind = WordwayToastKind.INFO,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
+)
+
+@Stable
+class WordwayToastController {
+    var current by mutableStateOf<WordwayToastData?>(null)
+        private set
+
+    private var nextId = 1L
+
+    fun show(
+        message: String,
+        kind: WordwayToastKind = WordwayToastKind.INFO,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+    ) {
+        val clean = message.trim()
+        if (clean.isEmpty()) return
+        current =
+            WordwayToastData(
+                id = nextId++,
+                message = clean,
+                kind = kind,
+                actionLabel = actionLabel,
+                onAction = onAction,
+            )
+    }
+
+    fun dismiss() {
+        current = null
+    }
+}
+
+val LocalWordwayToast = compositionLocalOf { WordwayToastController() }
+
 @Composable
-fun WordwayNoticeBanner(
+fun WordwayToastHost(
+    controller: WordwayToastController,
+    modifier: Modifier = Modifier,
+) {
+    val active = controller.current
+    var latestRendered by remember { mutableStateOf(active) }
+
+    LaunchedEffect(active?.id) {
+        val target = active ?: return@LaunchedEffect
+        latestRendered = target
+        val timeoutMs =
+            when {
+                target.actionLabel != null || target.kind == WordwayToastKind.ERROR -> 4200L
+                else -> 2600L
+            }
+        delay(timeoutMs)
+        if (controller.current?.id == target.id) {
+            controller.dismiss()
+        }
+    }
+
+    AnimatedVisibility(
+        visible = active != null,
+        enter = slideInVertically(tween(220)) { -it - 24 } + fadeIn(tween(180)),
+        exit = slideOutVertically(tween(180)) { -it - 24 } + fadeOut(tween(150)),
+        modifier = modifier,
+    ) {
+        val data = active ?: latestRendered
+        if (data != null) {
+            val dotColor =
+                when (data.kind) {
+                    WordwayToastKind.SUCCESS -> WordwayColors.ActionGreenPrimary
+                    WordwayToastKind.ERROR -> WordwayColors.DangerPrimary
+                    WordwayToastKind.INFO -> WordwayColors.BrandTangerine
+                }
+            val dotGlyph =
+                when (data.kind) {
+                    WordwayToastKind.SUCCESS -> WordwayIconGlyph.CHECK
+                    WordwayToastKind.ERROR -> WordwayIconGlyph.CLOSE
+                    WordwayToastKind.INFO -> WordwayIconGlyph.SPARKLE
+                }
+            val shape = RoundedCornerShape(22.dp)
+            Row(
+                modifier =
+                    Modifier
+                        .widthIn(max = 520.dp)
+                        .shadow(10.dp, shape)
+                        .clip(shape)
+                        .background(Color(0xFF231A14))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+                        .clickable { controller.dismiss() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(dotColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WordwayIcon(
+                        glyph = dotGlyph,
+                        tint = if (data.kind == WordwayToastKind.INFO) WordwayColors.InkPrimary else Color.White,
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 2.4.dp,
+                    )
+                }
+                WordwayText(
+                    text = data.message,
+                    style = WordwayDesign.typography.labelChip,
+                    color = WordwayColors.InkOnDark,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (data.actionLabel != null && data.onAction != null) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .heightIn(min = 32.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(WordwayColors.BrandTangerine)
+                                .clickable {
+                                    controller.dismiss()
+                                    data.onAction.invoke()
+                                }.padding(horizontal = 10.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        WordwayText(
+                            text = data.actionLabel,
+                            style = WordwayDesign.typography.labelNav,
+                            fontWeight = FontWeight.Bold,
+                            color = WordwayColors.InkPrimary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WordwayInlineFeedback(
     text: String,
     isError: Boolean = false,
     modifier: Modifier = Modifier,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
 ) {
-    val bg = if (isError) WordwayColors.DangerSoft else WordwayColors.ActionGreenSoft
-    val ink = if (isError) WordwayColors.DangerInk else WordwayColors.PamGoodInk
-    val shape = RoundedCornerShape(16.dp)
+    val bg = if (isError) WordwayColors.DangerSoft else WordwayColors.SurfaceTonal
+    val ink = if (isError) WordwayColors.DangerInk else WordwayColors.InkSecondary
+    val dotColor = if (isError) WordwayColors.DangerPrimary else WordwayColors.ActionOrangePrimary
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .clip(shape)
+                .clip(RoundedCornerShape(12.dp))
                 .background(bg)
-                .border(1.5.dp, ink.copy(alpha = 0.28f), shape)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+        )
         WordwayText(
             text = text,
             style = WordwayDesign.typography.bodySmall,
-            color = WordwayColors.InkPrimary,
+            color = ink,
             modifier = Modifier.weight(1f),
         )
-        if (actionLabel != null && onAction != null) {
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier =
-                    Modifier
-                        .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(WordwayColors.SurfaceElevated)
-                        .border(1.5.dp, ink.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                        .clickable(onClick = onAction)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                WordwayText(
-                    text = actionLabel,
-                    style = WordwayDesign.typography.labelChip,
-                    fontWeight = FontWeight.Bold,
-                    color = ink,
-                )
-            }
-        }
     }
 }
 
@@ -2176,7 +2358,7 @@ fun WordwayBottomNavBar(
                         animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
                         label = "cameraHeroOffset",
                     )
-                    val heroShape = RoundedCornerShape(20.dp)
+                    val heroShape = CircleShape
                     val heroLabelColor =
                         when {
                             isDarkSurface -> WordwayColors.BrandTangerine
@@ -2204,26 +2386,10 @@ fun WordwayBottomNavBar(
                         Box(
                             modifier =
                                 Modifier
-                                    .size(width = heroButtonSize + 6.dp, height = heroButtonSize + 3.dp)
+                                    .size(width = heroButtonSize, height = heroButtonSize + 3.dp)
                                     .scale(heroScale),
                             contentAlignment = Alignment.TopCenter,
                         ) {
-                            // Soft warm focal halo behind hero button
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(heroButtonSize + 6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.radialGradient(
-                                                colors =
-                                                    listOf(
-                                                        Color(0xFFEA580C).copy(alpha = if (selected) 0.36f else 0.22f),
-                                                        Color.Transparent,
-                                                    ),
-                                            ),
-                                        ),
-                            )
                             // Tactile 3D bottom lip
                             Box(
                                 modifier =
@@ -2233,7 +2399,7 @@ fun WordwayBottomNavBar(
                                         .clip(heroShape)
                                         .background(WordwayColors.ActionOrangeLip),
                             )
-                            // Elevated burnt-orange gradient face + crisp 2.5.dp surface-matched ring border
+                            // Circular shutter button face with crisp ring cutout + inner lens rim
                             Box(
                                 modifier =
                                     Modifier
@@ -2242,20 +2408,24 @@ fun WordwayBottomNavBar(
                                         .offset(y = pressOffset)
                                         .clip(heroShape)
                                         .background(
-                                            Brush.verticalGradient(
+                                            Brush.linearGradient(
                                                 colors =
                                                     listOf(
-                                                        WordwayColors.BrandTangerine,
+                                                        Color(0xFFFF8F36),
                                                         WordwayColors.ActionOrangePrimary,
                                                     ),
                                             ),
-                                        ).border(2.5.dp, ringBorderColor, heroShape),
+                                        ).border(2.5.dp, ringBorderColor, heroShape)
+                                        .padding(3.dp)
+                                        .border(
+                                            width = 1.dp,
+                                            color = Color.White.copy(alpha = if (selected) 0.42f else 0.24f),
+                                            shape = heroShape,
+                                        ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                WordwayIcon(
-                                    glyph = WordwayIconGlyph.CAMERA,
-                                    tint = Color.White,
-                                    strokeWidth = 2.4.dp,
+                                WordwayAiCameraIcon(
+                                    selected = selected,
                                     modifier = Modifier.size(heroIconSize),
                                 )
                             }

@@ -201,8 +201,12 @@ describe("Seam C: Production Auth Providers (Email OTP, Google JWKS, Apple JWKS)
     expect(delivered).toHaveLength(1);
     expect(delivered[0]?.from).toBe("auth@wordway.app");
     expect(delivered[0]?.to).toBe("hoa@wordway.app");
+    expect(delivered[0]?.subject).toContain("482910");
     expect(delivered[0]?.text).toContain("482910");
     expect(delivered[0]?.text).toContain("10");
+    expect(delivered[0]?.html).toContain("482910");
+    expect(delivered[0]?.html).toContain("10 phút");
+    expect(delivered[0]?.html).toContain("Wordway · Moments");
   });
 
   it("GoogleIdTokenVerifier verifies RS256 ID tokens against Google JWKS and enforces aud, iss, exp, email_verified, and kid rotation", async () => {
@@ -674,6 +678,7 @@ describe("Seam C: Production Auth Providers (Email OTP, Google JWKS, Apple JWKS)
 
     const plainCommands: string[] = [];
     const tlsCommands: string[] = [];
+    const capturedDataLines: string[] = [];
 
     const startTlsServer = net.createServer((rawSocket) => {
       rawSocket.on("error", () => {});
@@ -691,6 +696,8 @@ describe("Seam C: Production Auth Providers (Email OTP, Google JWKS, Apple JWKS)
               if (line === ".") {
                 inData = false;
                 sock.write("250 OK queued\r\n");
+              } else {
+                capturedDataLines.push(line);
               }
             } else {
               if (isTls) {
@@ -802,6 +809,21 @@ describe("Seam C: Production Auth Providers (Email OTP, Google JWKS, Apple JWKS)
       expect(plainCommands.join("\n")).not.toContain("AUTH");
       expect(tlsCommands[0]).toBe("EHLO wordway.app");
       expect(tlsCommands[1]).toBe("AUTH LOGIN");
+      const rawMimePayload = capturedDataLines.join("\r\n");
+      expect(rawMimePayload).toContain("Subject: =?UTF-8?B?");
+      expect(rawMimePayload).toContain("Content-Type: multipart/alternative; boundary=");
+      expect(rawMimePayload).toContain('Content-Type: text/plain; charset="utf-8"');
+      expect(rawMimePayload).toContain('Content-Type: text/html; charset="utf-8"');
+      const htmlBase64Match = rawMimePayload.match(
+        /Content-Type: text\/html; charset="utf-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]+?)\r\n\r\n--wordway_otp_/,
+      );
+      expect(htmlBase64Match).not.toBeNull();
+      const decodedHtml = Buffer.from(
+        (htmlBase64Match?.[1] ?? "").replace(/\r\n/g, ""),
+        "base64",
+      ).toString("utf8");
+      expect(decodedHtml).toContain("123456");
+      expect(decodedHtml).toContain("Wordway · Moments");
 
       // 2. Server rejecting STARTTLS causes rejection BEFORE sending AUTH LOGIN / password
       const strictSender = new SmtpEmailOtpSender({

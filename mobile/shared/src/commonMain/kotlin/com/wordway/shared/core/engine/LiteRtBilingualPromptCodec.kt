@@ -88,7 +88,7 @@ object LiteRtBilingualPromptCodec {
         lines.add("Example:")
         lines.addAll(fewShotExampleLines(req.targetLanguage, nativeTag))
         lines.add(
-            "Rules: Identify the main object/text directly. Never repeat the question. Emit CEFR A1..C2 in CARD. If unreadable, output LOW_CONFIDENCE: true and $nativeTag: <short apology> without OBJ/CARD. For multi-item photos, you may add CARD2: <term> | <sense> | <phonetic> | <pos> | <topic> | <CEFR> | <$targetIso example> | <$nativeIso translation>.",
+            "Rules: Identify the main object/text directly. Never repeat the question. Emit CEFR A1..C2 in CARD. If unreadable, output LOW_CONFIDENCE: true and $nativeTag: <short apology> without OBJ/CARD. Return strictly at most ONE single most accurate word (1 OBJ + 1 CARD only; never emit CARD2 or multiple words).",
         )
 
         val effectivePhotoUri = input.effectivePhotoUri?.trim()
@@ -447,7 +447,19 @@ object LiteRtBilingualPromptCodec {
 
             validated.add(candidate)
         }
-        return validated
+        return selectSinglePrimaryCandidate(validated)
+    }
+
+    internal fun selectSinglePrimaryCandidate(items: List<CardCandidate>): List<CardCandidate> {
+        if (items.size <= 1) return items
+        val best =
+            items
+                .withIndex()
+                .maxWithOrNull(
+                    compareBy<IndexedValue<CardCandidate>> { it.value.confidence ?: -1.0 }
+                        .thenBy { -it.index },
+                )?.value
+        return listOfNotNull(best)
     }
 
     private fun buildPlainTextFallback(
@@ -1407,5 +1419,7 @@ class LiteRtIncrementalStreamParser internal constructor(
     }
 
     private fun dedupeCandidates(items: List<CardCandidate>): List<CardCandidate> =
-        items.distinctBy { "${it.canonicalTerm}::${it.sense.lowercase()}" }
+        LiteRtBilingualPromptCodec.selectSinglePrimaryCandidate(
+            items.distinctBy { "${it.canonicalTerm}::${it.sense.lowercase()}" },
+        )
 }

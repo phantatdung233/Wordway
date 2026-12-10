@@ -19,6 +19,13 @@ import java.io.File
 internal class ZipformerOnnxAsrPipeline(
     private val sessionCache: OnnxSessionCache,
 ) {
+    private data class ZipformerFiles(
+        val encoder: File,
+        val decoder: File,
+        val joiner: File,
+        val tokens: File,
+    )
+
     private val tokenTableLock = Any()
     private val cachedTokenTables = mutableMapOf<String, Map<Int, String>>()
 
@@ -28,12 +35,10 @@ internal class ZipformerOnnxAsrPipeline(
         }
     }
 
-    fun transcribe(
+    private fun resolveFiles(
         packDirectory: File,
         resolvedFiles: ResolvedOnnxModelFiles,
-        pcmSamples: FloatArray,
-        isCancelled: () -> Boolean = { false },
-    ): String {
+    ): ZipformerFiles {
         val encoderFile =
             findOnnxModelFile(packDirectory, resolvedFiles.manifest, "encoder")
                 ?: throw OnnxSpeechFallbackException("Zipformer thiếu tệp encoder ONNX")
@@ -47,8 +52,38 @@ internal class ZipformerOnnxAsrPipeline(
             resolvedFiles.tokensFile
                 ?: File(packDirectory, "tokens.txt").takeIf { it.isFile && it.length() > 0L }
                 ?: throw OnnxSpeechFallbackException("Zipformer thiếu tệp tokens.txt")
+        return ZipformerFiles(
+            encoder = encoderFile,
+            decoder = decoderFile,
+            joiner = joinerFile,
+            tokens = tokensFile,
+        )
+    }
 
-        val tokenTable = loadOrGetTokenTable(tokensFile)
+    /**
+     * Eagerly loads Zipformer-vi SentencePiece tokens and warms encoder/decoder/joiner ONNX
+     * sessions into cache so first voice capture transcribes immediately.
+     */
+    fun warmUpSessions(
+        packDirectory: File,
+        resolvedFiles: ResolvedOnnxModelFiles,
+    ) {
+        val files = resolveFiles(packDirectory, resolvedFiles)
+        loadOrGetTokenTable(files.tokens)
+        sessionCache.getOrLoad(files.encoder)
+        sessionCache.getOrLoad(files.decoder)
+        sessionCache.getOrLoad(files.joiner)
+    }
+
+    fun transcribe(
+        packDirectory: File,
+        resolvedFiles: ResolvedOnnxModelFiles,
+        pcmSamples: FloatArray,
+        isCancelled: () -> Boolean = { false },
+    ): String {
+        val files = resolveFiles(packDirectory, resolvedFiles)
+
+        val tokenTable = loadOrGetTokenTable(files.tokens)
         if (tokenTable.isEmpty()) {
             throw OnnxSpeechFallbackException("Zipformer tokens.txt rỗng")
         }
@@ -56,9 +91,9 @@ internal class ZipformerOnnxAsrPipeline(
         val fbank = OnnxAudioFeatureExtractor.extractKaldiFbank(pcmSamples)
         val numFrames = fbank.shape[1]
 
-        val encoder = sessionCache.getOrLoad(encoderFile)
-        val decoder = sessionCache.getOrLoad(decoderFile)
-        val joiner = sessionCache.getOrLoad(joinerFile)
+        val encoder = sessionCache.getOrLoad(files.encoder)
+        val decoder = sessionCache.getOrLoad(files.decoder)
+        val joiner = sessionCache.getOrLoad(files.joiner)
 
         val encInputNames = encoder.inputNames.toList()
         if (encInputNames.isEmpty()) {

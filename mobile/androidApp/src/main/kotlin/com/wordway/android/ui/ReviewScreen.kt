@@ -317,9 +317,30 @@ fun ReviewScreen(
         } else if (currentCard == null) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WordwayGhostButton(
+                            text = "Bộ thẻ",
+                            icon = WordwayIconGlyph.BACK,
+                            onClick = onExitReviewSession,
+                        )
+                        WordwayPillTag(
+                            text = "Chuỗi ${learnerState.streakCount} ngày",
+                            icon = WordwayIconGlyph.STAR,
+                            background = WordwayColors.ActionGreenSoft,
+                            contentColor = WordwayColors.PamGoodInk,
+                            borderColor = null,
+                            tabularNums = true,
+                        )
+                    }
+                }
                 if (reviewedInSession > 0) {
                     item {
                         WordwayProgressBar(
@@ -845,7 +866,7 @@ fun ReviewScreen(
                                 )
                             }
 
-                            pronunciationNotice?.let { notice -> WordwayNoticeBanner(text = notice) }
+                            pronunciationNotice?.let { notice -> WordwayInlineFeedback(text = notice) }
                         }
                     }
                 }

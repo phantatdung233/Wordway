@@ -1430,7 +1430,7 @@ REQUIRED_SETTINGS_SECTION_HEADINGS = (
     "Học tập",
     "Âm thanh & Trải nghiệm",
     "AI & Gói ngoại tuyến",
-    "Moments & Quyền riêng tư",
+    "Quyền riêng tư",
     "Thông tin & Pháp lý",
 )
 REQUIRED_SETTINGS_PARITY_TOKENS = (
@@ -1823,6 +1823,7 @@ SILENT_THROW_CATCH_RE = re.compile(r"catch\s*\(\s*_\s*:\s*Throwable\s*\)")
 
 SPEECH_SETTINGS_HEADING = "Giọng nói ngoại tuyến"
 ONBOARDING_SPEECH_HEADING = "Giọng nói ngoại tuyến"
+ANDROID_AI_MODEL_HEADINGS = ("Trợ lý AI", "Giọng đọc (TTS)", "Nhận diện giọng nói (ASR)")
 
 
 def _verify_zero_mobile_espeak(repo_root: Path, errors: list[str]) -> None:
@@ -2070,11 +2071,11 @@ def _verify_speech_packs_settings_ui_parity(repo_root: Path, errors: list[str]) 
             errors.append(
                 "PacksAndSettingsScreen.kt must render modelPacksState.speechPackItems (ADR-0010)"
             )
-        if SPEECH_SETTINGS_HEADING not in android_text:
-            errors.append(
-                f"PacksAndSettingsScreen.kt missing offline speech packs heading: "
-                f"{SPEECH_SETTINGS_HEADING}"
-            )
+        for heading in ANDROID_AI_MODEL_HEADINGS:
+            if heading not in android_text:
+                errors.append(
+                    f"PacksAndSettingsScreen.kt missing AI model category heading: {heading}"
+                )
         if '"Nghe thử"' not in android_text:
             errors.append(
                 'PacksAndSettingsScreen.kt missing Settings TTS test action: "Nghe thử" (ADR-0013)'
@@ -2089,11 +2090,13 @@ def _verify_speech_packs_settings_ui_parity(repo_root: Path, errors: list[str]) 
             "Missing Android Onboarding screen for speech packs check: "
             "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/OnboardingFlowScreen.kt"
         )
-    elif ONBOARDING_SPEECH_HEADING not in onboarding_kt.read_text(encoding="utf-8"):
-        errors.append(
-            f"OnboardingFlowScreen.kt missing Onboarding speech heading: "
-            f"{ONBOARDING_SPEECH_HEADING} (ADR-0015)"
-        )
+    else:
+        onboarding_text = onboarding_kt.read_text(encoding="utf-8")
+        for heading in ANDROID_AI_MODEL_HEADINGS:
+            if heading not in onboarding_text:
+                errors.append(
+                    f"OnboardingFlowScreen.kt missing AI model category heading: {heading}"
+                )
 
     tabs_swift = repo_root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
     if not tabs_swift.is_file():

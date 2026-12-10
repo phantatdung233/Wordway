@@ -497,6 +497,17 @@ internal class Supertonic3OnnxTtsPipeline(
         }
     }
 
+    /**
+     * Eagerly loads Supertonic 3 metadata and warms all 4 ONNX Runtime sessions into cache.
+     */
+    fun warmUpSessions(packDirectory: File) {
+        val assets = loadOrGetAssets(packDirectory)
+        sessionCache.getOrLoad(assets.durationPredictorFile)
+        sessionCache.getOrLoad(assets.textEncoderFile)
+        sessionCache.getOrLoad(assets.vectorEstimatorFile)
+        sessionCache.getOrLoad(assets.vocoderFile)
+    }
+
     fun synthesize(
         packDirectory: File,
         text: String,
@@ -721,24 +732,28 @@ internal class Supertonic3OnnxTtsPipeline(
 
     companion object {
         const val SHORT_TERM_MAX_CHARS = 25
-        const val SHORT_TERM_DIFFUSION_STEPS = 3
-        const val DEFAULT_TOTAL_STEPS = 5
+        const val SHORT_TERM_DIFFUSION_STEPS = 8
+        const val DEFAULT_TOTAL_STEPS = 6
         const val DEFAULT_CHUNK_SILENCE_SEC = 0.3f
         private const val MAX_CHUNK_DURATION_SEC = 30.0f
 
         /**
-         * Adaptive diffusion step count (`ADR-0014`): uses 3 denoising steps for short single
-         * words/phrases (`<= 25` chars) to cut vector_estimator latency ~40%, and 5 steps for
-         * longer example sentences.
+         * Adaptive flow-matching step count (`ADR-0014`): uses 8 denoising steps for short single
+         * words/phrases (`<= 25` chars) to eliminate residual Gaussian noise on isolated short
+         * utterances while keeping full sentences at 6 steps, respecting explicit custom step
+         * overrides (`defaultSteps != DEFAULT_TOTAL_STEPS`).
          */
         fun resolveDiffusionSteps(
             text: String,
             defaultSteps: Int = DEFAULT_TOTAL_STEPS,
         ): Int {
             val safeDefault = defaultSteps.coerceAtLeast(1)
+            if (safeDefault != DEFAULT_TOTAL_STEPS) {
+                return safeDefault
+            }
             val trimmed = text.trim()
             return if (trimmed.length <= SHORT_TERM_MAX_CHARS) {
-                minOf(SHORT_TERM_DIFFUSION_STEPS, safeDefault)
+                SHORT_TERM_DIFFUSION_STEPS
             } else {
                 safeDefault
             }

@@ -271,14 +271,9 @@ class LiteRtBilingualPromptCodecTest {
         assertEquals(listOf(0, 1), parsed.response.segments.map { it.seq })
         assertEquals(listOf(LanguageCode.VI, LanguageCode.EN), parsed.response.segments.map { it.lang })
 
-        assertEquals(3, parsed.cardCandidates.size)
-        val c0 = parsed.cardCandidates[0]
-        assertEquals("ceramic mug", c0.canonicalTerm)
-        assertEquals(PartOfSpeech.NOUN, c0.partOfSpeech)
-        assertEquals(Difficulty.B1, c0.difficulty)
-        assertEquals(0.0, c0.confidence)
-
-        val c1 = parsed.cardCandidates[1]
+        // Enforces strictly 1 single primary card candidate (highest confidence among valid items)
+        assertEquals(1, parsed.cardCandidates.size)
+        val c1 = parsed.cardCandidates.single()
         assertEquals("cozy", c1.canonicalTerm)
         assertEquals(PartOfSpeech.ADJECTIVE, c1.partOfSpeech)
         assertEquals(Difficulty.A2, c1.difficulty)
@@ -288,7 +283,58 @@ class LiteRtBilingualPromptCodecTest {
         assertTrue(c1.example.native.isNotBlank())
         assertTrue(c1.topic.isNotBlank())
 
-        val c2 = parsed.cardCandidates[2]
+        // Verify individual quirk normalization for negative confidence, canonical term & unknown POS
+        val singleMugParsed =
+            LiteRtBilingualPromptCodec.parseAskOutput(
+                """
+                {
+                  "segments": [{"lang": "vi", "text": "Cốc gốm"}],
+                  "card_candidates": [
+                    {
+                      "term": "The Ceramic Mug",
+                      "part_of_speech": "NOUN",
+                      "sense": "cốc gốm có quai",
+                      "phonetic": "/səˈræmɪk mʌɡ/",
+                      "example": {
+                        "target": "This ceramic mug keeps tea warm.",
+                        "native": "Chiếc cốc gốm này giữ trà nóng."
+                      },
+                      "topic": "Dining",
+                      "difficulty": "b1",
+                      "confidence": -0.25
+                    }
+                  ]
+                }
+                """.trimIndent(),
+                enReq,
+                "gemma-4-e2b-it",
+            )
+        val c0 = singleMugParsed.cardCandidates.single()
+        assertEquals("ceramic mug", c0.canonicalTerm)
+        assertEquals(PartOfSpeech.NOUN, c0.partOfSpeech)
+        assertEquals(Difficulty.B1, c0.difficulty)
+        assertEquals(0.0, c0.confidence)
+
+        val singleOtherParsed =
+            LiteRtBilingualPromptCodec.parseAskOutput(
+                """
+                {
+                  "segments": [{"lang": "vi", "text": "Ăn nhẹ"}],
+                  "card_candidates": [
+                    {
+                      "term": "grab a bite",
+                      "part_of_speech": "unknown_tag",
+                      "sense": "ăn nhẹ nhanh",
+                      "phonetic": "",
+                      "topic": ""
+                    }
+                  ]
+                }
+                """.trimIndent(),
+                enReq,
+                "gemma-4-e2b-it",
+            )
+        val c2 = singleOtherParsed.cardCandidates.single()
         assertEquals(PartOfSpeech.OTHER, c2.partOfSpeech)
         assertTrue(c2.phonetic.isNotBlank())
         assertTrue(c2.topic.isNotBlank())
@@ -703,22 +749,18 @@ class LiteRtBilingualPromptCodecTest {
         assertEquals(1, immediateCards.size)
         assertEquals(listOf("ceramic mug"), immediateCards.single().candidates.map { it.canonicalTerm })
 
-        // Stage 3: finish() emits contract-validated ResponseCompleted + updated 2 CardCandidates (CARD2 appended)!
+        // Stage 3: finish() emits contract-validated ResponseCompleted without re-emitting CARD2 (strictly 1 card)!
         val tail = parser.finish()
-        val completed = assertIs<EngineAskEvent.ResponseCompleted>(tail[0])
+        assertEquals(1, tail.size)
+        val completed = assertIs<EngineAskEvent.ResponseCompleted>(tail.single())
         assertEquals("Bạn muốn học thêm từ về đồ bếp không?", completed.response.followUpSuggestion)
         assertEquals(
             completed.response,
             ContractCodec.decodeResponse(ContractCodec.encodeResponse(completed.response)),
         )
-
-        val cardsEvent = assertIs<EngineAskEvent.CardCandidatesReady>(tail[1])
-        assertEquals(2, cardsEvent.candidates.size)
-        assertEquals("ceramic mug", cardsEvent.candidates[0].canonicalTerm)
-        assertEquals("saucer", cardsEvent.candidates[1].canonicalTerm)
-        cardsEvent.candidates.forEach { cand ->
-            assertEquals(cand, ContractCodec.decodeCardCandidate(ContractCodec.encodeCardCandidate(cand)))
-        }
+        val primaryCand = immediateCards.single().candidates.single()
+        assertEquals("ceramic mug", primaryCand.canonicalTerm)
+        assertEquals(primaryCand, ContractCodec.decodeCardCandidate(ContractCodec.encodeCardCandidate(primaryCand)))
     }
 
     @Test

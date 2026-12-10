@@ -432,6 +432,7 @@ def test_gemini_backend_ask_sends_inline_media_and_response_schema() -> None:
     assert resp_schema["properties"]["response"]["properties"]["segments"]["items"]["properties"][
         "lang"
     ]["enum"] == list(get_args(LanguageCode))
+    assert resp_schema["properties"]["card_candidates"]["maxItems"] == 1
     cand_props = resp_schema["properties"]["card_candidates"]["items"]["properties"]
     assert cand_props["part_of_speech"]["enum"] == list(get_args(PartOfSpeech))
     assert cand_props["difficulty"]["enum"] == list(get_args(Difficulty))
@@ -1464,3 +1465,62 @@ def test_ask_normalizer_rejects_unknown_difficulty_tokens(bad_token: str) -> Non
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.code == "INFERENCE_CONTRACT_VIOLATION"
+
+
+def test_ask_normalizer_caps_multi_candidate_payload_to_single_best_word() -> None:
+    model_json = {
+        "response": {
+            "confidence": 0.92,
+            "is_low_confidence": False,
+            "segments": [{"seq": 0, "lang": "vi", "text": "Từ chính xác nhất là"}],
+        },
+        "card_candidates": [
+            {
+                "term": "saucer",
+                "canonical_term": "saucer",
+                "part_of_speech": "noun",
+                "sense": "đĩa lót tách",
+                "phonetic": "/ˈsɔː.sər/",
+                "example": {"target": "A saucer.", "native": "Một chiếc đĩa lót."},
+                "topic": "Dining",
+                "difficulty": "A2",
+                "confidence": 0.72,
+            },
+            {
+                "term": "coffee cup",
+                "canonical_term": "coffee cup",
+                "part_of_speech": "noun",
+                "sense": "tách cà phê",
+                "phonetic": "/ˈkɒf.i kʌp/",
+                "example": {"target": "A coffee cup.", "native": "Một tách cà phê."},
+                "topic": "Dining",
+                "difficulty": "A1",
+                "confidence": 0.96,
+            },
+        ],
+    }
+    backend = OpenAICompatibleBackend(
+        backend_kind="vllm",
+        base_url="http://vllm.internal:8000",
+        max_repair_attempts=0,
+        transport=httpx.MockTransport(
+            lambda _r: httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": json.dumps(model_json)}}]},
+            )
+        ),
+    )
+    try:
+        out = backend.infer_ask(
+            InferAskRequest(ask_id="ask-cap-single", target_language="en", level="A1"),
+            photo_buf=None,
+            audio_buf=None,
+        )
+    finally:
+        backend.close()
+
+    assert len(out.card_candidate_payloads) == 1
+    assert out.card_candidate_payloads[0]["term"] == "coffee cup"
+    assert out.validated_candidates is not None
+    assert len(out.validated_candidates) == 1
+    assert out.validated_candidates[0].canonical_term == "coffee cup"

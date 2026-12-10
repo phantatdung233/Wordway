@@ -110,7 +110,7 @@ class WordwaySpec117CoreTest {
             assertEquals(1, finishEvents.size, "finish() must NOT emit duplicate CardCandidatesReady")
             assertIs<EngineAskEvent.ResponseCompleted>(finishEvents.single())
 
-            // 3. Multi-card (CARD + CARD2) emits CARD immediately and updated list on finish()
+            // 3. Secondary CARD2 is ignored so strictly 1 primary card emits immediately without duplicate on finish()
             val multiParser = LiteRtBilingualPromptCodec.createStreamParser(sampleAskRequest(askId = "ask-117-multi"))
             val multiBeforeFinish =
                 multiParser.pushChunk(
@@ -123,9 +123,8 @@ class WordwaySpec117CoreTest {
             val earlySingle = multiBeforeFinish.filterIsInstance<EngineAskEvent.CardCandidatesReady>().single()
             assertEquals(listOf("latte"), earlySingle.candidates.map { it.canonicalTerm })
             val multiFinish = multiParser.finish()
-            assertIs<EngineAskEvent.ResponseCompleted>(multiFinish[0])
-            val updatedCards = assertIs<EngineAskEvent.CardCandidatesReady>(multiFinish[1])
-            assertEquals(listOf("latte", "croissant"), updatedCards.candidates.map { it.canonicalTerm })
+            assertEquals(1, multiFinish.size)
+            assertIs<EngineAskEvent.ResponseCompleted>(multiFinish.single())
 
             // 4. End-to-end through AskSession: transitions Thinking -> Answered(isStillStreaming = true) before finish
             val cardEmitted = CompletableDeferred<Unit>()

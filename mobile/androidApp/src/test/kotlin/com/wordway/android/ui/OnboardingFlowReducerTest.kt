@@ -7,6 +7,8 @@ import com.wordway.shared.core.Persona
 import com.wordway.shared.core.TargetLanguage
 import com.wordway.shared.core.WordwayCore
 import com.wordway.shared.core.packs.ModelPackCatalog
+import com.wordway.shared.core.packs.ModelPackRole
+import com.wordway.shared.core.packs.PackStage
 import com.wordway.shared.core.speech.SoundCue
 import com.wordway.shared.core.speech.SoundEffectsPort
 import com.wordway.shared.db.WordwayDatabase
@@ -65,7 +67,7 @@ class OnboardingFlowReducerTest {
         assertFalse(state.canGoBack)
         assertFalse(state.isFinalStep)
         assertEquals(1, state.stepNumber)
-        assertEquals(8, state.totalSteps)
+        assertEquals(7, state.totalSteps)
 
         // Going back from step 1 stays on step 1
         assertEquals(OnboardingStep.WELCOME, OnboardingFlowReducer.previousStep(state).currentStep)
@@ -76,7 +78,6 @@ class OnboardingFlowReducerTest {
                 OnboardingStep.LANGUAGE,
                 OnboardingStep.LEVEL,
                 OnboardingStep.PERSONA,
-                OnboardingStep.DAILY_GOAL,
                 OnboardingStep.PERMISSIONS,
                 OnboardingStep.AI_SETUP,
                 OnboardingStep.ACCOUNT_CHOICE,
@@ -104,7 +105,7 @@ class OnboardingFlowReducerTest {
         assertEquals(OnboardingStep.AI_SETUP, state.currentStep)
         assertFalse(state.isFinalStep)
 
-        // 2. With enableMoments = false -> 7 steps ending on AI_SETUP (skips ACCOUNT_CHOICE)
+        // 2. With enableMoments = false -> 6 steps ending on AI_SETUP (skips ACCOUNT_CHOICE)
         var offlineOnlyState = OnboardingDraftState(enableMoments = false)
         val expectedOfflineOrder =
             listOf(
@@ -112,11 +113,10 @@ class OnboardingFlowReducerTest {
                 OnboardingStep.LANGUAGE,
                 OnboardingStep.LEVEL,
                 OnboardingStep.PERSONA,
-                OnboardingStep.DAILY_GOAL,
                 OnboardingStep.PERMISSIONS,
                 OnboardingStep.AI_SETUP,
             )
-        assertEquals(7, offlineOnlyState.totalSteps)
+        assertEquals(6, offlineOnlyState.totalSteps)
         expectedOfflineOrder.forEachIndexed { idx, expected ->
             assertEquals(expected, offlineOnlyState.currentStep)
             assertEquals(idx + 1, offlineOnlyState.stepNumber)
@@ -130,29 +130,22 @@ class OnboardingFlowReducerTest {
     }
 
     @Test
-    fun updatesSelectionsAndRejectsInvalidDailyGoalMinutes() {
+    fun updatesLanguageLevelPersonaAndPermissions() {
         var state = OnboardingDraftState()
         assertEquals(TargetLanguage.EN, state.selectedLanguage)
         assertEquals(Level.A1, state.selectedLevel)
         assertEquals(Persona.BUDDY, state.selectedPersona)
-        assertEquals(10, state.dailyGoalMinutes)
 
         state = OnboardingFlowReducer.selectLanguage(state, TargetLanguage.JA)
         state = OnboardingFlowReducer.selectLevel(state, Level.B1)
         state = OnboardingFlowReducer.selectPersona(state, Persona.COACH)
-        state = OnboardingFlowReducer.selectDailyGoal(state, 15)
         state = OnboardingFlowReducer.updatePermissions(state, cameraGranted = true, micGranted = false)
 
         assertEquals(TargetLanguage.JA, state.selectedLanguage)
         assertEquals(Level.B1, state.selectedLevel)
         assertEquals(Persona.COACH, state.selectedPersona)
-        assertEquals(15, state.dailyGoalMinutes)
         assertTrue(state.cameraPermissionGranted)
         assertFalse(state.micPermissionGranted)
-
-        // Invalid daily goal minutes are ignored safely
-        val unchanged = OnboardingFlowReducer.selectDailyGoal(state, 7)
-        assertEquals(15, unchanged.dailyGoalMinutes)
     }
 
     @Test
@@ -170,7 +163,6 @@ class OnboardingFlowReducerTest {
             draft = OnboardingFlowReducer.selectLanguage(draft, TargetLanguage.KO)
             draft = OnboardingFlowReducer.selectLevel(draft, Level.B2)
             draft = OnboardingFlowReducer.selectPersona(draft, Persona.TRAVELER)
-            draft = OnboardingFlowReducer.selectDailyGoal(draft, 20)
 
             val outcome = OnboardingFlowReducer.complete(core = core, draft = draft)
             val completed = assertIs<OnboardingCompletionOutcome.Completed>(outcome)
@@ -179,7 +171,6 @@ class OnboardingFlowReducerTest {
             assertEquals(TargetLanguage.KO, completed.track.targetLanguage)
             assertEquals(Level.B2, completed.track.level)
             assertEquals(Persona.TRAVELER, completed.learner.persona)
-            assertEquals(20, completed.learner.dailyGoalMinutes)
 
             // Verify persisted in LearnerSlice
             val slice = core.learner.state.value
@@ -210,12 +201,11 @@ class OnboardingFlowReducerTest {
             assertEquals(OnboardingStep.WELCOME, step1Draft.currentStep)
             assertFalse(core.learner.state.value.learner.onboardingCompleted)
 
-            // 2. Step 8 (ACCOUNT_CHOICE): customize draft, open auth, press Back -> exact step & draft preserved!
+            // 2. Final step (ACCOUNT_CHOICE): customize draft, open auth, press Back -> exact step & draft preserved!
             var draft = OnboardingDraftState(enableMoments = true)
             draft = OnboardingFlowReducer.selectLanguage(draft, TargetLanguage.JA)
             draft = OnboardingFlowReducer.selectLevel(draft, Level.B2)
             draft = OnboardingFlowReducer.selectPersona(draft, Persona.COACH)
-            draft = OnboardingFlowReducer.selectDailyGoal(draft, 15)
             while (draft.currentStep != OnboardingStep.ACCOUNT_CHOICE) {
                 draft = OnboardingFlowReducer.nextStep(draft)
             }
@@ -225,7 +215,7 @@ class OnboardingFlowReducerTest {
             assertTrue(draft.showPreOnboardingAuth)
             assertFalse(
                 core.learner.state.value.learner.onboardingCompleted,
-                "Opening Moments auth from Step 8 must NOT call completeOnboarding before auth succeeds",
+                "Opening Moments auth from ACCOUNT_CHOICE must NOT call completeOnboarding before auth succeeds",
             )
 
             draft = OnboardingFlowReducer.dismissPreOnboardingAuth(draft)
@@ -234,7 +224,6 @@ class OnboardingFlowReducerTest {
             assertEquals(TargetLanguage.JA, draft.selectedLanguage)
             assertEquals(Level.B2, draft.selectedLevel)
             assertEquals(Persona.COACH, draft.selectedPersona)
-            assertEquals(15, draft.dailyGoalMinutes)
             assertFalse(core.learner.state.value.learner.onboardingCompleted)
 
             // 3. When auth actually succeeds, completeAfterPreOnboardingAuth commits the preserved draft!
@@ -245,7 +234,6 @@ class OnboardingFlowReducerTest {
             assertEquals(TargetLanguage.JA, completed.track.targetLanguage)
             assertEquals(Level.B2, completed.track.level)
             assertEquals(Persona.COACH, completed.learner.persona)
-            assertEquals(15, completed.learner.dailyGoalMinutes)
 
             // 4. With enableMoments = false, openPreOnboardingAuth is safely ignored
             val disabledDraft = OnboardingFlowReducer.openPreOnboardingAuth(OnboardingDraftState(enableMoments = false))
@@ -283,6 +271,67 @@ class OnboardingFlowReducerTest {
             listOf(TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.FR, TargetLanguage.ZH).forEach { target ->
                 assertEquals(null, core.modelPacks.optionalOnboardingAsrPackId(target))
             }
+        }
+    }
+
+    @Test
+    fun evaluateSpeechRequirementBlocksUntilOneTtsAndOneAsrAreInstalled() {
+        withFreshCore { core ->
+            val allSpeech = core.modelPacks.state.value.speechPackItems
+            val tts = allSpeech.filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
+            val asr = allSpeech.filter { it.descriptor.packRole == ModelPackRole.SPEECH_ASR }
+
+            val initial = OnboardingFlowReducer.evaluateSpeechRequirement(tts, asr)
+            assertFalse(initial.isSatisfied)
+            assertFalse(initial.hasInstalledTts)
+            assertFalse(initial.hasInstalledAsr)
+            assertEquals(2, initial.pendingDownloadPackIds.size)
+
+            val onlyTtsInstalled =
+                tts.map { item ->
+                    item.copy(stage = PackStage.Installed(totalBytes = item.totalBytes, isActiveCore = false))
+                }
+            val missingAsr = OnboardingFlowReducer.evaluateSpeechRequirement(onlyTtsInstalled, asr)
+            assertFalse(missingAsr.isSatisfied)
+            assertTrue(missingAsr.hasInstalledTts)
+            assertFalse(missingAsr.hasInstalledAsr)
+            assertEquals(listOf(asr.first().descriptor.id), missingAsr.pendingDownloadPackIds)
+
+            val downloadingAsr =
+                asr.mapIndexed { idx, item ->
+                    if (idx == 0) {
+                        item.copy(
+                            stage =
+                                PackStage.Downloading(
+                                    downloadedBytes = 1024L,
+                                    totalBytes = item.totalBytes,
+                                    speedBytesPerSec = 512L,
+                                    etaSeconds = 5L,
+                                ),
+                        )
+                    } else {
+                        item
+                    }
+                }
+            val whileDownloading =
+                OnboardingFlowReducer.evaluateSpeechRequirement(onlyTtsInstalled, downloadingAsr)
+            assertFalse(whileDownloading.isSatisfied)
+            assertTrue(whileDownloading.isDownloadingAsr)
+            assertTrue(whileDownloading.pendingDownloadPackIds.isEmpty())
+
+            val oneAsrInstalled =
+                asr.mapIndexed { idx, item ->
+                    if (idx == 0) {
+                        item.copy(stage = PackStage.Installed(totalBytes = item.totalBytes, isActiveCore = false))
+                    } else {
+                        item
+                    }
+                }
+            val satisfied = OnboardingFlowReducer.evaluateSpeechRequirement(onlyTtsInstalled, oneAsrInstalled)
+            assertTrue(satisfied.isSatisfied)
+            assertTrue(satisfied.hasInstalledTts)
+            assertTrue(satisfied.hasInstalledAsr)
+            assertTrue(satisfied.pendingDownloadPackIds.isEmpty())
         }
     }
 }

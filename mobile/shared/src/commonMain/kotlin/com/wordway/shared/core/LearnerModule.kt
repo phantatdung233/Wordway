@@ -217,21 +217,12 @@ class LearnerModule internal constructor(
         persistSettings(
             autoSave = enabled,
             batterySaver = _state.value.learner.batterySaver,
-            handsFree = _state.value.learner.handsFree,
         )
 
     fun setBatterySaver(enabled: Boolean): Learner =
         persistSettings(
             autoSave = _state.value.learner.autoSave,
             batterySaver = enabled,
-            handsFree = _state.value.learner.handsFree,
-        )
-
-    fun setHandsFree(enabled: Boolean): Learner =
-        persistSettings(
-            autoSave = _state.value.learner.autoSave,
-            batterySaver = _state.value.learner.batterySaver,
-            handsFree = enabled,
         )
 
     fun setPersona(persona: Persona): Learner {
@@ -546,12 +537,11 @@ class LearnerModule internal constructor(
     private fun persistSettings(
         autoSave: Boolean,
         batterySaver: Boolean,
-        handsFree: Boolean,
     ): Learner {
         database.learnerProfileQueries.updateSettings(
             auto_save_enabled = if (autoSave) 1L else 0L,
             battery_saver_enabled = if (batterySaver) 1L else 0L,
-            hands_free_enabled = if (handsFree) 1L else 0L,
+            hands_free_enabled = 0L,
             updated_at_utc_ms = clock.utcMs,
             id = learnerId,
         )
@@ -669,7 +659,6 @@ internal fun Learner_profile.toDomain(): Learner =
         offlineBenchmarkPassed = offline_benchmark_passed?.let { it != 0L },
         autoSave = auto_save_enabled != 0L,
         batterySaver = battery_saver_enabled != 0L,
-        handsFree = hands_free_enabled != 0L,
         persona = runCatching { Persona.valueOf(persona) }.getOrDefault(Persona.BUDDY),
         activeCorePackId = active_core_pack_id.ifBlank { ModelPackCatalog.CORE_OFFLINE_PACK_ID },
         lastBenchmark =

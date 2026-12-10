@@ -1,11 +1,20 @@
 package com.wordway.android.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +43,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.wordway.android.platform.AndroidGoogleSignInResult
 import com.wordway.android.platform.AndroidPrivacyBlurProcessor
 import com.wordway.android.platform.PrivacyBlurOutcome
+import com.wordway.android.platform.WordwayAndroidHaptics
 import com.wordway.shared.core.BlockSenderActionOutcome
 import com.wordway.shared.core.CircleFriendOutcome
 import com.wordway.shared.core.DeleteMomentsAccountOutcome
@@ -66,6 +81,7 @@ import com.wordway.shared.core.SaveDiscoverActionOutcome
 import com.wordway.shared.core.SaveReceivedMomentOutcome
 import com.wordway.shared.core.WordwayCore
 import com.wordway.shared.core.WordwayDisplayLabels
+import com.wordway.shared.core.WordwayUiTextFormatters
 import com.wordway.shared.core.cards.Card
 import com.wordway.shared.core.moments.CachedMoment
 import com.wordway.shared.core.moments.CircleFriend
@@ -79,6 +95,7 @@ import com.wordway.shared.core.moments.SentMomentItem
 import com.wordway.shared.core.speech.TtsOrchestrator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 private enum class MomentsSection(
     val labelVi: String,
@@ -109,8 +126,14 @@ fun MomentsScreen(
     onBack: (() -> Unit)? = null,
     onAuthSucceeded: (() -> Unit)? = null,
     onOpenCamera: () -> Unit = {},
+    streakCount: Int = 0,
+    todayLearned: Boolean = false,
+    onOpenStreak: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    val toast = LocalWordwayToast.current
+    val learnerState by core.learner.state.collectAsState()
+    val hapticsEnabled = learnerState.learner.hapticsEnabled
     val momentsState by core.moments.state.collectAsState()
     val cardsState by core.cards.state.collectAsState()
     val ttsState by ttsOrchestrator.state.collectAsState()
@@ -119,6 +142,20 @@ fun MomentsScreen(
     var activeSheet by remember { mutableStateOf(MomentsSheet.NONE) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var isProcessingPrivacyBlur by remember { mutableStateOf(false) }
+
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner ?: return@LaunchedEffect
+        val isError =
+            msg.startsWith("Không") ||
+                msg.startsWith("Lỗi") ||
+                msg.startsWith("Chưa") ||
+                msg.startsWith("Thất bại")
+        toast.show(
+            message = msg,
+            kind = if (isError) WordwayToastKind.ERROR else WordwayToastKind.SUCCESS,
+        )
+        statusBanner = null
+    }
 
     // Unified single-screen auth state (shown only when !account.isSignedIn)
     var otpEmail by remember { mutableStateOf("") }
@@ -246,6 +283,11 @@ fun MomentsScreen(
                 momentsState.inboxMoments.filter { it.senderAccountId == fid }
             }
         }
+    var skippedCircleIds by remember(filterFriendId) { mutableStateOf<Set<String>>(emptySet()) }
+    val activeCircleDeck =
+        remember(visibleInboxMoments, skippedCircleIds) {
+            visibleInboxMoments.filterNot { it.momentId in skippedCircleIds }
+        }
 
     val isUnauthenticatedCanvas = !account.isSignedIn
     Box(
@@ -273,11 +315,22 @@ fun MomentsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WordwayText(
-                            text = "Moments",
-                            style = WordwayDesign.typography.headlineLarge.copy(fontSize = 28.sp),
-                            color = WordwayColors.InkPrimary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WordwayText(
+                                text = "Moments",
+                                style = WordwayDesign.typography.headlineLarge.copy(fontSize = 28.sp),
+                                color = WordwayColors.InkPrimary,
+                            )
+                            WordwayStreakPill(
+                                streakCount = streakCount,
+                                todayLearned = todayLearned,
+                                onClick = onOpenStreak,
+                                compact = true,
+                            )
+                        }
                         if (account.isSignedIn) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -325,16 +378,6 @@ fun MomentsScreen(
                             }
                         }
                     }
-                }
-            }
-
-            statusBanner?.let { message ->
-                item {
-                    WordwayNoticeBanner(
-                        text = message,
-                        actionLabel = "Đóng",
-                        onAction = { statusBanner = null },
-                    )
                 }
             }
 
@@ -488,20 +531,39 @@ fun MomentsScreen(
 
                 if (momentsState.pendingSends.isNotEmpty()) {
                     item {
-                        WordwayNoticeBanner(
-                            text = "${momentsState.pendingSends.size} thẻ đang chờ gửi khi có mạng",
-                            actionLabel = "Thử lại",
-                            onAction = {
-                                scope.launch {
-                                    when (val res = core.moments.retryPendingMoments()) {
-                                        is RetryPendingMomentsOutcome.Drained ->
-                                            statusBanner = "Đã gửi lại ${res.result.sentCount} thẻ."
-                                        is RetryPendingMomentsOutcome.Failed ->
-                                            statusBanner = res.messageVi
+                        val pendingShape = RoundedCornerShape(16.dp)
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(pendingShape)
+                                    .background(WordwayColors.SurfaceElevated)
+                                    .border(1.2.dp, WordwayColors.BorderCrisp, pendingShape)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WordwayText(
+                                text = "${momentsState.pendingSends.size} thẻ đang chờ gửi khi có mạng",
+                                style = WordwayDesign.typography.bodySmall,
+                                color = WordwayColors.InkSecondary,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            WordwayTonalChip(
+                                text = "Thử lại",
+                                selected = true,
+                                onClick = {
+                                    scope.launch {
+                                        when (val res = core.moments.retryPendingMoments()) {
+                                            is RetryPendingMomentsOutcome.Drained ->
+                                                statusBanner = "Đã gửi lại ${res.result.sentCount} thẻ."
+                                            is RetryPendingMomentsOutcome.Failed ->
+                                                statusBanner = res.messageVi
+                                        }
                                     }
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -517,7 +579,7 @@ fun MomentsScreen(
                         )
                     }
 
-                    // 4. Photo-first Moments Feed (immediately visible above the fold!)
+                    // 4. Tinder-style Swipeable Photo-first Moments Deck
                     if (visibleInboxMoments.isEmpty()) {
                         item {
                             MomentsEmptyFeedCard(
@@ -533,40 +595,82 @@ fun MomentsScreen(
                                 onOpenCamera = onOpenCamera,
                             )
                         }
+                    } else if (activeCircleDeck.isEmpty()) {
+                        item {
+                            WordwayCard(
+                                cornerRadius = 24.dp,
+                                contentPadding = PaddingValues(20.dp),
+                                showBottomLip = true,
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    WordwayMascotView(
+                                        pose = WordwayMascotPose.FRIENDS,
+                                        height = 96.dp,
+                                        animated = true,
+                                        showShadow = false,
+                                    )
+                                    WordwayText(
+                                        text = "Bạn đã lướt hết thẻ từ bạn bè",
+                                        style = WordwayDesign.typography.titleMedium,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    WordwayPrimaryButton(
+                                        text = "Xem lại từ đầu",
+                                        icon = WordwayIconGlyph.REFRESH,
+                                        tone = WordwayButtonTone.TANGERINE,
+                                        compact = true,
+                                        onClick = { skippedCircleIds = emptySet() },
+                                    )
+                                }
+                            }
+                        }
                     } else {
-                        items(visibleInboxMoments, key = { it.momentId }) { moment ->
-                            val momentLang = LanguageCode.fromIsoCode(moment.targetLanguage.isoCode)
-                            MomentPhotoFeedCard(
-                                moment = moment,
+                        val topMoment = activeCircleDeck.first()
+                        item(key = "circle-deck-${topMoment.momentId}") {
+                            val momentLang = LanguageCode.fromIsoCode(topMoment.targetLanguage.isoCode)
+                            CircleSwipeDeck(
+                                moment = topMoment,
+                                remainingCount = activeCircleDeck.size,
+                                hapticsEnabled = hapticsEnabled,
                                 isSpeaking =
                                     isTtsUtteranceActive(
                                         ttsState = ttsState,
-                                        text = moment.term,
+                                        text = topMoment.term,
                                         language = momentLang,
                                     ),
                                 onSpeak = {
-                                    scope.launch { ttsOrchestrator.speakText(moment.term, momentLang) }
+                                    scope.launch { ttsOrchestrator.speakText(topMoment.term, momentLang) }
                                 },
-                                onSave = {
-                                    scope.launch {
-                                        when (
-                                            val res =
-                                                core.moments.saveReceivedMomentAsCard(
-                                                    momentId = moment.momentId,
-                                                    createMissingTrack = false,
-                                                )
-                                        ) {
-                                            is SaveReceivedMomentOutcome.Saved ->
-                                                statusBanner = "Đã lưu thẻ '${res.card.term}'."
-                                            is SaveReceivedMomentOutcome.DuplicateFound ->
-                                                statusBanner = "Thẻ đã có trong Bộ sưu tập."
-                                            is SaveReceivedMomentOutcome.TrackRequired -> Unit
-                                            is SaveReceivedMomentOutcome.Failed ->
-                                                statusBanner = res.messageVi
+                                onSaveAndAdvance = {
+                                    if (!topMoment.savedLocally) {
+                                        scope.launch {
+                                            when (
+                                                val res =
+                                                    core.moments.saveReceivedMomentAsCard(
+                                                        momentId = topMoment.momentId,
+                                                        createMissingTrack = false,
+                                                    )
+                                            ) {
+                                                is SaveReceivedMomentOutcome.Saved ->
+                                                    statusBanner = "Đã lưu thẻ '${res.card.term}'."
+                                                is SaveReceivedMomentOutcome.DuplicateFound ->
+                                                    statusBanner = "Thẻ đã có trong Bộ sưu tập."
+                                                is SaveReceivedMomentOutcome.TrackRequired -> Unit
+                                                is SaveReceivedMomentOutcome.Failed ->
+                                                    statusBanner = res.messageVi
+                                            }
                                         }
                                     }
+                                    skippedCircleIds = skippedCircleIds + topMoment.momentId
                                 },
-                                onOpenSafety = { safetyActionMoment = moment },
+                                onSkip = {
+                                    skippedCircleIds = skippedCircleIds + topMoment.momentId
+                                },
+                                onOpenSafety = { safetyActionMoment = topMoment },
                             )
                         }
                     }
@@ -1132,132 +1236,334 @@ private fun FriendFilterStrip(
 }
 
 @Composable
-private fun MomentPhotoFeedCard(
+private fun CircleSwipeDeck(
     moment: CachedMoment,
-    isSpeaking: Boolean = false,
+    remainingCount: Int,
+    hapticsEnabled: Boolean,
+    isSpeaking: Boolean,
     onSpeak: () -> Unit,
-    onSave: () -> Unit,
+    onSaveAndAdvance: () -> Unit,
+    onSkip: () -> Unit,
     onOpenSafety: () -> Unit,
 ) {
     val cardShape = RoundedCornerShape(26.dp)
-    WordwayCard(
-        cornerRadius = 26.dp,
-        contentPadding = PaddingValues(12.dp),
-        showBottomLip = true,
+    val deckShape = RoundedCornerShape(26.dp)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Large visual square photo hero (Locket × Wordway style)
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(310.dp)
-                    .clip(cardShape)
-                    .background(WordwayColors.SurfaceTonal)
-                    .border(1.5.dp, WordwayColors.BorderCrisp, cardShape),
-        ) {
-            WordwayPhotoVisual(
-                photoUri = moment.photoUrl,
-                label = moment.term,
-                modifier = Modifier.fillMaxSize(),
-                cornerRadius = 26.dp,
-                containerColor = WordwayColors.SurfaceTonal,
-                withBottomScrim = true,
-            )
-
-            // Top overlay: Sender + target language on left, subtle safety flag on right
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(12.dp).align(Alignment.TopCenter),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (remainingCount >= 3) {
                 Box(
                     modifier =
                         Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(WordwayColors.CameraGlass)
-                            .border(1.dp, WordwayColors.CameraGlassStroke, RoundedCornerShape(16.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    WordwayText(
-                        text = "${moment.senderDisplayName} · ${moment.targetLanguage.isoCode.uppercase()}",
-                        style = WordwayDesign.typography.labelChip,
-                        color = WordwayColors.InkOnDark,
-                    )
-                }
-
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .padding(top = 20.dp)
+                            .height(352.dp)
+                            .clip(deckShape)
+                            .background(WordwayColors.StackPeekBack)
+                            .border(1.5.dp, WordwayColors.BorderCrisp, deckShape),
+                )
+            }
+            if (remainingCount >= 2) {
                 Box(
                     modifier =
                         Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(WordwayColors.CameraGlass)
-                            .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
-                            .semantics { contentDescription = "Tùy chọn an toàn và báo cáo" }
-                            .clickable(onClick = onOpenSafety),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    WordwayIcon(
-                        glyph = WordwayIconGlyph.FLAG,
-                        tint = WordwayColors.InkOnDark.copy(alpha = 0.86f),
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(top = 10.dp)
+                            .height(352.dp)
+                            .clip(deckShape)
+                            .background(WordwayColors.StackPeekMid)
+                            .border(1.5.dp, WordwayColors.BorderCrisp, deckShape),
+                )
             }
 
-            // Bottom overlay: Vocabulary term + sense/phonetic + instant speaker orb
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp).align(Alignment.BottomCenter),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
+            SwipeableMomentCard(
+                cardKey = moment.momentId,
+                rightStampText = if (moment.savedLocally) "ĐÃ LƯU" else "LƯU THẺ",
+                leftStampText = "TIẾP THEO",
+                hapticsEnabled = hapticsEnabled,
+                onSwipeRight = onSaveAndAdvance,
+                onSwipeLeft = onSkip,
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    WordwayText(
-                        text = moment.term,
-                        style = WordwayDesign.typography.headlineLarge,
-                        color = WordwayColors.InkOnDark,
-                    )
-                    WordwayText(
-                        text = formatSenseAndPhonetic(moment.sense, moment.phonetic),
-                        style = WordwayDesign.typography.bodyMedium,
-                        color = WordwayColors.InkOnDark.copy(alpha = 0.92f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
                 Box(
                     modifier =
                         Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(WordwayColors.BrandTangerine)
-                            .border(2.dp, WordwayColors.SurfaceElevated, CircleShape)
-                            .semantics { contentDescription = "Nghe phát âm từ" }
-                            .clickable(onClick = onSpeak),
-                    contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .height(352.dp)
+                            .clip(cardShape)
+                            .background(WordwayColors.SurfaceTonal)
+                            .border(2.dp, WordwayColors.BorderCrisp, cardShape),
                 ) {
-                    WordwaySpeakerGlyph(
-                        isActive = isSpeaking,
-                        tint = WordwayColors.InkPrimary,
-                        iconSize = 20.dp,
+                    WordwayPhotoVisual(
+                        photoUri = moment.photoUrl,
+                        label = moment.term,
+                        modifier = Modifier.fillMaxSize(),
+                        cornerRadius = 26.dp,
+                        containerColor = WordwayColors.SurfaceTonal,
+                        withBottomScrim = true,
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp).align(Alignment.TopCenter),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(WordwayColors.CameraGlass)
+                                        .border(1.dp, WordwayColors.CameraGlassStroke, RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                WordwayText(
+                                    text = "${moment.senderDisplayName} · ${moment.targetLanguage.isoCode.uppercase()}",
+                                    style = WordwayDesign.typography.labelChip,
+                                    color = WordwayColors.InkOnDark,
+                                )
+                            }
+                            if (moment.savedLocally) {
+                                WordwayPillTag(
+                                    text = "Đã lưu",
+                                    icon = WordwayIconGlyph.CHECK,
+                                    background = WordwayColors.ActionGreenSoft,
+                                    contentColor = WordwayColors.PamGoodInk,
+                                    borderColor = null,
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(WordwayColors.CameraGlass)
+                                    .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
+                                    .semantics { contentDescription = "Tùy chọn an toàn và báo cáo" }
+                                    .clickable(onClick = onOpenSafety),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WordwayIcon(
+                                glyph = WordwayIconGlyph.FLAG,
+                                tint = WordwayColors.InkOnDark.copy(alpha = 0.86f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp).align(Alignment.BottomCenter),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            WordwayText(
+                                text = moment.term,
+                                style = WordwayDesign.typography.headlineLarge,
+                                color = WordwayColors.InkOnDark,
+                            )
+                            WordwayText(
+                                text = formatSenseAndPhonetic(moment.sense, moment.phonetic),
+                                style = WordwayDesign.typography.bodyMedium,
+                                color = WordwayColors.InkOnDark.copy(alpha = 0.92f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(WordwayColors.BrandTangerine)
+                                    .border(2.dp, WordwayColors.SurfaceElevated, CircleShape)
+                                    .semantics { contentDescription = "Nghe phát âm từ" }
+                                    .clickable(onClick = onSpeak),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WordwaySpeakerGlyph(
+                                isActive = isSpeaking,
+                                tint = WordwayColors.InkPrimary,
+                                iconSize = 20.dp,
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Single clean action footer
-        WordwayPrimaryButton(
-            text = if (moment.savedLocally) "Đã lưu vào Bộ thẻ" else "Lưu vào Bộ thẻ",
-            icon = WordwayIconGlyph.CHECK,
-            tone = WordwayButtonTone.SUCCESS,
-            enabled = !moment.savedLocally,
-            compact = true,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onSave,
+        SwipeHintBar(remainingCount = remainingCount, leftLabel = "thẻ tiếp")
+    }
+}
+
+@Composable
+private fun SwipeHintBar(
+    remainingCount: Int,
+    leftLabel: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WordwayText(
+            text = "← Quẹt trái $leftLabel · Quẹt phải lưu thẻ →",
+            style = WordwayDesign.typography.labelNav,
+            color = WordwayColors.InkSecondary,
         )
+        WordwayText(
+            text = "1/$remainingCount",
+            style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+            color = WordwayColors.ActionOrangeInk,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+private fun SwipeableMomentCard(
+    cardKey: String,
+    rightStampText: String,
+    leftStampText: String,
+    hapticsEnabled: Boolean,
+    onSwipeRight: () -> Unit,
+    onSwipeLeft: () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val offsetX = remember(cardKey) { Animatable(0f) }
+    val thresholdPx = with(density) { 108.dp.toPx() }
+    var isCommitting by remember(cardKey) { mutableStateOf(false) }
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = offsetX.value
+                    rotationZ = (offsetX.value / 24f).coerceIn(-14f, 14f)
+                }.pointerInput(cardKey) {
+                    detectHorizontalDragGestures(
+                        onDragCancel = {
+                            if (!isCommitting) {
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        0f,
+                                        spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    )
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (isCommitting) return@detectHorizontalDragGestures
+                            val currentX = offsetX.value
+                            when {
+                                currentX >= thresholdPx -> {
+                                    isCommitting = true
+                                    WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
+                                    scope.launch {
+                                        offsetX.animateTo(1200f, tween(190))
+                                        onSwipeRight()
+                                    }
+                                }
+                                currentX <= -thresholdPx -> {
+                                    isCommitting = true
+                                    WordwayAndroidHaptics.performTap(view, hapticsEnabled)
+                                    scope.launch {
+                                        offsetX.animateTo(-1200f, tween(190))
+                                        onSwipeLeft()
+                                    }
+                                }
+                                else -> {
+                                    scope.launch {
+                                        offsetX.animateTo(
+                                            0f,
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    ) { change, dragAmount ->
+                        if (isCommitting) return@detectHorizontalDragGestures
+                        if (abs(dragAmount) > 0f) {
+                            change.consume()
+                            scope.launch {
+                                offsetX.snapTo(offsetX.value + dragAmount)
+                            }
+                        }
+                    }
+                },
+    ) {
+        content()
+
+        val rightAlpha = ((offsetX.value - 24f) / (thresholdPx - 24f)).coerceIn(0f, 1f)
+        if (rightAlpha > 0.02f) {
+            Box(
+                modifier =
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 24.dp, top = 70.dp)
+                        .alpha(rightAlpha)
+                        .graphicsLayer { rotationZ = -12f }
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(WordwayColors.ActionGreenSoft.copy(alpha = 0.92f))
+                        .border(2.5.dp, WordwayColors.ActionGreenPrimary, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                WordwayText(
+                    text = rightStampText,
+                    style = WordwayDesign.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = WordwayColors.PamGoodInk,
+                )
+            }
+        }
+
+        val leftAlpha = ((-offsetX.value - 24f) / (thresholdPx - 24f)).coerceIn(0f, 1f)
+        if (leftAlpha > 0.02f) {
+            Box(
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 24.dp, top = 70.dp)
+                        .alpha(leftAlpha)
+                        .graphicsLayer { rotationZ = 12f }
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(WordwayColors.DangerSoft.copy(alpha = 0.92f))
+                        .border(2.5.dp, WordwayColors.DangerPrimary, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                WordwayText(
+                    text = leftStampText,
+                    style = WordwayDesign.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = WordwayColors.DangerInk,
+                )
+            }
+        }
     }
 }
 
@@ -1646,6 +1952,27 @@ private fun CircleFriendsSheet(
     onRemoveFriend: (CircleFriend) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val toast = LocalWordwayToast.current
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
+    var copiedCode by remember(latestInviteCode) { mutableStateOf(false) }
+
+    LaunchedEffect(copiedCode) {
+        if (copiedCode) {
+            delay(2_000L)
+            copiedCode = false
+        }
+    }
+
+    fun copyInviteCode(code: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Wordway invite code", code))
+        WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
+        copiedCode = true
+        toast.show("Đã sao chép mã mời $code", WordwayToastKind.SUCCESS)
+    }
+
     WordwayBottomSheet(
         title = "Vòng bạn bè ($circleCount/$circleLimit)",
         subtitle = "Kết nối bằng mã mời để chia sẻ ảnh từ vựng",
@@ -1663,7 +1990,66 @@ private fun CircleFriendsSheet(
         )
 
         latestInviteCode?.let { code ->
-            WordwayNoticeBanner(text = "Mã mời của bạn: $code")
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(WordwayColors.HeroPeachBg)
+                        .border(1.5.dp, WordwayColors.BorderTonal, RoundedCornerShape(16.dp))
+                        .clickable { copyInviteCode(code) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    WordwayText(
+                        text = "Mã mời của bạn",
+                        style = WordwayDesign.typography.labelChip,
+                        color = WordwayColors.InkSecondary,
+                    )
+                    WordwayText(
+                        text = code,
+                        style = WordwayDesign.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = WordwayColors.ActionOrangeInk,
+                    )
+                }
+                val copyBg =
+                    if (copiedCode) WordwayColors.ActionGreenSoft else WordwayColors.SurfaceElevated
+                val copyBorder =
+                    if (copiedCode) WordwayColors.ActionGreenPrimary else WordwayColors.BorderTonal
+                val copyInk =
+                    if (copiedCode) WordwayColors.PamGoodInk else WordwayColors.ActionOrangeInk
+                Row(
+                    modifier =
+                        Modifier
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(copyBg)
+                            .border(1.2.dp, copyBorder, RoundedCornerShape(12.dp))
+                            .semantics { contentDescription = "Sao chép mã mời" }
+                            .clickable { copyInviteCode(code) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WordwayIcon(
+                        glyph = if (copiedCode) WordwayIconGlyph.CHECK else WordwayIconGlyph.COPY,
+                        tint = copyInk,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    WordwayText(
+                        text = if (copiedCode) "Đã chép" else "Sao chép",
+                        style = WordwayDesign.typography.labelChip,
+                        fontWeight = FontWeight.Bold,
+                        color = copyInk,
+                    )
+                }
+            }
         }
 
         Row(
@@ -1736,101 +2122,324 @@ private fun MomentsSettingsSheet(
 ) {
     WordwayBottomSheet(
         title = "Cài đặt Moments",
-        subtitle = "$displayName · Vòng bạn bè $circleCount/$circleLimit",
+        subtitle = "Vòng bạn bè, đồng bộ & tài khoản",
         badgeIcon = WordwayIconGlyph.SETTINGS,
         headerTint = WordwayColors.SurfaceTonal,
         onDismissRequest = onDismiss,
     ) {
-        // Discover toggle tucked cleanly inside Settings sheet
+        // 1. Account Summary Card
+        WordwayCard(
+            cornerRadius = 18.dp,
+            containerColor = WordwayColors.HeroPeachBg,
+            borderColor = WordwayColors.BorderTonal,
+            contentPadding = PaddingValues(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(WordwayColors.ActionOrangePrimary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WordwayText(
+                        text = WordwayUiTextFormatters.monogramInitialFor(displayName),
+                        style = WordwayDesign.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = WordwayColors.InkOnDark,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    WordwayText(
+                        text = displayName,
+                        style = WordwayDesign.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    WordwayText(
+                        text = "$circleCount/$circleLimit bạn thân",
+                        style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                        color = WordwayColors.InkSecondary,
+                    )
+                }
+                WordwayPillTag(
+                    text = "Đang bật",
+                    icon = WordwayIconGlyph.CHECK,
+                    background = WordwayColors.ActionGreenSoft,
+                    contentColor = WordwayColors.PamGoodInk,
+                    borderColor = null,
+                )
+            }
+        }
+
+        // 2. Privacy & Sync Section
+        WordwayText(
+            text = "Quyền riêng tư & đồng bộ",
+            style = WordwayDesign.typography.labelChip,
+            color = WordwayColors.InkSecondary,
+        )
+        WordwayCard(
+            cornerRadius = 18.dp,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    WordwayText("Khám phá cộng đồng", style = WordwayDesign.typography.titleSmall)
+                    WordwayText(
+                        text = "Xem và chia sẻ thẻ công khai",
+                        style = WordwayDesign.typography.labelNav,
+                        color = WordwayColors.InkSecondary,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                WordwayToggle(checked = discoverEnabled, onCheckedChange = onToggleDiscover)
+            }
+
+            WordwayDivider()
+
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onSync)
+                        .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(WordwayColors.HeroMintBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WordwayIcon(
+                        glyph = WordwayIconGlyph.REFRESH,
+                        tint = WordwayColors.ActionGreenPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    WordwayText("Đồng bộ hộp thư & widget", style = WordwayDesign.typography.titleSmall)
+                    WordwayText(
+                        text = "Cập nhật thẻ bạn bè mới nhất",
+                        style = WordwayDesign.typography.labelNav,
+                        color = WordwayColors.InkSecondary,
+                    )
+                }
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.FORWARD,
+                    tint = WordwayColors.InkTertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
+        // 3. Sent Moments Section
         Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(WordwayColors.CanvasCream)
-                    .border(1.dp, WordwayColors.BorderCrisp, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                WordwayText("Khám phá cộng đồng", style = WordwayDesign.typography.titleSmall)
+            WordwayText(
+                text = "Thẻ đã gửi",
+                style = WordwayDesign.typography.labelChip,
+                color = WordwayColors.InkSecondary,
+            )
+            WordwayPillTag(
+                text = "${sentMoments.size}",
+                background = WordwayColors.SurfaceTonal,
+                contentColor = WordwayColors.ActionOrangeInk,
+                borderColor = WordwayColors.BorderTonal,
+                tabularNums = true,
+            )
+        }
+        if (sentMoments.isEmpty()) {
+            WordwayCard(
+                cornerRadius = 18.dp,
+                containerColor = WordwayColors.CanvasCream,
+                contentPadding = PaddingValues(14.dp),
+            ) {
                 WordwayText(
-                    "Tắt mặc định. Bộ thẻ cá nhân luôn ở trên máy.",
-                    style = WordwayDesign.typography.labelNav,
+                    text = "Bạn chưa gửi thẻ Moments nào.",
+                    style = WordwayDesign.typography.bodySmall,
                     color = WordwayColors.InkSecondary,
                 )
             }
-            Spacer(Modifier.width(10.dp))
-            WordwayToggle(checked = discoverEnabled, onCheckedChange = onToggleDiscover)
-        }
-
-        WordwaySecondaryButton(
-            text = "Đồng bộ hộp thư & widget",
-            icon = WordwayIconGlyph.REFRESH,
-            compact = true,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onSync,
-        )
-
-        if (sentMoments.isNotEmpty()) {
-            WordwayDivider()
-            WordwayText(
-                text = "Thẻ đã gửi (${sentMoments.size})",
-                style = WordwayDesign.typography.titleSmall,
-            )
-            sentMoments.take(6).forEach { sent ->
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(WordwayColors.CanvasCream)
-                            .border(1.dp, WordwayColors.BorderCrisp, RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        WordwayText(sent.moment.term, style = WordwayDesign.typography.titleSmall)
-                        WordwayText(
-                            text = "${sent.saveCount} lượt lưu",
-                            style = WordwayDesign.typography.labelNav,
-                            color = WordwayColors.InkSecondary,
+        } else {
+            WordwayCard(
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                val visibleSent = sentMoments.take(6)
+                visibleSent.forEachIndexed { idx, sent ->
+                    val visibilityLabel =
+                        if (sent.moment.visibility == MomentVisibility.PUBLIC) {
+                            "Khám phá"
+                        } else {
+                            "Bạn thân"
+                        }
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WordwayPhotoVisual(
+                            photoUri = sent.moment.photoUrl,
+                            label = sent.moment.term,
+                            modifier = Modifier.size(44.dp),
+                            cornerRadius = 12.dp,
                         )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            WordwayText(
+                                text = sent.moment.term,
+                                style = WordwayDesign.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            WordwayText(
+                                text = "${sent.saveCount} lượt lưu · $visibilityLabel",
+                                style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
+                                color = WordwayColors.InkSecondary,
+                            )
+                        }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(WordwayColors.DangerSoft)
+                                    .clickable { onWithdrawMoment(sent.moment.momentId) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WordwayText(
+                                text = "Thu hồi",
+                                style = WordwayDesign.typography.labelChip,
+                                fontWeight = FontWeight.Bold,
+                                color = WordwayColors.DangerInk,
+                            )
+                        }
                     }
-                    WordwayGhostButton(
-                        text = "Thu hồi",
-                        isDanger = true,
-                        onClick = { onWithdrawMoment(sent.moment.momentId) },
-                    )
+                    if (idx < visibleSent.lastIndex) {
+                        WordwayDivider()
+                    }
                 }
             }
         }
 
-        WordwayDivider()
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            WordwaySecondaryButton(
-                text = "Đăng xuất Moments",
-                icon = WordwayIconGlyph.BACK,
-                compact = true,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onSignOut,
-            )
-            WordwayText(
-                text = "Chỉ đăng xuất Moments · Bộ thẻ ngoại tuyến giữ nguyên.",
-                style = WordwayDesign.typography.labelNav,
-                color = WordwayColors.InkSecondary,
-            )
-        }
-
-        WordwayDivider()
-        WordwayGhostButton(
-            text = "Xóa tài khoản Moments",
-            icon = WordwayIconGlyph.TRASH,
-            isDanger = true,
-            onClick = onRequestDeleteAccount,
+        // 4. Account Management Section
+        WordwayText(
+            text = "Tài khoản",
+            style = WordwayDesign.typography.labelChip,
+            color = WordwayColors.InkSecondary,
         )
+        WordwayCard(
+            cornerRadius = 18.dp,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onSignOut)
+                        .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(WordwayColors.SurfaceTonal),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WordwayIcon(
+                        glyph = WordwayIconGlyph.BACK,
+                        tint = WordwayColors.InkSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    WordwayText("Đăng xuất Moments", style = WordwayDesign.typography.titleSmall)
+                    WordwayText(
+                        text = "Bộ thẻ ngoại tuyến vẫn giữ nguyên",
+                        style = WordwayDesign.typography.labelNav,
+                        color = WordwayColors.InkSecondary,
+                    )
+                }
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.FORWARD,
+                    tint = WordwayColors.InkTertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            WordwayDivider()
+
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onRequestDeleteAccount)
+                        .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(WordwayColors.DangerSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WordwayIcon(
+                        glyph = WordwayIconGlyph.TRASH,
+                        tint = WordwayColors.DangerInk,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    WordwayText(
+                        text = "Xóa tài khoản Moments",
+                        style = WordwayDesign.typography.titleSmall,
+                        color = WordwayColors.DangerInk,
+                    )
+                    WordwayText(
+                        text = "Xóa vĩnh viễn tài khoản và dữ liệu Moments",
+                        style = WordwayDesign.typography.labelNav,
+                        color = WordwayColors.InkSecondary,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1904,11 +2513,10 @@ private fun MomentsAuthCanvas(
         }
 
         state.authNotice?.let { notice ->
-            WordwayNoticeBanner(
+            WordwayInlineFeedback(
                 text = notice.messageVi,
                 isError = notice.isError,
-                actionLabel = "Đóng",
-                onAction = actions.onDismissAuthNotice,
+                modifier = Modifier.clickable(onClick = actions.onDismissAuthNotice),
             )
         }
 
@@ -1986,14 +2594,6 @@ private fun MomentsAuthCanvas(
             modifier = Modifier.fillMaxWidth(),
             onClick = actions.onContinueWithGoogle,
         )
-
-        WordwayText(
-            text = "Tự đăng nhập hoặc tạo mới. Bộ thẻ trên máy luôn được giữ nguyên.",
-            style = WordwayDesign.typography.labelNav,
-            color = WordwayColors.InkTertiary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }
 
@@ -2008,13 +2608,14 @@ private fun DiscoverCardStack(
     onRefresh: () -> Unit,
     onReport: () -> Unit,
 ) {
+    val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val sourceBadge = if (item.isOfficialSeed) "Từ Wordway" else item.senderDisplayName
     val deckShape = RoundedCornerShape(28.dp)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (remainingCount >= 3) {
@@ -2044,142 +2645,133 @@ private fun DiscoverCardStack(
                 )
             }
 
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(372.dp)
-                        .clip(deckShape)
-                        .background(WordwayColors.SurfaceElevated)
-                        .border(2.dp, WordwayColors.BorderCrisp, deckShape),
+            SwipeableMomentCard(
+                cardKey = item.momentId,
+                rightStampText = "LƯU THẺ",
+                leftStampText = "BỎ QUA",
+                hapticsEnabled = hapticsEnabled,
+                onSwipeRight = onSave,
+                onSwipeLeft = onNext,
             ) {
-                WordwayPhotoVisual(
-                    photoUri = item.photoUrl,
-                    label = item.topic,
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadius = 28.dp,
-                    containerColor = WordwayColors.SurfaceTonal,
-                    withBottomScrim = true,
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp).align(Alignment.TopCenter),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(372.dp)
+                            .clip(deckShape)
+                            .background(WordwayColors.SurfaceElevated)
+                            .border(2.dp, WordwayColors.BorderCrisp, deckShape),
                 ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(WordwayColors.CameraGlass)
-                                .border(1.dp, WordwayColors.CameraGlassStroke, RoundedCornerShape(16.dp))
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                    WordwayPhotoVisual(
+                        photoUri = item.photoUrl,
+                        label = item.topic,
+                        modifier = Modifier.fillMaxSize(),
+                        cornerRadius = 28.dp,
+                        containerColor = WordwayColors.SurfaceTonal,
+                        withBottomScrim = true,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp).align(Alignment.TopCenter),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val diffLabel = WordwayDisplayLabels.difficultyCode(item.targetLanguage, item.difficulty)
-                        WordwayText(
-                            text = "$sourceBadge · $diffLabel",
-                            style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                            color = WordwayColors.InkOnDark,
-                        )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(WordwayColors.CameraGlass)
+                                    .border(1.dp, WordwayColors.CameraGlassStroke, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            val diffLabel = WordwayDisplayLabels.difficultyCode(item.targetLanguage, item.difficulty)
+                            WordwayText(
+                                text = "$sourceBadge · $diffLabel",
+                                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                                color = WordwayColors.InkOnDark,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(WordwayColors.CameraGlass)
+                                        .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
+                                        .semantics { contentDescription = "Làm mới Khám phá" }
+                                        .clickable(onClick = onRefresh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                WordwayIcon(
+                                    glyph = WordwayIconGlyph.REFRESH,
+                                    tint = WordwayColors.InkOnDark,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(WordwayColors.CameraGlass)
+                                        .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
+                                        .semantics { contentDescription = "Báo cáo thẻ" }
+                                        .clickable(onClick = onReport),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                WordwayIcon(
+                                    glyph = WordwayIconGlyph.FLAG,
+                                    tint = WordwayColors.InkOnDark,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp).align(Alignment.BottomCenter),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            WordwayText(
+                                text = item.term,
+                                style = WordwayDesign.typography.headlineLarge,
+                                color = WordwayColors.InkOnDark,
+                            )
+                            WordwayText(
+                                text = formatSenseAndPhonetic(item.sense, item.phonetic),
+                                style = WordwayDesign.typography.bodyMedium,
+                                color = WordwayColors.InkOnDark.copy(alpha = 0.9f),
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
                         Box(
                             modifier =
                                 Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(WordwayColors.CameraGlass)
-                                    .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
-                                    .semantics { contentDescription = "Làm mới Khám phá" }
-                                    .clickable(onClick = onRefresh),
+                                    .background(WordwayColors.BrandTangerine)
+                                    .border(2.dp, WordwayColors.SurfaceElevated, CircleShape)
+                                    .semantics { contentDescription = "Nghe phát âm từ" }
+                                    .clickable(onClick = onSpeak),
                             contentAlignment = Alignment.Center,
                         ) {
-                            WordwayIcon(
-                                glyph = WordwayIconGlyph.REFRESH,
-                                tint = WordwayColors.InkOnDark,
-                                modifier = Modifier.size(18.dp),
+                            WordwaySpeakerGlyph(
+                                isActive = isSpeaking,
+                                tint = WordwayColors.InkPrimary,
+                                iconSize = 20.dp,
                             )
                         }
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(WordwayColors.CameraGlass)
-                                    .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
-                                    .semantics { contentDescription = "Báo cáo thẻ" }
-                                    .clickable(onClick = onReport),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            WordwayIcon(
-                                glyph = WordwayIconGlyph.FLAG,
-                                tint = WordwayColors.InkOnDark,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(18.dp).align(Alignment.BottomCenter),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        WordwayText(
-                            text = item.term,
-                            style = WordwayDesign.typography.headlineLarge,
-                            color = WordwayColors.InkOnDark,
-                        )
-                        WordwayText(
-                            text = formatSenseAndPhonetic(item.sense, item.phonetic),
-                            style = WordwayDesign.typography.bodyMedium,
-                            color = WordwayColors.InkOnDark.copy(alpha = 0.9f),
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(WordwayColors.BrandTangerine)
-                                .border(2.dp, WordwayColors.SurfaceElevated, CircleShape)
-                                .semantics { contentDescription = "Nghe phát âm từ" }
-                                .clickable(onClick = onSpeak),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WordwaySpeakerGlyph(
-                            isActive = isSpeaking,
-                            tint = WordwayColors.InkPrimary,
-                            iconSize = 20.dp,
-                        )
                     }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WordwayPrimaryButton(
-                text = "Lưu vào Bộ thẻ",
-                icon = WordwayIconGlyph.CHECK,
-                onClick = onSave,
-                tone = WordwayButtonTone.SUCCESS,
-                modifier = Modifier.weight(1f),
-            )
-            WordwaySecondaryButton(
-                text = "Thẻ tiếp",
-                icon = WordwayIconGlyph.FORWARD,
-                onClick = onNext,
-                modifier = Modifier.weight(0.75f),
-            )
-        }
+        SwipeHintBar(remainingCount = remainingCount, leftLabel = "bỏ qua")
     }
 }

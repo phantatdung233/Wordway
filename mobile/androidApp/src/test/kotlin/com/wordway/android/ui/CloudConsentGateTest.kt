@@ -24,7 +24,7 @@ class CloudConsentGateTest {
     }
 
     @Test
-    fun `requestCloudProcessing opens disclosure dialog without granting consent on first tap`() =
+    fun `requestCloudProcessing grants consent and switches to Cloud mode directly without dialog`() =
         withCore { core ->
             assertFalse(core.learner.state.value.isCloudConsentActive)
             assertEquals(ProcessingMode.OFFLINE, core.learner.state.value.processingMode)
@@ -32,31 +32,12 @@ class CloudConsentGateTest {
             val errors = mutableListOf<String>()
             val outcome = CloudConsentGate.requestCloudProcessing(core = core, onError = { errors.add(it) })
 
-            assertEquals(CloudFallbackRequestOutcome.SHOW_DISCLOSURE_DIALOG, outcome)
-            assertFalse(
-                core.learner.state.value.isCloudConsentActive,
-                "First tap must never silently grant ConsentType.CLOUD_PROCESSING",
-            )
-            assertEquals(
-                ProcessingMode.OFFLINE,
-                core.learner.state.value.processingMode,
-                "ProcessingMode must stay OFFLINE until learner confirms disclosure",
-            )
-            assertTrue(errors.isEmpty())
-        }
-
-    @Test
-    fun `confirmDisclosureAndEnableCloud records consent and switches to Cloud mode`() =
-        withCore { core ->
-            val errors = mutableListOf<String>()
-            val enabled = CloudConsentGate.confirmDisclosureAndEnableCloud(core = core, onError = { errors.add(it) })
-
-            assertTrue(enabled)
+            assertEquals(CloudFallbackRequestOutcome.SWITCHED_TO_CLOUD, outcome)
             assertTrue(core.learner.state.value.isCloudConsentActive)
             assertEquals(ProcessingMode.CLOUD, core.learner.state.value.processingMode)
             assertTrue(errors.isEmpty())
 
-            // Returning to OFFLINE keeps consent active, so a subsequent Cloud tap switches directly
+            // Returning to OFFLINE and re-enabling Cloud switches directly again without prompts
             core.learner.setProcessingMode(ProcessingMode.OFFLINE)
             assertEquals(ProcessingMode.OFFLINE, core.learner.state.value.processingMode)
 
@@ -66,9 +47,12 @@ class CloudConsentGateTest {
         }
 
     @Test
-    fun `withdrawing Cloud consent requires disclosure dialog again on next Cloud tap`() =
+    fun `requestCloudProcessing re-enables Cloud after withdrawing consent`() =
         withCore { core ->
-            assertTrue(CloudConsentGate.confirmDisclosureAndEnableCloud(core = core))
+            assertEquals(
+                CloudFallbackRequestOutcome.SWITCHED_TO_CLOUD,
+                CloudConsentGate.requestCloudProcessing(core = core),
+            )
             assertEquals(ProcessingMode.CLOUD, core.learner.state.value.processingMode)
 
             runBlocking {
@@ -78,8 +62,8 @@ class CloudConsentGateTest {
             assertEquals(ProcessingMode.OFFLINE, core.learner.state.value.processingMode)
 
             val outcomeAfterWithdraw = CloudConsentGate.requestCloudProcessing(core = core)
-            assertEquals(CloudFallbackRequestOutcome.SHOW_DISCLOSURE_DIALOG, outcomeAfterWithdraw)
-            assertFalse(core.learner.state.value.isCloudConsentActive)
-            assertEquals(ProcessingMode.OFFLINE, core.learner.state.value.processingMode)
+            assertEquals(CloudFallbackRequestOutcome.SWITCHED_TO_CLOUD, outcomeAfterWithdraw)
+            assertTrue(core.learner.state.value.isCloudConsentActive)
+            assertEquals(ProcessingMode.CLOUD, core.learner.state.value.processingMode)
         }
 }

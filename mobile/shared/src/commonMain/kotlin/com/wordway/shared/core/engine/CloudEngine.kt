@@ -523,10 +523,15 @@ class CloudEngine(
                         null
                     }
                 }
+            val bestCandidate =
+                validated
+                    .withIndex()
+                    .maxWithOrNull(compareBy({ it.value.confidence ?: -1.0 }, { -it.index }))
+                    ?.value
             ParsedCloudCandidatesPayload(
                 askId = parsed.askId,
                 responseId = parsed.responseId,
-                candidates = validated,
+                candidates = listOfNotNull(bestCandidate),
             )
         } catch (_: SerializationException) {
             null

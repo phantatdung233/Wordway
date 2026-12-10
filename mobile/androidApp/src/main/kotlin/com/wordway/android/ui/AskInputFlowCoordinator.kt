@@ -45,16 +45,13 @@ object AskInputFlowPolicy {
             !showResultOverlay &&
             inputStyle != AskInputStyle.TEXT
 
+    @Suppress("UNUSED_PARAMETER")
     fun shouldHideBottomNavBar(
         showResultOverlay: Boolean,
         showCropSheet: Boolean = false,
         showPersonaSheet: Boolean = false,
         isImeVisible: Boolean = false,
-    ): Boolean =
-        showResultOverlay ||
-            showCropSheet ||
-            showPersonaSheet ||
-            isImeVisible
+    ): Boolean = showResultOverlay || isImeVisible
 
     fun shouldInterceptBack(
         presentation: AskOverlayPresentation,

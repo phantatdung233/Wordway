@@ -396,10 +396,6 @@ final class WordwayStore {
         }
     }
 
-    func setHandsFree(_ enabled: Bool) {
-        _ = core.learner.setHandsFree(enabled: enabled)
-    }
-
     func withdrawCloudConsent() {
         Task {
             do {

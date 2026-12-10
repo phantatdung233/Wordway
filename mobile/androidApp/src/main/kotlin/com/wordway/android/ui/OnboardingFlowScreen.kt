@@ -31,9 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,10 +70,48 @@ enum class OnboardingStep {
     LANGUAGE,
     LEVEL,
     PERSONA,
-    DAILY_GOAL,
     PERMISSIONS,
     AI_SETUP,
     ACCOUNT_CHOICE,
+}
+
+data class OnboardingSpeechRequirementStatus(
+    val hasInstalledTts: Boolean,
+    val hasInstalledAsr: Boolean,
+    val isDownloadingTts: Boolean,
+    val isDownloadingAsr: Boolean,
+    val recommendedTtsToDownloadId: String? = null,
+    val recommendedAsrToDownloadId: String? = null,
+) {
+    val isSatisfied: Boolean
+        get() = hasInstalledTts && hasInstalledAsr
+
+    val pendingDownloadPackIds: List<String>
+        get() = listOfNotNull(recommendedTtsToDownloadId, recommendedAsrToDownloadId)
+
+    val missingSummaryVi: String
+        get() =
+            when {
+                isSatisfied -> ""
+                !hasInstalledTts && !hasInstalledAsr ->
+                    if (isDownloadingTts || isDownloadingAsr) {
+                        "Đang tải gói Giọng đọc (TTS) và Nhận diện giọng nói (ASR) bắt buộc..."
+                    } else {
+                        "Cần tải 1 gói Giọng đọc (TTS) và 1 gói Nhận diện giọng nói (ASR) để dùng đầy đủ tính năng."
+                    }
+                !hasInstalledTts ->
+                    if (isDownloadingTts) {
+                        "Đang hoàn tất tải gói Giọng đọc (TTS) bắt buộc..."
+                    } else {
+                        "Cần tải thêm 1 gói Giọng đọc (TTS) để tiếp tục."
+                    }
+                else ->
+                    if (isDownloadingAsr) {
+                        "Đang hoàn tất tải gói Nhận diện giọng nói (ASR) bắt buộc..."
+                    } else {
+                        "Cần tải thêm 1 gói Nhận diện giọng nói (ASR) để tiếp tục."
+                    }
+            }
 }
 
 data class OnboardingDraftState(
@@ -83,7 +119,6 @@ data class OnboardingDraftState(
     val selectedLanguage: TargetLanguage = TargetLanguage.EN,
     val selectedLevel: Level = Level.A1,
     val selectedPersona: Persona = Persona.BUDDY,
-    val dailyGoalMinutes: Int = Learner.DEFAULT_DAILY_GOAL_MINUTES,
     val cameraPermissionGranted: Boolean = false,
     val micPermissionGranted: Boolean = false,
     val permissionsSkipped: Boolean = false,
@@ -143,16 +178,6 @@ object OnboardingFlowReducer {
         persona: Persona,
     ): OnboardingDraftState = state.copy(selectedPersona = persona, errorMessageVi = null)
 
-    fun selectDailyGoal(
-        state: OnboardingDraftState,
-        minutes: Int,
-    ): OnboardingDraftState {
-        if (minutes !in Learner.VALID_DAILY_GOAL_MINUTES) {
-            return state
-        }
-        return state.copy(dailyGoalMinutes = minutes, errorMessageVi = null)
-    }
-
     fun updatePermissions(
         state: OnboardingDraftState,
         cameraGranted: Boolean,
@@ -195,7 +220,7 @@ object OnboardingFlowReducer {
                 targetLanguage = draft.selectedLanguage,
                 level = draft.selectedLevel,
                 persona = draft.selectedPersona,
-                dailyGoalMinutes = draft.dailyGoalMinutes,
+                dailyGoalMinutes = Learner.DEFAULT_DAILY_GOAL_MINUTES,
             )
         if (outcome is OnboardingCompletionOutcome.Completed) {
             core.setBackgroundMusicActive(false)
@@ -211,6 +236,84 @@ object OnboardingFlowReducer {
         core: WordwayCore,
         draft: OnboardingDraftState,
     ): OnboardingCompletionOutcome = complete(core = core, draft = draft.copy(showPreOnboardingAuth = false))
+
+    fun evaluateSpeechRequirement(
+        ttsItems: List<ModelPackItemUi>,
+        asrItems: List<ModelPackItemUi>,
+    ): OnboardingSpeechRequirementStatus {
+        val actionableTts = ttsItems.filter { it.stage !is PackStage.MirrorUnavailable }
+        val actionableAsr = asrItems.filter { it.stage !is PackStage.MirrorUnavailable }
+
+        val hasInstalledTts = actionableTts.isEmpty() || actionableTts.any { it.stage is PackStage.Installed }
+        val hasInstalledAsr = actionableAsr.isEmpty() || actionableAsr.any { it.stage is PackStage.Installed }
+
+        val isDownloadingTts =
+            actionableTts.any { it.stage is PackStage.Downloading || it.stage is PackStage.Verifying }
+        val isDownloadingAsr =
+            actionableAsr.any { it.stage is PackStage.Downloading || it.stage is PackStage.Verifying }
+
+        val recommendedTtsId =
+            if (!hasInstalledTts && !isDownloadingTts) {
+                actionableTts.firstOrNull()?.descriptor?.id
+            } else {
+                null
+            }
+        val recommendedAsrId =
+            if (!hasInstalledAsr && !isDownloadingAsr) {
+                actionableAsr.firstOrNull()?.descriptor?.id
+            } else {
+                null
+            }
+
+        return OnboardingSpeechRequirementStatus(
+            hasInstalledTts = hasInstalledTts,
+            hasInstalledAsr = hasInstalledAsr,
+            isDownloadingTts = isDownloadingTts,
+            isDownloadingAsr = isDownloadingAsr,
+            recommendedTtsToDownloadId = recommendedTtsId,
+            recommendedAsrToDownloadId = recommendedAsrId,
+        )
+    }
+}
+
+private fun resolveOnboardingSpeechCategories(
+    core: WordwayCore,
+    selectedLanguage: TargetLanguage,
+    modelPacksState: ModelPacksUiState,
+): Pair<List<ModelPackItemUi>, List<ModelPackItemUi>> {
+    val onboardingSpeechIds = core.modelPacks.onboardingSpeechPackIds(selectedLanguage)
+    val byId = modelPacksState.speechPackItems.associateBy { it.descriptor.id }
+    val onboardingSpeechItems = onboardingSpeechIds.mapNotNull { byId[it] }
+    val optionalAsrPackId = core.modelPacks.optionalOnboardingAsrPackId(selectedLanguage)
+    val optionalAsrItem =
+        if (optionalAsrPackId == null || optionalAsrPackId in onboardingSpeechIds) {
+            null
+        } else {
+            modelPacksState.speechPackItems.firstOrNull { it.descriptor.id == optionalAsrPackId }
+        }
+
+    val pickedTts = onboardingSpeechItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
+    val ttsItems =
+        if (pickedTts.isNotEmpty()) {
+            pickedTts
+        } else {
+            modelPacksState.speechPackItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
+        }
+
+    val baseAsr = onboardingSpeechItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_ASR }
+    val mergedAsr =
+        if (optionalAsrItem != null && baseAsr.none { it.descriptor.id == optionalAsrItem.descriptor.id }) {
+            baseAsr + optionalAsrItem
+        } else {
+            baseAsr
+        }
+    val asrItems =
+        if (mergedAsr.isNotEmpty()) {
+            mergedAsr
+        } else {
+            modelPacksState.speechPackItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_ASR }
+        }
+    return ttsItems to asrItems
 }
 
 @Composable
@@ -231,8 +334,6 @@ fun OnboardingFlowScreen(
     val learnerState by core.learner.state.collectAsState()
     val modelPacksState by core.modelPacks.state.collectAsState()
     val hapticsEnabled = learnerState.learner.hapticsEnabled
-
-    var showCloudConsentDialog by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -282,6 +383,13 @@ fun OnboardingFlowScreen(
     fun playSelectionFeedback() {
         core.playSoundEffect(SoundCue.TAP)
         WordwayAndroidHaptics.performTap(view, hapticsEnabled)
+    }
+
+    val toast = LocalWordwayToast.current
+    LaunchedEffect(draft.errorMessageVi) {
+        val err = draft.errorMessageVi ?: return@LaunchedEffect
+        toast.show(err, WordwayToastKind.ERROR)
+        onDraftChange(draft.copy(errorMessageVi = null))
     }
 
     fun finishOnboardingOffline() {
@@ -346,16 +454,6 @@ fun OnboardingFlowScreen(
                 Spacer(Modifier.height(20.dp))
             }
 
-            draft.errorMessageVi?.let { err ->
-                WordwayNoticeBanner(
-                    text = err,
-                    isError = true,
-                    actionLabel = "Đóng",
-                    onAction = { onDraftChange(draft.copy(errorMessageVi = null)) },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-
             // Main step content
             Column(
                 modifier =
@@ -393,14 +491,6 @@ fun OnboardingFlowScreen(
                                 onDraftChange(OnboardingFlowReducer.selectPersona(draft, persona))
                             },
                         )
-                    OnboardingStep.DAILY_GOAL ->
-                        OnboardingDailyGoalStep(
-                            selectedMinutes = draft.dailyGoalMinutes,
-                            onSelectMinutes = { minutes ->
-                                playSelectionFeedback()
-                                onDraftChange(OnboardingFlowReducer.selectDailyGoal(draft, minutes))
-                            },
-                        )
                     OnboardingStep.PERMISSIONS ->
                         OnboardingPermissionsStep(
                             cameraGranted = draft.cameraPermissionGranted,
@@ -427,13 +517,10 @@ fun OnboardingFlowScreen(
                             isCloudConfigured = isCloudConfigured,
                             onRequestCloud = {
                                 playSelectionFeedback()
-                                if (CloudConsentGate.requestCloudProcessing(
-                                        core = core,
-                                        onError = { msg -> onDraftChange(draft.copy(errorMessageVi = msg)) },
-                                    ) == CloudFallbackRequestOutcome.SHOW_DISCLOSURE_DIALOG
-                                ) {
-                                    showCloudConsentDialog = true
-                                }
+                                CloudConsentGate.requestCloudProcessing(
+                                    core = core,
+                                    onError = { msg -> onDraftChange(draft.copy(errorMessageVi = msg)) },
+                                )
                             },
                             onShowError = { msg -> onDraftChange(draft.copy(errorMessageVi = msg)) },
                         )
@@ -451,6 +538,23 @@ fun OnboardingFlowScreen(
 
             // Pinned bottom 3D tactile CTA footer
             if (draft.currentStep != OnboardingStep.ACCOUNT_CHOICE) {
+                val aiSpeechGate =
+                    remember(draft.currentStep, draft.selectedLanguage, modelPacksState.speechPackItems) {
+                        if (draft.currentStep != OnboardingStep.AI_SETUP) {
+                            null
+                        } else {
+                            val (ttsItems, asrItems) =
+                                resolveOnboardingSpeechCategories(
+                                    core = core,
+                                    selectedLanguage = draft.selectedLanguage,
+                                    modelPacksState = modelPacksState,
+                                )
+                            OnboardingFlowReducer.evaluateSpeechRequirement(ttsItems, asrItems)
+                        }
+                    }
+                val isBlockedOnSpeech = aiSpeechGate != null && !aiSpeechGate.isSatisfied
+                val pendingSpeechIds = aiSpeechGate?.pendingDownloadPackIds.orEmpty()
+
                 Column(
                     modifier =
                         Modifier
@@ -460,26 +564,63 @@ fun OnboardingFlowScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (aiSpeechGate != null && !aiSpeechGate.isSatisfied) {
+                        WordwayInlineFeedback(text = aiSpeechGate.missingSummaryVi)
+                    }
                     val primaryText =
-                        when (draft.currentStep) {
-                            OnboardingStep.WELCOME -> "Bắt đầu"
-                            OnboardingStep.DAILY_GOAL -> "Mình cam kết!"
-                            OnboardingStep.AI_SETUP -> if (draft.isFinalStep) "Bắt đầu học ngay" else "Tiếp tục"
+                        when {
+                            isBlockedOnSpeech && pendingSpeechIds.isNotEmpty() ->
+                                when {
+                                    aiSpeechGate.recommendedTtsToDownloadId != null &&
+                                        aiSpeechGate.recommendedAsrToDownloadId != null ->
+                                        "Tải gói TTS & ASR bắt buộc"
+                                    aiSpeechGate.recommendedTtsToDownloadId != null ->
+                                        "Tải gói TTS bắt buộc"
+                                    else ->
+                                        "Tải gói ASR bắt buộc"
+                                }
+                            isBlockedOnSpeech -> "Đang tải gói TTS & ASR..."
+                            draft.currentStep == OnboardingStep.WELCOME -> "Bắt đầu"
+                            draft.currentStep == OnboardingStep.AI_SETUP ->
+                                if (draft.isFinalStep) "Bắt đầu học ngay" else "Tiếp tục"
                             else -> "Tiếp tục"
                         }
                     val primaryTone =
                         when {
+                            isBlockedOnSpeech -> WordwayButtonTone.TANGERINE
                             draft.isFinalStep -> WordwayButtonTone.SUCCESS
                             draft.currentStep == OnboardingStep.WELCOME -> WordwayButtonTone.TANGERINE
                             else -> WordwayButtonTone.BURNT_ORANGE
                         }
+                    val primaryEnabled = !isBlockedOnSpeech || pendingSpeechIds.isNotEmpty()
                     WordwayPrimaryButton(
                         text = primaryText,
-                        icon = if (draft.isFinalStep) WordwayIconGlyph.CHECK else WordwayIconGlyph.FORWARD,
+                        icon =
+                            when {
+                                isBlockedOnSpeech -> WordwayIconGlyph.FORWARD
+                                draft.isFinalStep -> WordwayIconGlyph.CHECK
+                                else -> WordwayIconGlyph.FORWARD
+                            },
                         tone = primaryTone,
+                        enabled = primaryEnabled,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
-                            if (draft.isFinalStep) {
+                            if (isBlockedOnSpeech) {
+                                playSelectionFeedback()
+                                for (packId in pendingSpeechIds) {
+                                    when (val res = core.modelPacks.downloadPack(packId)) {
+                                        is PackDownloadOutcome.Failed -> {
+                                            onDraftChange(draft.copy(errorMessageVi = res.messageVi))
+                                            break
+                                        }
+                                        is PackDownloadOutcome.PromptRequired -> break
+                                        is PackDownloadOutcome.Started,
+                                        is PackDownloadOutcome.AlreadyInstalled,
+                                        is PackDownloadOutcome.AlreadyDownloading,
+                                        -> Unit
+                                    }
+                                }
+                            } else if (draft.isFinalStep) {
                                 finishOnboardingOffline()
                             } else {
                                 playSelectionFeedback()
@@ -505,19 +646,6 @@ fun OnboardingFlowScreen(
         prompt = modelPacksState.activePrompt,
         onResolve = { choice -> core.modelPacks.resolvePrompt(choice) },
     )
-
-    if (showCloudConsentDialog) {
-        WordwayCloudConsentDialog(
-            onDismissRequest = { showCloudConsentDialog = false },
-            onConfirm = {
-                CloudConsentGate.confirmDisclosureAndEnableCloud(
-                    core = core,
-                    onError = { msg -> onDraftChange(draft.copy(errorMessageVi = msg)) },
-                )
-                showCloudConsentDialog = false
-            },
-        )
-    }
 }
 
 @Composable
@@ -909,55 +1037,6 @@ private fun OnboardingChoiceActionCard(
 }
 
 @Composable
-private fun OnboardingDailyGoalStep(
-    selectedMinutes: Int,
-    onSelectMinutes: (Int) -> Unit,
-) {
-    OnboardingMascotSpeechRow(
-        pose = WordwayMascotPose.ARCADE,
-        messageVi = "Mục tiêu học mỗi ngày của bạn là bao nhiêu phút?",
-    )
-    val goalOptions =
-        listOf(
-            5 to "Thư giãn",
-            10 to "Đều đặn",
-            15 to "Nghiêm túc",
-            20 to "Tăng tốc",
-        )
-    goalOptions.forEach { (minutes, paceLabel) ->
-        val selected = minutes == selectedMinutes
-        OnboardingSelectableTile(
-            selected = selected,
-            onClick = { onSelectMinutes(minutes) },
-        ) {
-            WordwayText(
-                text = "$minutes phút / ngày",
-                style =
-                    WordwayDesign.typography.titleMedium.copy(
-                        fontFeatureSettings = "tnum",
-                        fontWeight = FontWeight.Bold,
-                    ),
-                color = if (selected) WordwayColors.ActionOrangePrimary else WordwayColors.InkPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            if (minutes == Learner.DEFAULT_DAILY_GOAL_MINUTES) {
-                WordwayPillTag(
-                    text = "Phổ biến",
-                    background = WordwayColors.ActionGreenSoft,
-                    contentColor = WordwayColors.PamGoodInk,
-                    borderColor = null,
-                )
-            }
-            WordwayText(
-                text = paceLabel,
-                style = WordwayDesign.typography.titleSmall,
-                color = if (selected) WordwayColors.ActionOrangeInk else WordwayColors.InkSecondary,
-            )
-        }
-    }
-}
-
-@Composable
 private fun OnboardingPermissionsStep(
     cameraGranted: Boolean,
     micGranted: Boolean,
@@ -1066,9 +1145,10 @@ private fun OnboardingPermissionsStep(
                 borderColor = WordwayColors.ActionGreenPrimary,
             )
         } else {
-            WordwaySecondaryButton(
+            WordwayPrimaryButton(
                 text = "Cấp quyền Micro",
                 icon = WordwayIconGlyph.MIC,
+                tone = WordwayButtonTone.TANGERINE,
                 compact = true,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onRequestMic,
@@ -1099,33 +1179,21 @@ private fun OnboardingAiSetupStep(
 ) {
     OnboardingMascotSpeechRow(
         pose = WordwayMascotPose.CELEBRATE,
-        messageVi = "Sẵn sàng rồi! Chọn gói AI ngoại tuyến chạy nền hoặc bắt đầu khám phá ngay.",
+        messageVi =
+            "Cài 1 gói Giọng đọc (TTS) và 1 gói Nhận diện giọng nói (ASR) bên dưới để dùng đầy đủ tính năng nhé!",
     )
 
     val recommendedPackId = learnerState.recommendedOfflinePackId
     val recommendedItem =
         modelPacksState.visibleV1Items.firstOrNull { it.descriptor.id == recommendedPackId }
             ?: modelPacksState.visibleV1Items.firstOrNull()
-    val onboardingSpeechIds =
-        remember(selectedLanguage) {
-            core.modelPacks.onboardingSpeechPackIds(selectedLanguage)
-        }
-    val onboardingSpeechItems =
-        remember(onboardingSpeechIds, modelPacksState.speechPackItems) {
-            val byId = modelPacksState.speechPackItems.associateBy { it.descriptor.id }
-            onboardingSpeechIds.mapNotNull { byId[it] }
-        }
-    val optionalAsrPackId =
-        remember(selectedLanguage) {
-            core.modelPacks.optionalOnboardingAsrPackId(selectedLanguage)
-        }
-    val optionalAsrItem =
-        remember(optionalAsrPackId, onboardingSpeechIds, modelPacksState.speechPackItems) {
-            if (optionalAsrPackId == null || optionalAsrPackId in onboardingSpeechIds) {
-                null
-            } else {
-                modelPacksState.speechPackItems.firstOrNull { it.descriptor.id == optionalAsrPackId }
-            }
+    val (ttsItems, asrItems) =
+        remember(selectedLanguage, modelPacksState.speechPackItems) {
+            resolveOnboardingSpeechCategories(
+                core = core,
+                selectedLanguage = selectedLanguage,
+                modelPacksState = modelPacksState,
+            )
         }
 
     WordwayCard(
@@ -1142,7 +1210,7 @@ private fun OnboardingAiSetupStep(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WordwayText(
-                text = "Trợ lý AI trên thiết bị",
+                text = "Trợ lý AI",
                 style = WordwayDesign.typography.titleMedium,
             )
             WordwayPillTag(
@@ -1272,75 +1340,110 @@ private fun OnboardingAiSetupStep(
         }
     }
 
-    if (onboardingSpeechItems.isNotEmpty()) {
-        WordwayCard(
-            cornerRadius = 22.dp,
-            containerColor = WordwayColors.SurfaceElevated,
-            borderColor = WordwayColors.BorderCrisp,
-            lipColor = WordwayColors.LipNeutral,
-            contentPadding = PaddingValues(16.dp),
-            showBottomLip = true,
+    if (ttsItems.isNotEmpty()) {
+        OnboardingSpeechCategoryCard(
+            title = "Giọng đọc (TTS)",
+            subtitle = "Phát âm tự nhiên không cần mạng.",
+            items = ttsItems,
+            onDownload = { packId ->
+                when (val res = core.modelPacks.downloadPack(packId)) {
+                    is PackDownloadOutcome.Failed -> onShowError(res.messageVi)
+                    is PackDownloadOutcome.Started,
+                    is PackDownloadOutcome.AlreadyInstalled,
+                    is PackDownloadOutcome.AlreadyDownloading,
+                    is PackDownloadOutcome.PromptRequired,
+                    -> Unit
+                }
+            },
+            onPause = { packId -> core.modelPacks.pauseDownload(packId) },
+        )
+    }
+
+    if (asrItems.isNotEmpty()) {
+        OnboardingSpeechCategoryCard(
+            title = "Nhận diện giọng nói (ASR)",
+            subtitle = "Hỏi bằng giọng nói và luyện phát âm ngoại tuyến.",
+            items = asrItems,
+            onDownload = { packId ->
+                when (val res = core.modelPacks.downloadPack(packId)) {
+                    is PackDownloadOutcome.Failed -> onShowError(res.messageVi)
+                    is PackDownloadOutcome.Started,
+                    is PackDownloadOutcome.AlreadyInstalled,
+                    is PackDownloadOutcome.AlreadyDownloading,
+                    is PackDownloadOutcome.PromptRequired,
+                    -> Unit
+                }
+            },
+            onPause = { packId -> core.modelPacks.pauseDownload(packId) },
+        )
+    }
+}
+
+@Composable
+private fun OnboardingSpeechCategoryCard(
+    title: String,
+    subtitle: String,
+    items: List<ModelPackItemUi>,
+    onDownload: (String) -> Unit,
+    onPause: (String) -> Unit,
+) {
+    WordwayCard(
+        cornerRadius = 22.dp,
+        containerColor = WordwayColors.SurfaceElevated,
+        borderColor = WordwayColors.BorderCrisp,
+        lipColor = WordwayColors.LipNeutral,
+        contentPadding = PaddingValues(16.dp),
+        showBottomLip = true,
+    ) {
+        val isCategoryInstalled = items.any { it.stage is PackStage.Installed }
+        val isCategoryDownloading =
+            items.any { it.stage is PackStage.Downloading || it.stage is PackStage.Verifying }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                WordwayText(
-                    text = "Giọng nói ngoại tuyến",
-                    style = WordwayDesign.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                WordwayPillTag(
-                    text = "Tùy chọn",
-                    background = WordwayColors.HeroMintBg,
-                    contentColor = WordwayColors.PamGoodInk,
-                    borderColor = null,
-                )
-            }
             WordwayText(
-                text = "Nghe và luyện nói không cần mạng.",
-                style = WordwayDesign.typography.bodySmall,
-                color = WordwayColors.InkSecondary,
+                text = title,
+                style = WordwayDesign.typography.titleMedium,
+                modifier = Modifier.weight(1f),
             )
-            onboardingSpeechItems.forEach { speechItem ->
-                OnboardingSpeechPackRow(
-                    item = speechItem,
-                    onDownload = {
-                        when (val res = core.modelPacks.downloadPack(speechItem.descriptor.id)) {
-                            is PackDownloadOutcome.Failed -> onShowError(res.messageVi)
-                            is PackDownloadOutcome.Started,
-                            is PackDownloadOutcome.AlreadyInstalled,
-                            is PackDownloadOutcome.AlreadyDownloading,
-                            is PackDownloadOutcome.PromptRequired,
-                            -> Unit
-                        }
-                    },
-                    onPause = { core.modelPacks.pauseDownload(speechItem.descriptor.id) },
-                )
+            when {
+                isCategoryInstalled ->
+                    WordwayPillTag(
+                        text = "Đã cài",
+                        icon = WordwayIconGlyph.CHECK,
+                        background = WordwayColors.ActionGreenSoft,
+                        contentColor = WordwayColors.PamGoodInk,
+                        borderColor = null,
+                    )
+                isCategoryDownloading ->
+                    WordwayPillTag(
+                        text = "Đang tải...",
+                        background = WordwayColors.HeroPeachBg,
+                        contentColor = WordwayColors.ActionOrangeInk,
+                        borderColor = WordwayColors.BorderTonal,
+                    )
+                else ->
+                    WordwayPillTag(
+                        text = "Bắt buộc",
+                        background = WordwayColors.SurfaceWarmActive,
+                        contentColor = WordwayColors.ActionOrangeInk,
+                        borderColor = WordwayColors.BorderTonal,
+                    )
             }
-            if (optionalAsrItem != null) {
-                WordwayDivider()
-                WordwayText(
-                    text = "Tùy chọn · Luyện nói đa ngôn ngữ",
-                    style = WordwayDesign.typography.labelChip,
-                    color = WordwayColors.InkSecondary,
-                )
-                OnboardingSpeechPackRow(
-                    item = optionalAsrItem,
-                    onDownload = {
-                        when (val res = core.modelPacks.downloadPack(optionalAsrItem.descriptor.id)) {
-                            is PackDownloadOutcome.Failed -> onShowError(res.messageVi)
-                            is PackDownloadOutcome.Started,
-                            is PackDownloadOutcome.AlreadyInstalled,
-                            is PackDownloadOutcome.AlreadyDownloading,
-                            is PackDownloadOutcome.PromptRequired,
-                            -> Unit
-                        }
-                    },
-                    onPause = { core.modelPacks.pauseDownload(optionalAsrItem.descriptor.id) },
-                )
-            }
+        }
+        WordwayText(
+            text = subtitle,
+            style = WordwayDesign.typography.bodySmall,
+            color = WordwayColors.InkSecondary,
+        )
+        items.forEach { speechItem ->
+            OnboardingSpeechPackRow(
+                item = speechItem,
+                onDownload = { onDownload(speechItem.descriptor.id) },
+                onPause = { onPause(speechItem.descriptor.id) },
+            )
         }
     }
 }
@@ -1354,8 +1457,6 @@ private fun OnboardingSpeechPackRow(
     val desc = item.descriptor
     val sizeLabel = WordwayDisplayLabels.formatBytesVi(desc.sizeBytes)
     val title = WordwayDisplayLabels.offlinePackFriendlyTitleVi(desc.id)
-    val roleLabel = if (desc.packRole == ModelPackRole.SPEECH_ASR) "Nghe giọng" else "Giọng đọc"
-    val roleIcon = if (desc.packRole == ModelPackRole.SPEECH_ASR) WordwayIconGlyph.MIC else WordwayIconGlyph.SPEAKER
     val stage = item.stage
 
     Column(
@@ -1374,23 +1475,11 @@ private fun OnboardingSpeechPackRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WordwayPillTag(
-                        text = roleLabel,
-                        icon = roleIcon,
-                        background = WordwayColors.HeroPeachBg,
-                        contentColor = WordwayColors.ActionOrangeInk,
-                        borderColor = null,
-                    )
-                    WordwayText(
-                        text = title,
-                        style = WordwayDesign.typography.titleSmall,
-                        color = WordwayColors.InkPrimary,
-                    )
-                }
+                WordwayText(
+                    text = title,
+                    style = WordwayDesign.typography.titleSmall,
+                    color = WordwayColors.InkPrimary,
+                )
                 WordwayText(
                     text = "$sizeLabel · ${WordwayDisplayLabels.offlinePackFriendlySubtitleVi(desc.id)}",
                     style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),

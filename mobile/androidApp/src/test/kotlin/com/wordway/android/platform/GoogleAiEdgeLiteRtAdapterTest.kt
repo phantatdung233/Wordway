@@ -447,4 +447,73 @@ class GoogleAiEdgeLiteRtAdapterTest {
             ),
         )
     }
+
+    @Test
+    fun warmupStateTracksLifecycleTransitionsAndBackendPolicyHonorsCachedPreference() =
+        withTempModelFile { modelFile ->
+            runBlocking<Unit> {
+                val initEntered = CountDownLatch(1)
+                val releaseInit = CountDownLatch(1)
+                val adapter =
+                    GoogleAiEdgeLiteRtAdapter(
+                        closeDispatcher = Dispatchers.IO,
+                        engineInitializer = { _, _ ->
+                            initEntered.countDown()
+                            releaseInit.await(5, TimeUnit.SECONDS)
+                            object : LiteRtNativeEngine {
+                                override fun isInitialized(): Boolean = true
+
+                                override fun createConversation(): LiteRtNativeConversation =
+                                    error("Unused in prewarm test")
+
+                                override fun close() = Unit
+                            }
+                        },
+                    )
+                assertEquals(OfflineAiWarmupState.IDLE, adapter.warmupState.value)
+
+                val prewarmDeferred = async(Dispatchers.IO) { adapter.prewarm(modelFile.absolutePath) }
+                assertTrue(initEntered.await(5, TimeUnit.SECONDS))
+                assertEquals(OfflineAiWarmupState.INITIALIZING, adapter.warmupState.value)
+
+                releaseInit.countDown()
+                prewarmDeferred.await()
+                assertEquals(OfflineAiWarmupState.READY, adapter.warmupState.value)
+
+                adapter.close()
+                assertEquals(OfflineAiWarmupState.IDLE, adapter.warmupState.value)
+
+                val failingAdapter =
+                    GoogleAiEdgeLiteRtAdapter(
+                        closeDispatcher = Dispatchers.IO,
+                        engineInitializer = { _, _ -> error("Backend init failed") },
+                    )
+                failingAdapter.prewarm(modelFile.absolutePath)
+                assertEquals(OfflineAiWarmupState.FAILED, failingAdapter.warmupState.value)
+                failingAdapter.close()
+
+                assertEquals(
+                    listOf("GPU", "CPU_WITH_AUDIO", "CPU_VISION_ONLY"),
+                    LiteRtBackendPolicy.resolveCandidateBackendNames(cachedBackendName = null, skipGpu = false),
+                )
+                assertEquals(
+                    listOf("CPU_WITH_AUDIO", "CPU_VISION_ONLY"),
+                    LiteRtBackendPolicy.resolveCandidateBackendNames(
+                        cachedBackendName = "CPU_WITH_AUDIO",
+                        skipGpu = false,
+                    ),
+                )
+                assertEquals(
+                    listOf("CPU_VISION_ONLY", "CPU_WITH_AUDIO"),
+                    LiteRtBackendPolicy.resolveCandidateBackendNames(
+                        cachedBackendName = "CPU_VISION_ONLY",
+                        skipGpu = false,
+                    ),
+                )
+                assertEquals(
+                    listOf("CPU_WITH_AUDIO", "CPU_VISION_ONLY"),
+                    LiteRtBackendPolicy.resolveCandidateBackendNames(cachedBackendName = "GPU", skipGpu = true),
+                )
+            }
+        }
 }

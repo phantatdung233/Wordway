@@ -1,9 +1,12 @@
 package com.wordway.android.platform
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Build
 import android.util.Log
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.framework.image.ByteBufferExtractor
@@ -12,6 +15,7 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.interactivesegmenterlegacy.InteractiveSegmenterLegacy
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmentationResult
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import com.wordway.shared.core.ask.ObjectCutoutPort
@@ -25,6 +29,9 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -63,6 +70,36 @@ data class StickerCutoutResult(
     val usedMagicTouch: Boolean,
     val foregroundCoverage: Float = 0f,
 )
+
+data class MlKitGuardDecision(
+    val allowMlKit: Boolean,
+    val newlyTripped: Boolean,
+)
+
+/**
+ * Pure circuit-breaker policy that permanently bypasses Google Play Services ML Kit Subject
+ * Segmentation for the current GMS version whenever a prior process died mid-JNI inside ML Kit,
+ * automatically re-enabling after GMS updates.
+ */
+object MlKitCrashGuardPolicy {
+    fun evaluate(
+        currentGmsVersion: Long,
+        inflightGmsVersion: Long,
+        trippedGmsVersion: Long,
+        runtimeEnabled: Boolean = true,
+    ): MlKitGuardDecision {
+        if (!runtimeEnabled) {
+            return MlKitGuardDecision(allowMlKit = false, newlyTripped = false)
+        }
+        if (trippedGmsVersion > 0L && trippedGmsVersion == currentGmsVersion) {
+            return MlKitGuardDecision(allowMlKit = false, newlyTripped = false)
+        }
+        if (inflightGmsVersion > 0L && inflightGmsVersion == currentGmsVersion) {
+            return MlKitGuardDecision(allowMlKit = false, newlyTripped = true)
+        }
+        return MlKitGuardDecision(allowMlKit = true, newlyTripped = false)
+    }
+}
 
 /**
  * Pure-Kotlin pixel compositor that converts a MagicTouch foreground confidence mask into a
@@ -250,6 +287,86 @@ object MagicTouchStickerCompositor {
                     dx * dx + dy * dy
                 }
         return nearestSubject?.let { projectSubjectToFullMask(it, imageWidth, imageHeight) }
+    }
+
+    /**
+     * Crops a square-padded foreground confidence mask back to the original centered source bounds.
+     */
+    fun cropPaddedConfidenceMask(
+        paddedMask: FloatArray?,
+        paddedWidth: Int,
+        paddedHeight: Int,
+        offsetX: Int,
+        offsetY: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): FloatArray? {
+        if (paddedMask == null || paddedWidth <= 0 || paddedHeight <= 0) return null
+        if (targetWidth <= 0 || targetHeight <= 0) return null
+        if (offsetX < 0 || offsetY < 0) return null
+        if (offsetX + targetWidth > paddedWidth || offsetY + targetHeight > paddedHeight) return null
+        if (paddedMask.size < paddedWidth * paddedHeight) return null
+        if (offsetX == 0 && offsetY == 0 && paddedWidth == targetWidth && paddedHeight == targetHeight) {
+            return paddedMask
+        }
+        val cropped = FloatArray(targetWidth * targetHeight)
+        for (y in 0 until targetHeight) {
+            val srcStart = (offsetY + y) * paddedWidth + offsetX
+            paddedMask.copyInto(
+                destination = cropped,
+                destinationOffset = y * targetWidth,
+                startIndex = srcStart,
+                endIndex = srcStart + targetWidth,
+            )
+        }
+        return cropped
+    }
+
+    /**
+     * Converts a normalized `(x, y)` tap into clamped pixel coordinates for MediaPipe
+     * `tasks-vision:1.3.0`, whose proto3 `RegionOfInterestProto.Point` omits `setNormalized(true)`.
+     */
+    fun toPixelRoiPoint(
+        tapNormalizedX: Float,
+        tapNormalizedY: Float,
+        imageWidth: Int,
+        imageHeight: Int,
+    ): Pair<Float, Float> {
+        if (imageWidth <= 2 || imageHeight <= 2) {
+            return 0f to 0f
+        }
+        val maxX = (imageWidth - 2).toFloat()
+        val maxY = (imageHeight - 2).toFloat()
+        val pxX = (tapNormalizedX.coerceIn(0.05f, 0.95f) * (imageWidth - 1)).coerceIn(1f, maxX)
+        val pxY = (tapNormalizedY.coerceIn(0.05f, 0.95f) * (imageHeight - 1)).coerceIn(1f, maxY)
+        return pxX to pxY
+    }
+
+    /**
+     * Builds a 5-point clamped pixel scribble cross around a normalized tap center.
+     */
+    fun toPixelScribbleCross(
+        tapNormalizedX: Float,
+        tapNormalizedY: Float,
+        imageWidth: Int,
+        imageHeight: Int,
+        radiusFraction: Float = 0.04f,
+    ): List<Pair<Float, Float>> {
+        if (imageWidth <= 2 || imageHeight <= 2) {
+            return emptyList()
+        }
+        val (cx, cy) = toPixelRoiPoint(tapNormalizedX, tapNormalizedY, imageWidth, imageHeight)
+        val maxX = (imageWidth - 2).toFloat()
+        val maxY = (imageHeight - 2).toFloat()
+        val maxAllowedRadius = min(maxX - 1f, maxY - 1f) * 0.4f
+        val delta = max(8f, min(imageWidth, imageHeight) * radiusFraction).coerceAtMost(maxAllowedRadius)
+        return listOf(
+            (cx - delta).coerceIn(1f, maxX) to cy,
+            cx to cy,
+            (cx + delta).coerceIn(1f, maxX) to cy,
+            cx to (cy - delta).coerceIn(1f, maxY),
+            cx to (cy + delta).coerceIn(1f, maxY),
+        )
     }
 
     private fun projectSubjectToFullMask(
@@ -615,9 +732,38 @@ class AndroidMagicTouchStickerProcessor(
 ) : AutoCloseable {
     private val mlKitLock = Any()
     private var mlKitSegmenter: SubjectSegmenter? = null
+    private val mlKitInflightCounter = AtomicInteger(0)
 
     private val segmenterLock = Any()
     private var segmenter: InteractiveSegmenterLegacy? = null
+
+    private fun resolveGmsVersionCode(): Long =
+        runCatching {
+            val pm = context.packageManager
+            val info =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(
+                        GMS_PACKAGE_NAME,
+                        PackageManager.PackageInfoFlags.of(0L),
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(GMS_PACKAGE_NAME, 0)
+                }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        }.getOrDefault(DEFAULT_GMS_VERSION_FALLBACK)
+
+    private fun clearInflightGuard(prefs: android.content.SharedPreferences) {
+        if (mlKitInflightCounter.decrementAndGet() <= 0) {
+            mlKitInflightCounter.set(0)
+            prefs.edit().putLong(KEY_INFLIGHT_GMS_VERSION, -1L).commit()
+        }
+    }
 
     private fun getOrCreateMlKitSegmenter(): SubjectSegmenter? =
         synchronized(mlKitLock) {
@@ -691,6 +837,9 @@ class AndroidMagicTouchStickerProcessor(
                     ?: return@withContext StickerCutoutResult(stickerUri = null, usedMagicTouch = false)
 
             try {
+                if (workingBitmap.isRecycled || workingBitmap.width <= 0 || workingBitmap.height <= 0) {
+                    return@withContext StickerCutoutResult(stickerUri = null, usedMagicTouch = false)
+                }
                 val srcPixels = IntArray(workingBitmap.width * workingBitmap.height)
                 workingBitmap.getPixels(
                     srcPixels,
@@ -727,7 +876,9 @@ class AndroidMagicTouchStickerProcessor(
                 Log.w(TAG, "ObjectSticker segmentation failed: ${err.javaClass.simpleName}: ${err.message}", err)
                 StickerCutoutResult(stickerUri = null, usedMagicTouch = false)
             } finally {
-                workingBitmap.recycle()
+                if (!workingBitmap.isRecycled) {
+                    runCatching { workingBitmap.recycle() }
+                }
             }
         }
 
@@ -738,17 +889,83 @@ class AndroidMagicTouchStickerProcessor(
         tapNormalizedY: Float,
         outputSizePx: Int,
     ): ComposedStickerBuffer? {
+        if (workingBitmap.isRecycled) return null
+        val prefs = context.getSharedPreferences(ML_KIT_GUARD_PREFS, Context.MODE_PRIVATE)
+        val gmsVersion = resolveGmsVersionCode()
+        val guardDecision =
+            MlKitCrashGuardPolicy.evaluate(
+                currentGmsVersion = gmsVersion,
+                inflightGmsVersion = prefs.getLong(KEY_INFLIGHT_GMS_VERSION, -1L),
+                trippedGmsVersion = prefs.getLong(KEY_TRIPPED_GMS_VERSION, -1L),
+                runtimeEnabled = ML_KIT_RUNTIME_ENABLED,
+            )
+        if (guardDecision.newlyTripped) {
+            prefs
+                .edit()
+                .putLong(KEY_TRIPPED_GMS_VERSION, gmsVersion)
+                .putLong(KEY_INFLIGHT_GMS_VERSION, -1L)
+                .commit()
+            Log.w(
+                TAG,
+                "ML Kit SubjectSegmentation crashed natively in a prior session " +
+                    "(gmsVersion=$gmsVersion); bypassing ML Kit and using magic_touch.tflite",
+            )
+            return null
+        }
+        if (!guardDecision.allowMlKit) {
+            return null
+        }
+
         val activeMlKit = getOrCreateMlKitSegmenter() ?: return null
-        val inputImage = InputImage.fromBitmap(workingBitmap, 0)
+        val srcW = workingBitmap.width
+        val srcH = workingBitmap.height
+        val side = max(srcW, srcH)
+        val offsetX = (side - srcW) / 2
+        val offsetY = (side - srcH) / 2
+        // Square-pad non-square bitmaps to avoid non-square 7x7 native filter over-reads, and isolate
+        // a dedicated bitmap whose recycle waits for Task completion even on timeout/cancel.
+        val mlKitBitmap =
+            runCatching {
+                if (srcW == srcH) {
+                    workingBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                } else {
+                    Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { padded ->
+                        Canvas(padded).drawBitmap(workingBitmap, offsetX.toFloat(), offsetY.toFloat(), null)
+                    }
+                }
+            }.getOrNull() ?: return null
+        val paddedWidth = mlKitBitmap.width
+        val paddedHeight = mlKitBitmap.height
+        val inputImage = InputImage.fromBitmap(mlKitBitmap, 0)
+        var recycleBoundToTask = false
+        val guardCleared = AtomicBoolean(false)
+        var pendingTaskRef: Task<SubjectSegmentationResult>? = null
         val result =
             try {
                 withContext(Dispatchers.IO) {
+                    mlKitInflightCounter.incrementAndGet()
+                    prefs.edit().putLong(KEY_INFLIGHT_GMS_VERSION, gmsVersion).commit()
                     val task =
                         synchronized(mlKitLock) {
                             if (mlKitSegmenter !== activeMlKit) return@synchronized null
-                            activeMlKit.process(inputImage)
+                            activeMlKit.process(inputImage).also { pendingTask ->
+                                pendingTaskRef = pendingTask
+                                recycleBoundToTask = true
+                                pendingTask.addOnCompleteListener {
+                                    if (!mlKitBitmap.isRecycled) {
+                                        runCatching { mlKitBitmap.recycle() }
+                                    }
+                                    if (guardCleared.compareAndSet(false, true)) {
+                                        clearInflightGuard(prefs)
+                                    }
+                                }
+                            }
                         } ?: return@withContext null
-                    Tasks.await(task, ML_KIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    Tasks.await(task, ML_KIT_TIMEOUT_SECONDS, TimeUnit.SECONDS).also {
+                        if (guardCleared.compareAndSet(false, true)) {
+                            clearInflightGuard(prefs)
+                        }
+                    }
                 } ?: return null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -756,6 +973,12 @@ class AndroidMagicTouchStickerProcessor(
                 Thread.currentThread().interrupt()
                 throw CancellationException("ML Kit SubjectSegmentation interrupted", interrupted)
             } catch (err: Throwable) {
+                if (err !is TimeoutException &&
+                    pendingTaskRef?.isComplete != false &&
+                    guardCleared.compareAndSet(false, true)
+                ) {
+                    clearInflightGuard(prefs)
+                }
                 Log.w(
                     TAG,
                     "ML Kit SubjectSegmentation failed/timed out (${err.javaClass.simpleName}: ${err.message}); " +
@@ -763,20 +986,38 @@ class AndroidMagicTouchStickerProcessor(
                     err,
                 )
                 return null
+            } finally {
+                if (!recycleBoundToTask) {
+                    if (!mlKitBitmap.isRecycled) {
+                        runCatching { mlKitBitmap.recycle() }
+                    }
+                    if (guardCleared.compareAndSet(false, true)) {
+                        clearInflightGuard(prefs)
+                    }
+                }
             }
 
         val subjects =
             result.subjects.mapNotNull { subject ->
                 val floats = copyFloatBuffer(subject.confidenceMask) ?: return@mapNotNull null
                 SubjectCandidateMask(
-                    startX = subject.startX,
-                    startY = subject.startY,
+                    startX = subject.startX - offsetX,
+                    startY = subject.startY - offsetY,
                     width = subject.width,
                     height = subject.height,
                     confidenceMask = floats,
                 )
             }
-        val fgFloats = copyFloatBuffer(result.foregroundConfidenceMask)
+        val fgFloats =
+            MagicTouchStickerCompositor.cropPaddedConfidenceMask(
+                paddedMask = copyFloatBuffer(result.foregroundConfidenceMask),
+                paddedWidth = paddedWidth,
+                paddedHeight = paddedHeight,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                targetWidth = srcW,
+                targetHeight = srcH,
+            )
         val selectedMask =
             MagicTouchStickerCompositor.selectAndProjectSubjectMask(
                 imageWidth = workingBitmap.width,
@@ -829,44 +1070,62 @@ class AndroidMagicTouchStickerProcessor(
         tapNormalizedY: Float,
         outputSizePx: Int,
     ): ComposedStickerBuffer? {
+        if (workingBitmap.isRecycled) return null
         val activeSegmenter = getOrCreateSegmenter() ?: return null
-        val pointRoi =
-            InteractiveSegmenterLegacy.RegionOfInterest.create(
-                NormalizedKeypoint.create(tapNormalizedX, tapNormalizedY),
-            )
-        val pointComposed =
-            runMagicTouchRoi(
-                activeSegmenter = activeSegmenter,
-                workingBitmap = workingBitmap,
-                srcPixels = srcPixels,
-                roi = pointRoi,
-                roiLabel = "point",
+        val srcW = workingBitmap.width
+        val srcH = workingBitmap.height
+
+        // ponytail: tasks-vision 1.3.0 omits setNormalized(true), upgrade when MediaPipe fixes proto3 ROI flag
+        val (pxX, pxY) =
+            MagicTouchStickerCompositor.toPixelRoiPoint(
                 tapNormalizedX = tapNormalizedX,
                 tapNormalizedY = tapNormalizedY,
-                outputSizePx = outputSizePx,
+                imageWidth = srcW,
+                imageHeight = srcH,
             )
-        if (pointComposed != null) return pointComposed
+        val pixelScribble =
+            MagicTouchStickerCompositor
+                .toPixelScribbleCross(
+                    tapNormalizedX = tapNormalizedX,
+                    tapNormalizedY = tapNormalizedY,
+                    imageWidth = srcW,
+                    imageHeight = srcH,
+                ).map { (x, y) -> NormalizedKeypoint.create(x, y) }
 
-        val delta = 0.04f
-        val scribblePoints =
-            listOf(
-                NormalizedKeypoint.create((tapNormalizedX - delta).coerceIn(0.05f, 0.95f), tapNormalizedY),
-                NormalizedKeypoint.create(tapNormalizedX, tapNormalizedY),
-                NormalizedKeypoint.create((tapNormalizedX + delta).coerceIn(0.05f, 0.95f), tapNormalizedY),
-                NormalizedKeypoint.create(tapNormalizedX, (tapNormalizedY - delta).coerceIn(0.05f, 0.95f)),
-                NormalizedKeypoint.create(tapNormalizedX, (tapNormalizedY + delta).coerceIn(0.05f, 0.95f)),
-            )
-        val scribbleRoi = InteractiveSegmenterLegacy.RegionOfInterest.create(scribblePoints)
-        return runMagicTouchRoi(
-            activeSegmenter = activeSegmenter,
-            workingBitmap = workingBitmap,
-            srcPixels = srcPixels,
-            roi = scribbleRoi,
-            roiLabel = "scribble",
-            tapNormalizedX = tapNormalizedX,
-            tapNormalizedY = tapNormalizedY,
-            outputSizePx = outputSizePx,
-        )
+        val candidates =
+            buildList {
+                if (srcW > 2 && srcH > 2) {
+                    val pixelPointRoi =
+                        InteractiveSegmenterLegacy.RegionOfInterest.create(
+                            NormalizedKeypoint.create(pxX, pxY),
+                        )
+                    add("point-px" to pixelPointRoi)
+                }
+                if (pixelScribble.isNotEmpty()) {
+                    add("scribble-px" to InteractiveSegmenterLegacy.RegionOfInterest.create(pixelScribble))
+                }
+                val normalizedPointRoi =
+                    InteractiveSegmenterLegacy.RegionOfInterest.create(
+                        NormalizedKeypoint.create(tapNormalizedX, tapNormalizedY),
+                    )
+                add("point-norm" to normalizedPointRoi)
+            }
+
+        for ((label, roi) in candidates) {
+            val composed =
+                runMagicTouchRoi(
+                    activeSegmenter = activeSegmenter,
+                    workingBitmap = workingBitmap,
+                    srcPixels = srcPixels,
+                    roi = roi,
+                    roiLabel = label,
+                    tapNormalizedX = tapNormalizedX,
+                    tapNormalizedY = tapNormalizedY,
+                    outputSizePx = outputSizePx,
+                )
+            if (composed != null) return composed
+        }
+        return null
     }
 
     private fun runMagicTouchRoi(
@@ -981,13 +1240,13 @@ class AndroidMagicTouchStickerProcessor(
 
     private fun copyFloatBuffer(buffer: FloatBuffer?): FloatArray? {
         if (buffer == null) return null
-        val dup = buffer.duplicate()
-        dup.rewind()
-        val count = dup.remaining()
-        if (count <= 0) return null
-        val out = FloatArray(count)
-        dup.get(out)
-        return out
+        return runCatching {
+            val dup = buffer.duplicate()
+            dup.rewind()
+            val count = dup.remaining()
+            if (count <= 0) return@runCatching null
+            FloatArray(count).also { dup.get(it) }
+        }.getOrNull()
     }
 
     fun pruneOrphanedStickers(
@@ -1089,6 +1348,14 @@ class AndroidMagicTouchStickerProcessor(
         const val MAGIC_TOUCH_ASSET_PATH = "magic_touch.tflite"
         private const val STICKER_FILE_PREFIX = "sticker-obj-"
         private const val ML_KIT_TIMEOUT_SECONDS = 4L
+        private const val ML_KIT_GUARD_PREFS = "wordway_mlkit_guard"
+        private const val KEY_INFLIGHT_GMS_VERSION = "mlkit_subject_seg_inflight_gms_version"
+        private const val KEY_TRIPPED_GMS_VERSION = "mlkit_subject_seg_tripped_gms_version"
+        private const val GMS_PACKAGE_NAME = "com.google.android.gms"
+        private const val DEFAULT_GMS_VERSION_FALLBACK = 1L
+
+        // ponytail: ML Kit beta SIGSEGV fallback, upgrade when stable Play Services stops crashing on MediaTek
+        private const val ML_KIT_RUNTIME_ENABLED = false
         private const val MAX_ORPHAN_STICKER_FILES = 40
         private const val MAGIC_TOUCH_INPUT_MAX_EDGE_PX = 512
         private const val STICKER_OUTPUT_SIZE_PX = 512

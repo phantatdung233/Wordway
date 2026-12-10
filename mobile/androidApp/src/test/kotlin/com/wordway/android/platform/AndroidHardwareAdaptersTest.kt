@@ -86,6 +86,10 @@ class AndroidHardwareAdaptersTest {
         val modLevel = WavPcmEncoder.computeNormalizedAmplitude(moderateSpeech, moderateSpeech.size)
         assertTrue(modLevel > 0.15f && modLevel < 0.85f, "Expected moderate amplitude, got $modLevel")
 
+        val quietSpeech = ShortArray(256) { idx -> if (idx % 2 == 0) 100 else -100 }
+        val quietLevel = WavPcmEncoder.computeNormalizedAmplitude(quietSpeech, quietSpeech.size)
+        assertTrue(quietLevel > 0.08f, "Expected quiet handheld speech to remain visibly above 0.08, got $quietLevel")
+
         val clipping = ShortArray(256) { Short.MAX_VALUE }
         val maxLevel = WavPcmEncoder.computeNormalizedAmplitude(clipping, clipping.size)
         assertEquals(1f, maxLevel)

@@ -1181,7 +1181,7 @@ def test_guided_ux_and_audio_parity_rejects_settings_5group_regressions(tmp_path
         root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt"
     )
     settings_text = settings_kt.read_text(encoding="utf-8")
-    settings_text = settings_text.replace("Moments & Quyền riêng tư", "Riêng tư cũ")
+    settings_text = settings_text.replace("Quyền riêng tư", "Riêng tư cũ")
     settings_text = settings_text.replace("Khuyên dùng cho máy này", "Gợi ý")
     settings_text = settings_text.replace("withdrawCloudConsent", "removedWithdraw")
     settings_text = settings_text.replace("updateTrackLevel", "removedTrackLevel")
@@ -1206,9 +1206,9 @@ def test_guided_ux_and_audio_parity_rejects_settings_5group_regressions(tmp_path
     )
     assert any("WordwayTabsView.swift" in err and "Link(" in err for err in errors), errors
 
-    assert any(
-        "PacksAndSettingsScreen.kt" in err and "Moments & Quyền riêng tư" in err for err in errors
-    ), errors
+    assert any("PacksAndSettingsScreen.kt" in err and "Quyền riêng tư" in err for err in errors), (
+        errors
+    )
     assert any(
         "PacksAndSettingsScreen.kt" in err and "Khuyên dùng cho máy này" in err for err in errors
     ), errors
@@ -1530,7 +1530,7 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
     settings_kt.write_text(
         settings_kt.read_text(encoding="utf-8")
         .replace("speechPackItems", "removedSpeechPacks")
-        .replace("Giọng nói ngoại tuyến", "Gói cũ"),
+        .replace("Giọng đọc (TTS)", "Gói cũ"),
         encoding="utf-8",
     )
 
@@ -1581,9 +1581,9 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
     assert any("PacksAndSettingsScreen.kt" in err and "speechPackItems" in err for err in errors), (
         errors
     )
-    assert any(
-        "PacksAndSettingsScreen.kt" in err and "Giọng nói ngoại tuyến" in err for err in errors
-    ), errors
+    assert any("PacksAndSettingsScreen.kt" in err and "Giọng đọc (TTS)" in err for err in errors), (
+        errors
+    )
     assert any("WordwayTabsView.swift" in err and "speechPackItems" in err for err in errors), (
         errors
     )
@@ -1627,7 +1627,7 @@ def test_onnx_speech_compliance_rejects_missing_pipes_silent_catch_and_mobile_vi
     runtime_text = runtime_text.replace("} catch (err: Throwable) {", "} catch (_: Throwable) {")
     runtime_kt.write_text(runtime_text, encoding="utf-8")
 
-    # 3. Strip Settings "Nghe thử" & Onboarding "Giọng nói ngoại tuyến" on both OSes
+    # 3. Strip Settings "Nghe thử" & Onboarding ASR/TTS category headings
     settings_kt = (
         root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt"
     )
@@ -1639,7 +1639,7 @@ def test_onnx_speech_compliance_rejects_missing_pipes_silent_catch_and_mobile_vi
         root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/OnboardingFlowScreen.kt"
     )
     onboarding_kt.write_text(
-        onboarding_kt.read_text(encoding="utf-8").replace("Giọng nói ngoại tuyến", "Âm thanh"),
+        onboarding_kt.read_text(encoding="utf-8").replace("Nhận diện giọng nói (ASR)", "Âm thanh"),
         encoding="utf-8",
     )
     tabs_swift = root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
@@ -1682,7 +1682,7 @@ def test_onnx_speech_compliance_rejects_missing_pipes_silent_catch_and_mobile_vi
     assert any("PacksAndSettingsScreen.kt" in err and "Nghe thử" in err for err in errors), errors
     assert any("WordwayTabsView.swift" in err and "Nghe thử" in err for err in errors), errors
     assert any(
-        "OnboardingFlowScreen.kt" in err and "Giọng nói ngoại tuyến" in err for err in errors
+        "OnboardingFlowScreen.kt" in err and "Nhận diện giọng nói (ASR)" in err for err in errors
     ), errors
     assert any(
         "WordwayOnboardingView.swift" in err and "Giọng nói ngoại tuyến" in err for err in errors

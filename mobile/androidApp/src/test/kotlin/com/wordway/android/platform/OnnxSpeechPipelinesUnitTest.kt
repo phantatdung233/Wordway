@@ -3,6 +3,8 @@ package com.wordway.android.platform
 import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.packs.ModelPackCatalog
 import com.wordway.shared.core.speech.OnnxSpeechPackManifest
+import com.wordway.shared.core.speech.ResolvedSpeechPack
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.file.Files
 import java.util.Base64
@@ -455,15 +457,193 @@ class OnnxSpeechPipelinesUnitTest {
             assertTrue(chunk.length <= 120, "Oversized JA clause chunk exceeded 120 chars: ${chunk.length}")
         }
 
-        // Adaptive diffusion steps: <= 25 chars -> 3 steps, > 25 chars -> 5 steps
-        assertEquals(3, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("coffee"))
-        assertEquals(3, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("  こんにちは  "))
-        assertEquals(3, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("a".repeat(25)))
-        assertEquals(5, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("a".repeat(26)))
+        // Adaptive diffusion steps: <= 25 chars -> 8 steps (noise-free 1-word clarity), > 25 chars -> 6 steps
+        assertEquals(8, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("coffee"))
+        assertEquals(8, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("  こんにちは  "))
+        assertEquals(8, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("a".repeat(25)))
+        assertEquals(6, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("a".repeat(26)))
         assertEquals(
-            5,
+            6,
             Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("I drink a warm cup of coffee every morning."),
         )
         assertEquals(2, Supertonic3OnnxTtsPipeline.resolveDiffusionSteps("coffee", defaultSteps = 2))
+    }
+
+    @Test
+    fun `RmsVadEndpointDetector adapts to quiet microphones and triggers no-speech timeout cleanly`() {
+        val quietMicVad = RmsVadEndpointDetector()
+        // Quiet ambient floor (~0.00045 RMS, typical on Vivo VOICE_RECOGNITION source)
+        repeat(6) {
+            assertFalse(quietMicVad.onFrame(rawRms = 0.00045f, frameDurationMs = 100L))
+        }
+        assertFalse(quietMicVad.hasDetectedSpeech)
+
+        // Quiet conversational speech (~0.0020 RMS) triggers speech onset on adaptive floor
+        repeat(6) {
+            assertFalse(quietMicVad.onFrame(rawRms = 0.0020f, frameDurationMs = 100L))
+        }
+        assertTrue(quietMicVad.hasDetectedSpeech)
+
+        // Trailing quiet (~0.00045 RMS) endpoints cleanly at 1,100ms
+        repeat(10) {
+            assertFalse(quietMicVad.onFrame(rawRms = 0.00045f, frameDurationMs = 100L))
+        }
+        assertTrue(quietMicVad.onFrame(rawRms = 0.00045f, frameDurationMs = 100L))
+        assertTrue(quietMicVad.isEndpointTriggered)
+
+        // Pure no-speech idle timeout closes cleanly after 5,500ms without hanging forever
+        val silentVad = RmsVadEndpointDetector()
+        repeat(54) {
+            assertFalse(silentVad.onFrame(rawRms = 0.0004f, frameDurationMs = 100L))
+        }
+        assertTrue(silentVad.onFrame(rawRms = 0.0004f, frameDurationMs = 100L))
+        assertFalse(silentVad.hasDetectedSpeech)
+        assertTrue(silentVad.isEndpointTriggered)
+    }
+
+    @Test
+    fun `normalizeSpeechPcmForAsr boosts quiet speech while keeping silence quiet`() {
+        val digitalSilence = FloatArray(1000) { idx -> if (idx % 2 == 0) 0.0002f else -0.0002f }
+        val normalizedSilence = normalizeSpeechPcmForAsr(digitalSilence)
+        assertTrue(normalizedSilence.maxOf { abs(it) } < 0.001f)
+
+        val quietSpeech =
+            FloatArray(1600) { idx ->
+                0.005f + 0.015f * sin(2.0 * PI * 220.0 * idx / 16000.0).toFloat()
+            }
+        val boostedSpeech = normalizeSpeechPcmForAsr(quietSpeech)
+        val boostedPeak = boostedSpeech.maxOf { abs(it) }
+        assertTrue(boostedPeak in 0.45f..0.75f, "Expected boosted ASR peak near 0.70, got $boostedPeak")
+    }
+
+    @Test
+    fun `prepareCleanPcm16 removes DC offset soft-limits hot peaks and pads silent fade edges`() {
+        val sampleRateHz = 44_100
+        val inputSamples =
+            FloatArray(sampleRateHz / 2) { idx ->
+                0.25f + 1.4f * sin(2.0 * PI * 440.0 * idx / sampleRateHz.toDouble()).toFloat()
+            }
+        val pcm16 = prepareCleanPcm16(samples = inputSamples, sampleRateHz = sampleRateHz)
+
+        val expectedLeadZeros = (sampleRateHz * 25L / 1_000L).toInt()
+        val expectedTrailZeros = (sampleRateHz * 60L / 1_000L).toInt()
+        assertEquals(expectedLeadZeros + inputSamples.size + expectedTrailZeros, pcm16.size)
+        for (i in 0 until expectedLeadZeros) {
+            assertEquals(0.toShort(), pcm16[i], "Expected silent head padding at index $i")
+        }
+        for (i in (pcm16.size - expectedTrailZeros) until pcm16.size) {
+            assertEquals(0.toShort(), pcm16[i], "Expected silent tail padding at index $i")
+        }
+        val peakSample = pcm16.maxOf { abs(it.toInt()) }
+        assertTrue(
+            peakSample <= (0.80f * Short.MAX_VALUE).toInt(),
+            "Expected peak soft-limited below 80% FS (-2.1 dBFS) to avoid clipping, got $peakSample",
+        )
+    }
+
+    @Test
+    fun `RmsVadEndpointDetector ignores initial zero warmup frames without locking noise floor to zero`() {
+        val vad = RmsVadEndpointDetector()
+        // Initial DMA warmup zero-RMS buffers must not seed noiseFloorRms = 0f
+        repeat(3) {
+            assertFalse(vad.onFrame(rawRms = 0f, frameDurationMs = 100L))
+        }
+        assertFalse(vad.hasDetectedSpeech)
+
+        // Normal room ambient noise (~0.0020 RMS) after zero frames must NOT false-trigger speech
+        repeat(6) {
+            assertFalse(vad.onFrame(rawRms = 0.0020f, frameDurationMs = 100L))
+        }
+        assertFalse(vad.hasDetectedSpeech)
+
+        // Spoken phrase (~0.0060 RMS > 2.6 * 0.0020) triggers speech onset, then trailing ambient endpoints
+        repeat(6) {
+            assertFalse(vad.onFrame(rawRms = 0.0060f, frameDurationMs = 100L))
+        }
+        assertTrue(vad.hasDetectedSpeech)
+
+        repeat(10) {
+            assertFalse(vad.onFrame(rawRms = 0.0020f, frameDurationMs = 100L))
+        }
+        assertTrue(vad.onFrame(rawRms = 0.0020f, frameDurationMs = 100L))
+        assertTrue(vad.isEndpointTriggered)
+
+        // Continuous pure-zero warmup frames still time out cleanly at 5,500ms
+        val pureZeroVad = RmsVadEndpointDetector()
+        repeat(54) {
+            assertFalse(pureZeroVad.onFrame(rawRms = 0f, frameDurationMs = 100L))
+        }
+        assertTrue(pureZeroVad.onFrame(rawRms = 0f, frameDurationMs = 100L))
+        assertFalse(pureZeroVad.hasDetectedSpeech)
+        assertTrue(pureZeroVad.isEndpointTriggered)
+    }
+
+    @Test
+    fun `AndroidOnnxAsrRunner warmUpSessions caches all 3 Zipformer sessions across repeated warmup calls`() {
+        val packDir = Files.createTempDirectory("wordway-zipformer-warmup").toFile()
+        try {
+            val encFile = File(packDir, "encoder-epoch-12-avg-8.int8.onnx").apply { writeBytes(byteArrayOf(1, 2)) }
+            val decFile = File(packDir, "decoder-epoch-12-avg-8.onnx").apply { writeBytes(byteArrayOf(3, 4)) }
+            val joinFile = File(packDir, "joiner-epoch-12-avg-8.int8.onnx").apply { writeBytes(byteArrayOf(5, 6)) }
+            val tokensFile = File(packDir, "tokens.txt").apply { writeText("<blk> 0\n▁xin 1\n") }
+            val manifest =
+                OnnxSpeechPackManifest(
+                    packId = ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
+                    onnxFiles = listOf(encFile.name, decFile.name, joinFile.name),
+                    sampleRateHz = 16_000,
+                    tokensFile = tokensFile.name,
+                    entryModel = encFile.name,
+                )
+            File(packDir, OnnxSpeechPackManifest.MANIFEST_FILE_NAME).writeText(manifest.toJson())
+
+            val sessionCreateCount = AtomicInteger(0)
+            val fakeEngine =
+                object : OnnxSessionEngine {
+                    override fun createSession(modelFile: File): OnnxSessionHandle {
+                        sessionCreateCount.incrementAndGet()
+                        return object : OnnxSessionHandle {
+                            override val modelPath: String = modelFile.absolutePath
+                            override val inputNames: Set<String> = emptySet()
+                            override val outputNames: Set<String> = emptySet()
+
+                            override fun runInference(
+                                floatInputs: Map<String, OnnxFloatTensor>,
+                                int64Inputs: Map<String, OnnxInt64Tensor>,
+                                int32Inputs: Map<String, OnnxInt32Tensor>,
+                            ): OnnxRunResult = OnnxRunResult(floatOutputs = emptyMap())
+
+                            override fun close() = Unit
+                        }
+                    }
+
+                    override fun close() = Unit
+                }
+            val fakeCapture =
+                object : AsrAudioCapturePort {
+                    override fun startCapture(
+                        onRmsChanged: (Float) -> Unit,
+                        onEndpointDetected: () -> Unit,
+                    ): Boolean = false
+
+                    override fun stopAndReadPcmFloat(): FloatArray? = null
+
+                    override fun cancelCapture() = Unit
+                }
+            val asrRunner = AndroidOnnxAsrRunner(sessionEngine = fakeEngine, audioCapture = fakeCapture)
+            val resolved =
+                ResolvedSpeechPack(
+                    packId = ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
+                    directoryPath = packDir.absolutePath,
+                )
+
+            runBlocking {
+                asrRunner.warmUpSessions(resolved)
+                assertEquals(3, sessionCreateCount.get(), "Zipformer warmup must pre-load encoder, decoder, joiner")
+                asrRunner.warmUpSessions(resolved)
+                assertEquals(3, sessionCreateCount.get(), "Repeated warmup must reuse cached Zipformer sessions")
+            }
+        } finally {
+            packDir.deleteRecursively()
+        }
     }
 }

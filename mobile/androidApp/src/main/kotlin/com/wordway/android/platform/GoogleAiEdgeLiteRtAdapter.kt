@@ -26,6 +26,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -78,6 +81,24 @@ internal object LiteRtBackendPolicy {
             product = product,
         )
     }
+
+    internal fun resolveCandidateBackendNames(
+        cachedBackendName: String?,
+        skipGpu: Boolean,
+    ): List<String> =
+        when {
+            skipGpu -> listOf("CPU_WITH_AUDIO", "CPU_VISION_ONLY")
+            cachedBackendName == "CPU_WITH_AUDIO" -> listOf("CPU_WITH_AUDIO", "CPU_VISION_ONLY")
+            cachedBackendName == "CPU_VISION_ONLY" -> listOf("CPU_VISION_ONLY", "CPU_WITH_AUDIO")
+            else -> listOf("GPU", "CPU_WITH_AUDIO", "CPU_VISION_ONLY")
+        }
+}
+
+enum class OfflineAiWarmupState {
+    IDLE,
+    INITIALIZING,
+    READY,
+    FAILED,
 }
 
 internal data class LiteRtNativeBenchmarkSnapshot(
@@ -233,6 +254,8 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
     private val closeDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val diagnosticLogger: (String, Throwable?) -> Unit = DEFAULT_DIAGNOSTIC_LOGGER,
     private val engineInitializer: ((modelPath: String, cacheDir: String?) -> LiteRtNativeEngine)? = null,
+    private val backendPreferenceLoad: () -> String? = { null },
+    private val backendPreferenceSave: (String?) -> Unit = {},
 ) : NativeLiteRtRuntimePort {
     constructor(
         cacheDirProvider: () -> String? = { null },
@@ -241,6 +264,8 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         temperature: Double = DEFAULT_TEMPERATURE,
         maxNumTokens: Int = DEFAULT_MAX_NUM_TOKENS,
         diagnosticLogger: (String, Throwable?) -> Unit = DEFAULT_DIAGNOSTIC_LOGGER,
+        backendPreferenceLoad: () -> String? = { null },
+        backendPreferenceSave: (String?) -> Unit = {},
     ) : this(
         cacheDirProvider = cacheDirProvider,
         topK = topK,
@@ -250,6 +275,8 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         closeDispatcher = Dispatchers.IO,
         diagnosticLogger = diagnosticLogger,
         engineInitializer = null,
+        backendPreferenceLoad = backendPreferenceLoad,
+        backendPreferenceSave = backendPreferenceSave,
     )
 
     // Fast leaf lock guarding lifecycle state ONLY — never held across engine.initialize(),
@@ -266,6 +293,8 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
     private val activeConversations = mutableMapOf<String, LiteRtNativeConversation>()
     private val cancelledAskIds = LinkedHashSet<String>()
     private val closeScope = CoroutineScope(SupervisorJob() + closeDispatcher)
+    private val _warmupState = MutableStateFlow(OfflineAiWarmupState.IDLE)
+    val warmupState: StateFlow<OfflineAiWarmupState> = _warmupState.asStateFlow()
 
     @Volatile
     private var preferredBackend: BackendStrategy? = null
@@ -427,6 +456,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         synchronized(stateLock) {
             closed = true
             pendingClose = true
+            _warmupState.value = OfflineAiWarmupState.IDLE
             conversationsToCancel = activeConversations.values.toList()
             val slot = currentSlot
             currentSlot = null
@@ -524,10 +554,14 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         val conversationsToCancel: List<LiteRtNativeConversation>
         val engineToCloseImmediately: LiteRtNativeEngine?
         val reservedTask: Boolean
+        var evictedCurrentSlot = false
         synchronized(stateLock) {
             failedSlot.pendingClose = true
             if (currentSlot === failedSlot) {
                 currentSlot = null
+                preferredBackend = null
+                _warmupState.value = OfflineAiWarmupState.IDLE
+                evictedCurrentSlot = true
                 conversationsToCancel = activeConversations.values.toList()
             } else {
                 conversationsToCancel = emptyList()
@@ -535,6 +569,9 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
             engineToCloseImmediately = if (failedSlot.inFlightCount == 0) failedSlot.engine else null
             val hasWork = conversationsToCancel.isNotEmpty() || engineToCloseImmediately != null
             reservedTask = hasWork && reserveCloseTaskLocked()
+        }
+        if (evictedCurrentSlot) {
+            runCatching { backendPreferenceSave(null) }
         }
 
         if (reservedTask) {
@@ -580,6 +617,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                 ) {
                     existing.inFlightCount += 1
                     activeLeaseCount += 1
+                    _warmupState.value = OfflineAiWarmupState.READY
                     return existing
                 }
                 if (initializing) {
@@ -594,6 +632,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                         }
                     }
                     initializing = true
+                    _warmupState.value = OfflineAiWarmupState.INITIALIZING
                     initWaiter = CompletableDeferred()
                     shouldInitializeHere = true
                 }
@@ -621,6 +660,12 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                         val cancelScopeNow: Boolean
                         synchronized(stateLock) {
                             initializing = false
+                            _warmupState.value =
+                                if (closed || pendingClose || err is CancellationException) {
+                                    OfflineAiWarmupState.IDLE
+                                } else {
+                                    OfflineAiWarmupState.FAILED
+                                }
                             waiterToComplete = initWaiter
                             initWaiter = null
                             cancelScopeNow = claimCloseScopeForCancelLocked()
@@ -645,6 +690,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                     when {
                         closed || pendingClose -> {
                             abortClosed = true
+                            _warmupState.value = OfflineAiWarmupState.IDLE
                             newSlot = null
                             reservedAbortClose = reserveCloseTaskLocked()
                             if (!reservedAbortClose) {
@@ -653,6 +699,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                         }
                         askId in cancelledAskIds -> {
                             abortCancelled = true
+                            _warmupState.value = OfflineAiWarmupState.IDLE
                             newSlot = null
                             reservedAbortClose = reserveCloseTaskLocked()
                             if (!reservedAbortClose) {
@@ -663,6 +710,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                             val created = EngineSlot(key = key, engine = initializedEngine, inFlightCount = 1)
                             activeLeaseCount += 1
                             currentSlot = created
+                            _warmupState.value = OfflineAiWarmupState.READY
                             newSlot = created
                         }
                     }
@@ -742,12 +790,20 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
     ): LiteRtEngine {
         val cpuThreads = LiteRtBackendPolicy.computeCpuThreadCount()
         val skipGpu = preferredBackend == null && LiteRtBackendPolicy.shouldAvoidGpuOnCurrentDevice()
+        val resolvedPreferred =
+            preferredBackend
+                ?: runCatching { backendPreferenceLoad() }
+                    .getOrNull()
+                    ?.let { name -> BackendStrategy.entries.firstOrNull { it.name == name } }
+                    ?.also { loaded -> preferredBackend = loaded }
         val candidates =
             when {
-                preferredBackend == BackendStrategy.CPU_WITH_AUDIO || skipGpu ->
+                skipGpu ->
                     listOf(BackendStrategy.CPU_WITH_AUDIO, BackendStrategy.CPU_VISION_ONLY)
-                preferredBackend == BackendStrategy.CPU_VISION_ONLY ->
-                    listOf(BackendStrategy.CPU_VISION_ONLY)
+                resolvedPreferred == BackendStrategy.CPU_WITH_AUDIO ->
+                    listOf(BackendStrategy.CPU_WITH_AUDIO, BackendStrategy.CPU_VISION_ONLY)
+                resolvedPreferred == BackendStrategy.CPU_VISION_ONLY ->
+                    listOf(BackendStrategy.CPU_VISION_ONLY, BackendStrategy.CPU_WITH_AUDIO)
                 else ->
                     listOf(
                         BackendStrategy.GPU,
@@ -790,6 +846,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
             val engine = attempt.getOrNull()
             if (engine != null) {
                 preferredBackend = strategy
+                runCatching { backendPreferenceSave(strategy.name) }
                 diagnosticLogger("LiteRT initialized on $strategy backend.", null)
                 return engine
             }

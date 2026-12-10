@@ -320,9 +320,23 @@ class WordwaySpec116CoreTest {
                 rawText = jaNativeStream,
                 request = askRequest("ask-ja-parse", TargetLanguage.JA, Level.B1),
             )
-        assertEquals(2, parsedJa.cardCandidates.size)
-        assertEquals(Difficulty.A1, parsedJa.cardCandidates[0].difficulty)
-        assertEquals(Difficulty.B2, parsedJa.cardCandidates[1].difficulty)
+        assertEquals(1, parsedJa.cardCandidates.size)
+        assertEquals(Difficulty.A1, parsedJa.cardCandidates.single().difficulty)
+
+        val jaN2Stream =
+            """
+            OBJ: 急須 | ấm pha trà | きゅうす / kyūsu
+            VI: Đây là ấm pha trà.
+            JA: 急須 — 急須でお茶をいれます。
+            CARD: noun | Đồ dùng | JLPT N2 | 急須でお茶をいれます。 | Pha trà bằng ấm.
+            """.trimIndent()
+        val parsedJaN2 =
+            LiteRtBilingualPromptCodec.parseAskOutput(
+                rawText = jaN2Stream,
+                request = askRequest("ask-ja-n2-parse", TargetLanguage.JA, Level.B1),
+            )
+        assertEquals(1, parsedJaN2.cardCandidates.size)
+        assertEquals(Difficulty.B2, parsedJaN2.cardCandidates.single().difficulty)
 
         val koNativeStream =
             """

@@ -342,7 +342,7 @@ fun WordwayPhotoCropSheet(
             }
 
             cropError?.let { msg ->
-                WordwayNoticeBanner(text = msg, isError = true)
+                WordwayInlineFeedback(text = msg, isError = true)
             }
 
             Row(

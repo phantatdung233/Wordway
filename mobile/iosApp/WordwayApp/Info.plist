@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Wordway</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.wordway.app.moments</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>wordway</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Wordway sử dụng camera để chụp vật thể và văn bản thực tế tạo thẻ từ vựng ngoại tuyến (ảnh được xử lý trên thiết bị).</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Wordway sử dụng micro để bạn đặt câu hỏi bằng giọng nói và luyện chấm phát âm từng âm vị.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Wordway cần quyền thư viện ảnh để bạn chọn ảnh có sẵn gắn vào thẻ từ vựng (ảnh luôn xóa EXIF/GPS).</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Wordway sử dụng nhận diện giọng nói trên thiết bị để hỗ trợ hỏi bài và kiểm tra phát âm.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>BeVietnamPro-Regular.ttf</string>
+		<string>BeVietnamPro-SemiBold.ttf</string>
+		<string>Nunito-Bold.ttf</string>
+		<string>Nunito-ExtraBold.ttf</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>WORDWAY_APP_VERSION</key>
+	<string>$(WORDWAY_APP_VERSION)</string>
+	<key>WORDWAY_ATTESTATION_SECRET_DEV</key>
+	<string>$(WORDWAY_ATTESTATION_SECRET_DEV)</string>
+	<key>WORDWAY_CLOUD_BASE_URL</key>
+	<string>$(WORDWAY_CLOUD_BASE_URL)</string>
+	<key>WORDWAY_ENABLE_MOMENTS</key>
+	<string>$(WORDWAY_ENABLE_MOMENTS)</string>
+	<key>WORDWAY_GOOGLE_IOS_CLIENT_ID</key>
+	<string>$(WORDWAY_GOOGLE_IOS_CLIENT_ID)</string>
+	<key>WORDWAY_MODEL_PACK_BASE_URL</key>
+	<string>$(WORDWAY_MODEL_PACK_BASE_URL)</string>
+	<key>WORDWAY_MOMENTS_BASE_URL</key>
+	<string>$(WORDWAY_MOMENTS_BASE_URL)</string>
+	<key>WORDWAY_PRIVACY_POLICY_URL</key>
+	<string>$(WORDWAY_PRIVACY_POLICY_URL)</string>
+	<key>WORDWAY_TERMS_URL</key>
+	<string>$(WORDWAY_TERMS_URL)</string>
+</dict>
+</plist>

@@ -766,7 +766,8 @@ class AskSession internal constructor(
                                 }
 
                                 is AskStreamEvent.CardCandidatesReady -> {
-                                    latestCandidates = event.candidates
+                                    val singleCandidates = event.candidates.take(1)
+                                    latestCandidates = singleCandidates
                                     val sorted = liveSegmentsBySeq.values.sortedBy { it.seq }
                                     lock.withLock {
                                         if (turnEpoch != turnPrep.turnEpoch) return@withLock
@@ -774,14 +775,14 @@ class AskSession internal constructor(
                                         _state.value =
                                             _state.value.copy(
                                                 phase =
-                                                    if (event.candidates.isNotEmpty()) {
+                                                    if (singleCandidates.isNotEmpty()) {
                                                         AskPhase.Answered(
                                                             askId = event.askId,
                                                             askedQuestion = turnPrep.displayQuestion,
                                                             detectedObject = detectedPreview,
                                                             segments = sorted,
                                                             response = latestResponse,
-                                                            candidates = event.candidates,
+                                                            candidates = singleCandidates,
                                                             isStillStreaming = true,
                                                         )
                                                     } else {
@@ -803,7 +804,7 @@ class AskSession internal constructor(
 
                                 is AskStreamEvent.Completed -> {
                                     val finalResp = event.outcome.response
-                                    val finalCandidates = event.outcome.cardCandidates
+                                    val finalCandidates = event.outcome.cardCandidates.take(1)
                                     latestResponse = finalResp
                                     latestCandidates = finalCandidates
                                     if (liveSegmentsBySeq.isEmpty()) {

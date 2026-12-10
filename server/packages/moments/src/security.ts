@@ -253,18 +253,107 @@ export function createDefaultProviderTokenVerifier(
   };
 }
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function sanitizeHeaderValue(raw: string): string {
+  return raw.replace(/[\r\n]+/g, " ").trim();
+}
+
+function encodeMimeHeaderUtf8(raw: string): string {
+  const clean = sanitizeHeaderValue(raw);
+  if (/^[\x20-\x7e]*$/.test(clean)) {
+    return clean;
+  }
+  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
+}
+
+function wrapBase6476(rawText: string): string {
+  const b64 = Buffer.from(rawText, "utf8").toString("base64");
+  const chunks: string[] = [];
+  for (let i = 0; i < b64.length; i += 76) {
+    chunks.push(b64.slice(i, i + 76));
+  }
+  return chunks.join("\r\n");
+}
+
 function formatOtpEmail(payload: EmailOtpDeliveryPayload): {
   readonly subject: string;
   readonly text: string;
   readonly html: string;
 } {
-  const subject = "Your Wordway Moments verification code";
-  const text =
-    `Your Wordway Moments verification code is ${payload.code}. ` +
-    `It expires in ${payload.expiresInMinutes} minutes. Do not share this code with anyone.`;
-  const html =
-    `<p>Your Wordway Moments verification code is <strong>${payload.code}</strong>.</p>` +
-    `<p>It expires in ${payload.expiresInMinutes} minutes. Do not share this code with anyone.</p>`;
+  const safeCode = payload.code.replace(/[\r\n]+/g, "").trim();
+  const safeMinutes = Math.max(1, Math.trunc(payload.expiresInMinutes));
+  const escapedCode = escapeHtml(safeCode);
+  const escapedMinutes = escapeHtml(String(safeMinutes));
+  const subject = `Mã xác nhận Wordway Moments: ${safeCode}`;
+  const text = [
+    `Mã xác nhận Wordway Moments của bạn là: ${safeCode}`,
+    `Mã có hiệu lực trong ${safeMinutes} phút.`,
+    "Vì an toàn tài khoản, vui lòng không chia sẻ mã này với bất kỳ ai.",
+  ].join("\n\n");
+  const html = `<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#FFF9F0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1F1610;">
+    <span style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;">Mã xác nhận Wordway Moments của bạn là ${escapedCode} (hiệu lực ${escapedMinutes} phút).</span>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FFF9F0;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:480px;background-color:#FFFFFF;border:1.5px solid #E8DFD3;border-radius:24px;overflow:hidden;box-shadow:0 4px 0 #E8DFD3;">
+            <tr>
+              <td style="padding:28px 28px 20px 28px;background:linear-gradient(135deg,#FFF1E0 0%,#FFE6CC 100%);border-bottom:1px solid #F3DEC6;text-align:center;">
+                <div style="display:inline-block;padding:6px 14px;border-radius:999px;background-color:#EA580C;color:#FFFFFF;font-size:12px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">
+                  Wordway · Moments
+                </div>
+                <h1 style="margin:16px 0 6px 0;font-size:22px;line-height:1.3;font-weight:800;color:#1F1610;">
+                  Mã xác nhận đăng nhập
+                </h1>
+                <p style="margin:0;font-size:14px;line-height:1.5;color:#6E5C4F;">
+                  Nhập mã gồm 6 chữ số bên dưới vào ứng dụng để tiếp tục.
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FFF7EE;border:2px solid #F97316;border-radius:18px;">
+                  <tr>
+                    <td align="center" style="padding:22px 16px;">
+                      <div style="font-family:ui-monospace,'SFMono-Regular',Menlo,Monaco,Consolas,monospace;font-size:34px;line-height:1.1;font-weight:800;letter-spacing:10px;color:#C2410C;padding-left:10px;">
+                        ${escapedCode}
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+                <div style="margin:20px 0 0 0;padding:12px 14px;border-radius:14px;background-color:#ECFDF3;border:1px solid #BBF7D0;text-align:center;font-size:13px;line-height:1.5;color:#15803D;font-weight:600;">
+                  Mã có hiệu lực trong ${escapedMinutes} phút
+                </div>
+                <p style="margin:18px 0 0 0;font-size:13px;line-height:1.6;color:#6E5C4F;text-align:center;">
+                  Nếu bạn không yêu cầu mã này, hãy bỏ qua email và không chia sẻ mã cho bất kỳ ai.
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:16px 28px 24px 28px;border-top:1px solid #F2EAE0;text-align:center;font-size:12px;line-height:1.5;color:#9A8678;">
+                Wordway — Học ngôn ngữ từ thế giới quanh bạn
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
   return { subject, text, html };
 }
 
@@ -491,19 +580,49 @@ function createNodeSmtpTransport(config: SmtpConnectionConfig): SmtpTransport {
               await sendCommand(Buffer.from(config.user, "utf8").toString("base64"), "334");
               await sendCommand(Buffer.from(config.pass, "utf8").toString("base64"), "235");
             }
-            await sendCommand(`MAIL FROM:<${message.from}>`, "250");
-            await sendCommand(`RCPT TO:<${message.to}>`, "250");
+            const safeFrom = sanitizeHeaderValue(message.from);
+            const safeTo = sanitizeHeaderValue(message.to);
+            await sendCommand(`MAIL FROM:<${safeFrom}>`, "250");
+            await sendCommand(`RCPT TO:<${safeTo}>`, "250");
             await sendCommand("DATA", "354");
-            const safeBody = [
-              `From: ${message.from}`,
-              `To: ${message.to}`,
-              `Subject: ${message.subject}`,
+            const headers = [
+              `From: ${safeFrom}`,
+              `To: ${safeTo}`,
+              `Subject: ${encodeMimeHeaderUtf8(message.subject)}`,
+              `Date: ${new Date().toUTCString()}`,
               "MIME-Version: 1.0",
-              'Content-Type: text/plain; charset="utf-8"',
-              "",
-              message.text,
-              ".",
-            ].join("\r\n");
+            ];
+            let safeBody: string;
+            if (message.html.trim().length > 0) {
+              const boundary = `wordway_otp_${randomBytes(12).toString("hex")}`;
+              safeBody = [
+                ...headers,
+                `Content-Type: multipart/alternative; boundary="${boundary}"`,
+                "",
+                `--${boundary}`,
+                'Content-Type: text/plain; charset="utf-8"',
+                "Content-Transfer-Encoding: base64",
+                "",
+                wrapBase6476(message.text),
+                "",
+                `--${boundary}`,
+                'Content-Type: text/html; charset="utf-8"',
+                "Content-Transfer-Encoding: base64",
+                "",
+                wrapBase6476(message.html),
+                "",
+                `--${boundary}--`,
+                ".",
+              ].join("\r\n");
+            } else {
+              safeBody = [
+                ...headers,
+                'Content-Type: text/plain; charset="utf-8"',
+                "",
+                message.text.replace(/^\./gm, ".."),
+                ".",
+              ].join("\r\n");
+            }
             await sendCommand(safeBody, "250");
             activeSocket.write("QUIT\r\n");
             finish();

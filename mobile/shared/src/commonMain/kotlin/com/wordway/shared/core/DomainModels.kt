@@ -71,7 +71,6 @@ data class Learner(
     val offlineBenchmarkPassed: Boolean?,
     val autoSave: Boolean,
     val batterySaver: Boolean,
-    val handsFree: Boolean,
     val persona: Persona = Persona.BUDDY,
     val activeCorePackId: String = ModelPackCatalog.CORE_OFFLINE_PACK_ID,
     val lastBenchmark: OfflineBenchmarkMetrics? = null,

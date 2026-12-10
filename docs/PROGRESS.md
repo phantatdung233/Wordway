@@ -13,6 +13,7 @@ Current repository delivery status, recent milestones, open blockers, and next a
 ## Design References
 
 - Added 35 verified, full-size Duolingo iOS screenshots from [Banani](design/references/duolingo/README.md) on 2026-12-08, covering Onboarding, Language lesson, and Browsing.
+- Added 24 Android screenshots from the currently connected device in [the Wordway reference set](design/references/wordway/README.md) on 2026-12-10, covering the 5 main tabs, camera input, inference animation, game flow, and onboarding after clearing app data.
 
 ## Completed Milestones
 

@@ -47,6 +47,7 @@ enum class WordwayIconGlyph {
     HEART,
     SEARCH,
     GLOBE,
+    COPY,
 }
 
 @Composable
@@ -476,6 +477,27 @@ fun WordwayIcon(
                     strokeWidth = globeSw,
                     cap = StrokeCap.Round,
                 )
+            }
+            WordwayIconGlyph.COPY -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.34f, h * 0.34f),
+                    size = Size(w * 0.50f, h * 0.50f),
+                    cornerRadius = CornerRadius(w * 0.12f, h * 0.12f),
+                    style = stroke,
+                )
+                val backSheet =
+                    Path().apply {
+                        moveTo(w * 0.28f, h * 0.64f)
+                        lineTo(w * 0.22f, h * 0.64f)
+                        quadraticTo(w * 0.16f, h * 0.64f, w * 0.16f, h * 0.58f)
+                        lineTo(w * 0.16f, h * 0.22f)
+                        quadraticTo(w * 0.16f, h * 0.16f, w * 0.22f, h * 0.16f)
+                        lineTo(w * 0.58f, h * 0.16f)
+                        quadraticTo(w * 0.64f, h * 0.16f, w * 0.64f, h * 0.22f)
+                        lineTo(w * 0.64f, h * 0.28f)
+                    }
+                drawPath(backSheet, color = tint, style = stroke)
             }
         }
     }
@@ -921,5 +943,86 @@ fun WordwayFlameIcon(
             path = inner,
             color = if (active) WordwayColors.SunGold else WordwayColors.SurfaceMuted,
         )
+    }
+}
+
+/**
+ * Tactile AI-vision camera shutter emblem for the center navigation hero button:
+ * three crisp geometric viewfinder brackets, a centered camera lens + focal iris, and a crisp
+ * four-point AI spark anchoring the top-right corner without blurry glow halos.
+ */
+@Composable
+fun WordwayAiCameraIcon(
+    selected: Boolean,
+    modifier: Modifier = Modifier.size(28.dp),
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (w * 0.088f).coerceAtLeast(2.2.dp.toPx())
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val margin = w * 0.12f
+        val arm = w * 0.22f
+        val ink = Color.White
+
+        // Top-left, bottom-left, bottom-right computer-vision focus brackets
+        val topLeft =
+            Path().apply {
+                moveTo(margin, margin + arm)
+                lineTo(margin, margin + sw * 0.4f)
+                quadraticTo(margin, margin, margin + sw * 0.4f, margin)
+                lineTo(margin + arm, margin)
+            }
+        val bottomLeft =
+            Path().apply {
+                moveTo(margin, h - margin - arm)
+                lineTo(margin, h - margin - sw * 0.4f)
+                quadraticTo(margin, h - margin, margin + sw * 0.4f, h - margin)
+                lineTo(margin + arm, h - margin)
+            }
+        val bottomRight =
+            Path().apply {
+                moveTo(w - margin - arm, h - margin)
+                lineTo(w - margin - sw * 0.4f, h - margin)
+                quadraticTo(w - margin, h - margin, w - margin, h - margin - sw * 0.4f)
+                lineTo(w - margin, h - margin - arm)
+            }
+        drawPath(topLeft, color = ink, style = stroke)
+        drawPath(bottomLeft, color = ink, style = stroke)
+        drawPath(bottomRight, color = ink, style = stroke)
+
+        // Centered optical lens ring & crisp shutter iris dot
+        val cx = w * 0.48f
+        val cy = h * 0.52f
+        drawCircle(
+            color = ink,
+            radius = w * 0.22f,
+            center = Offset(cx, cy),
+            style = stroke,
+        )
+        drawCircle(
+            color = ink,
+            radius = w * if (selected) 0.092f else 0.082f,
+            center = Offset(cx, cy),
+        )
+
+        // Top-right 4-point geometric AI recognition spark
+        val sx = w * 0.80f
+        val sy = h * 0.20f
+        val sr = w * 0.155f
+        val si = sr * 0.34f
+        val spark =
+            Path().apply {
+                moveTo(sx, sy - sr)
+                lineTo(sx + si, sy - si)
+                lineTo(sx + sr, sy)
+                lineTo(sx + si, sy + si)
+                lineTo(sx, sy + sr)
+                lineTo(sx - si, sy + si)
+                lineTo(sx - sr, sy)
+                lineTo(sx - si, sy - si)
+                close()
+            }
+        drawPath(spark, color = WordwayColors.SunGold)
     }
 }
