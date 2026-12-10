@@ -103,7 +103,10 @@ class WordwayMomentWidgetProvider : AppWidgetProvider() {
                 if (cached != null) {
                     views.setTextViewText(
                         R.id.widget_sender,
-                        cached.senderDisplayName.trim().takeIf { it.isNotEmpty() }?.let { "Từ $it" }
+                        cached.senderDisplayName
+                            .trim()
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { "Từ $it" }
                             ?: "Wordway Moments",
                     )
                     views.setTextViewText(R.id.widget_term, cached.term)

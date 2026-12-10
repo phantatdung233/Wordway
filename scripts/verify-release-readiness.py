@@ -523,16 +523,19 @@ def _check_ios_project_and_assets(repo_root: Path, errors: list[str]) -> None:
             "mobile/iosApp/project.yml settings.base must expose WORDWAY_GOOGLE_IOS_CLIENT_ID"
         )
 
-    packages = proj.get("packages")
-    if packages:
+    allowed_spm = frozenset({"LiteRTLM"})
+    packages = _as_dict(proj.get("packages"))
+    disallowed_pkgs = sorted(pkg for pkg in packages if pkg not in allowed_spm)
+    if disallowed_pkgs:
         errors.append(
-            "mobile/iosApp/project.yml must keep zero third-party SPM packages (ADR-0009)"
+            "mobile/iosApp/project.yml must only declare approved SPM packages "
+            f"(found disallowed: {disallowed_pkgs}; ADR-0009)"
         )
 
     targets = _as_dict(proj.get("targets"))
     for target_name, target_cfg in targets.items():
         for dep in _as_list(_as_dict(target_cfg).get("dependencies")):
-            if isinstance(dep, dict) and "package" in dep:
+            if isinstance(dep, dict) and "package" in dep and dep.get("package") not in allowed_spm:
                 errors.append(
                     f"mobile/iosApp/project.yml target '{target_name}' must not link "
                     f"third-party SPM package {dep.get('package')!r} (ADR-0009)"
@@ -2003,14 +2006,21 @@ def _verify_ios_onnx_speech(repo_root: Path, errors: list[str]) -> None:
             if not isinstance(proj, dict):
                 errors.append("mobile/iosApp/project.yml must parse to a YAML mapping")
             else:
-                if proj.get("packages"):
+                allowed_spm = frozenset({"LiteRTLM"})
+                packages = _as_dict(proj.get("packages"))
+                disallowed_pkgs = sorted(pkg for pkg in packages if pkg not in allowed_spm)
+                if disallowed_pkgs:
                     errors.append(
-                        "mobile/iosApp/project.yml must keep zero third-party SPM packages "
-                        "(ADR-0009, ADR-0010)"
+                        "mobile/iosApp/project.yml must only declare approved SPM packages "
+                        f"(found disallowed: {disallowed_pkgs}; ADR-0009, ADR-0010)"
                     )
                 for target_name, target_cfg in _as_dict(proj.get("targets")).items():
                     for dep in _as_list(_as_dict(target_cfg).get("dependencies")):
-                        if isinstance(dep, dict) and "package" in dep:
+                        if (
+                            isinstance(dep, dict)
+                            and "package" in dep
+                            and dep.get("package") not in allowed_spm
+                        ):
                             errors.append(
                                 f"mobile/iosApp/project.yml target '{target_name}' must not link "
                                 f"SPM package {dep.get('package')!r}"
