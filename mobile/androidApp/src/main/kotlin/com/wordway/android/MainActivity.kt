@@ -44,6 +44,8 @@ import com.wordway.android.platform.GoogleAiEdgeLiteRtAdapter
 import com.wordway.android.platform.GooglePlayIntegritySdkBridge
 import com.wordway.android.platform.MomentsReleaseGate
 import com.wordway.android.platform.OrtOnnxSessionEngine
+import com.wordway.android.platform.StrictModelPackAsrPort
+import com.wordway.android.platform.StrictModelPackTtsPort
 import com.wordway.android.ui.WordwayAppShell
 import com.wordway.android.ui.WordwayNavTab
 import com.wordway.shared.core.LanguageCode
@@ -58,6 +60,8 @@ import com.wordway.shared.core.engine.CloudEngine
 import com.wordway.shared.core.engine.LiteRtOnDeviceInferencePort
 import com.wordway.shared.core.engine.LocalEngine
 import com.wordway.shared.core.packs.ModelPackCatalog
+import com.wordway.shared.core.packs.ModelPacksUiState
+import com.wordway.shared.core.packs.PackStage
 import com.wordway.shared.core.speech.CompositeNeuralSpeechRecognizerPort
 import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
 import com.wordway.shared.core.speech.OnnxSpeechPackRouter
@@ -73,6 +77,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 class MainActivity : ComponentActivity() {
     private var core: WordwayCore? = null
@@ -89,6 +94,10 @@ class MainActivity : ComponentActivity() {
     private var soundEffectsAdapter: AndroidSoundEffectsAdapter? = null
     private var stickerProcessor: AndroidMagicTouchStickerProcessor? = null
     private var modelPackTransferAdapter: AndroidModelPackTransferAdapter? = null
+    private val installedSpeechDirCache = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var speechDirCacheInitialized: Boolean = false
     private val httpTransports = mutableListOf<AndroidHttpTransport>()
     private val activityIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prewarmLock = Any()
@@ -206,7 +215,7 @@ class MainActivity : ComponentActivity() {
         val neuralTtsRunner =
             AndroidOnnxTtsRunner(
                 sessionEngine = sessionEngine,
-                shouldEvictAfterTurn = isLowRamConstrained,
+                shouldEvictAfterTurn = { false },
             )
         onnxTtsRunner = neuralTtsRunner
         val neuralAsrRunner =
@@ -216,12 +225,30 @@ class MainActivity : ComponentActivity() {
                 shouldEvictAfterTurn = isLowRamConstrained,
             )
         onnxAsrRunner = neuralAsrRunner
+
+        fun refreshSpeechDirCache(activeCore: WordwayCore) {
+            ModelPackCatalog.speechPackDescriptors().forEach { desc ->
+                val path = activeCore.modelPacks.installedDirectoryPath(desc.id)
+                if (path != null) {
+                    installedSpeechDirCache[desc.id] = path
+                } else {
+                    installedSpeechDirCache.remove(desc.id)
+                }
+            }
+            speechDirCacheInitialized = true
+        }
         val speechDirectoryLookup: (String) -> String? = { packId ->
-            val activeCore = core
-            if (activeCore != null) {
-                activeCore.modelPacks.installedDirectoryPath(packId)
+            if (speechDirCacheInitialized) {
+                installedSpeechDirCache[packId]
             } else {
-                ModelPackCatalog.descriptorFor(packId)?.let(storageAdapter::installedDirectoryPath)
+                val activeCore = core
+                if (activeCore != null) {
+                    activeCore.modelPacks.installedDirectoryPath(packId)?.also {
+                        installedSpeechDirCache[packId] = it
+                    }
+                } else {
+                    ModelPackCatalog.descriptorFor(packId)?.let(storageAdapter::installedDirectoryPath)
+                }
             }
         }
         val compositeTtsPort =
@@ -244,6 +271,18 @@ class MainActivity : ComponentActivity() {
                 onFallbackDiagnostic = { reason ->
                     runCatching { Log.w("WordwayOnnxSpeech", "ONNX ASR fallback -> OS: $reason") }
                 },
+            )
+        val strictTtsPort =
+            StrictModelPackTtsPort(
+                delegate = compositeTtsPort,
+                modelPacksStateProvider = { core?.modelPacks?.state?.value ?: ModelPacksUiState() },
+                onBlocked = { msg -> runOnUiThread { ttsNoticeState.value = msg } },
+            )
+        val strictAsrPort =
+            StrictModelPackAsrPort(
+                delegate = compositeAsrPort,
+                modelPacksStateProvider = { core?.modelPacks?.state?.value ?: ModelPacksUiState() },
+                onBlocked = { msg -> runOnUiThread { ttsNoticeState.value = msg } },
             )
 
         val liteRtPrefs = applicationContext.getSharedPreferences("wordway_litert_prefs", Context.MODE_PRIVATE)
@@ -341,7 +380,7 @@ class MainActivity : ComponentActivity() {
                 engine = backendWiring.engine,
                 momentsTransport = backendWiring.momentsTransport,
                 secureTokenStorage = secureTokenStorage,
-                textToSpeechPort = compositeTtsPort,
+                textToSpeechPort = strictTtsPort,
                 objectCutoutPort = magicTouchProcessor.asObjectCutoutPort(),
                 connectivityPort = connectivityPort,
                 modelPackTransferPort = transferAdapter,
@@ -350,7 +389,7 @@ class MainActivity : ComponentActivity() {
                 modelPackMirrorBaseUrl = endpointConfig.modelPackBaseUrl,
                 onOfflineCoreInstalled = { _, _ -> launchPrewarm() },
                 soundEffectsPort = soundEffects,
-                speechRecognizerPort = compositeAsrPort,
+                speechRecognizerPort = strictAsrPort,
                 speechMemoryGate = memoryGate,
             )
         core = wordwayCore
@@ -369,9 +408,10 @@ class MainActivity : ComponentActivity() {
         wordwayCore.learner.assessDevice(deviceCapabilities.copy(benchmarkLatencyMs = savedBenchmarkTtftMs))
 
         // Run pack startup reconciliation, then parallelize Gemma 4 prewarm + reactive trigger,
-        // ONNX TTS/ASR warmup, and temp-media housekeeping off the UI thread.
+        // ONNX TTS/ASR cache & warmup, and temp-media housekeeping off the UI thread.
         activityIoScope.launch {
             runCatching { wordwayCore.modelPacks.reconcileOnStartup() }
+            runCatching { refreshSpeechDirCache(wordwayCore) }
             launch {
                 launchPrewarm()
                 combine(
@@ -386,35 +426,46 @@ class MainActivity : ComponentActivity() {
                 }
             }
             launch {
-                if (!isLowRamConstrained()) {
-                    var acquired = false
-                    try {
-                        if (memoryGate.tryAcquireSpeechExecution()) {
-                            acquired = true
-                            val resolvedTts =
-                                OnnxSpeechPackRouter.resolveTtsPack(
-                                    language = LanguageCode.EN,
-                                    preferredPackId = wordwayCore.learner.current().preferredTtsPackId,
-                                    directoryLookup = speechDirectoryLookup,
-                                )
-                            if (resolvedTts != null) {
-                                runCatching { neuralTtsRunner.warmUpSessions(resolvedTts) }
+                wordwayCore.modelPacks.state
+                    .map { packsUi ->
+                        packsUi.speechPackItems
+                            .filter { it.stage is PackStage.Installed }
+                            .map { it.descriptor.id }
+                            .sorted()
+                    }.distinctUntilChanged()
+                    .collect { installedSpeechIds ->
+                        runCatching { refreshSpeechDirCache(wordwayCore) }
+                        if (installedSpeechIds.isEmpty()) return@collect
+                        var acquired = false
+                        try {
+                            if (memoryGate.tryAcquireSpeechExecution()) {
+                                acquired = true
+                                val resolvedTts =
+                                    OnnxSpeechPackRouter.resolveTtsPack(
+                                        language = LanguageCode.EN,
+                                        preferredPackId = wordwayCore.learner.current().preferredTtsPackId,
+                                        directoryLookup = speechDirectoryLookup,
+                                    )
+                                if (resolvedTts != null) {
+                                    runCatching { neuralTtsRunner.warmUpSessions(resolvedTts) }
+                                }
+                                if (!isLowRamConstrained()) {
+                                    val resolvedAsr =
+                                        OnnxSpeechPackRouter.resolveAsrPack(
+                                            language = LanguageCode.VI,
+                                            directoryLookup = speechDirectoryLookup,
+                                        )
+                                    if (resolvedAsr != null) {
+                                        runCatching { neuralAsrRunner.warmUpSessions(resolvedAsr) }
+                                    }
+                                }
                             }
-                            val resolvedAsr =
-                                OnnxSpeechPackRouter.resolveAsrPack(
-                                    language = LanguageCode.VI,
-                                    directoryLookup = speechDirectoryLookup,
-                                )
-                            if (resolvedAsr != null) {
-                                runCatching { neuralAsrRunner.warmUpSessions(resolvedAsr) }
+                        } finally {
+                            if (acquired) {
+                                memoryGate.releaseSpeechExecution()
                             }
-                        }
-                    } finally {
-                        if (acquired) {
-                            memoryGate.releaseSpeechExecution()
                         }
                     }
-                }
             }
             launch {
                 runCatching { camera.pruneStaleCaptures() }

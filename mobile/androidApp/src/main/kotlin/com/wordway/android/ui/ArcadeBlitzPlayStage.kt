@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,42 +45,55 @@ import kotlinx.coroutines.launch
 /**
  * Pinned hero card at the top of the Play tab launching the 60-second Arcade Blitz minigame.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ArcadeBlitzHeroCard(
     bestScore: Int,
     onStartArcade: () -> Unit,
 ) {
     WordwayCard(
-        cornerRadius = 26.dp,
-        containerColor = WordwayColors.HeroPeachBg,
-        borderColor = WordwayColors.ActionOrangePrimary,
-        lipColor = WordwayColors.BrandTangerineLip,
+        cornerRadius = 22.dp,
+        containerColor = WordwayColors.SurfaceElevated,
+        borderColor = WordwayColors.ActionOrangePrimary.copy(alpha = 0.45f),
         contentPadding = PaddingValues(18.dp),
-        showBottomLip = true,
+        showBottomLip = false,
     ) {
-        // Full-width badge row prevents "Kỷ lục: N" truncation on 372 dp screens.
-        FlowRow(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            WordwayPillTag(
-                text = "60s · 3 tim",
-                icon = WordwayIconGlyph.HEART,
-                background = WordwayColors.DangerSoft,
-                contentColor = WordwayColors.DangerInk,
-                borderColor = null,
-                tabularNums = true,
-            )
-            WordwayPillTag(
-                text = "Kỷ lục: $bestScore",
-                icon = WordwayIconGlyph.STAR,
-                background = WordwayColors.SunGoldSoft,
-                contentColor = WordwayColors.InkWarmBrown,
-                borderColor = WordwayColors.SunGold,
-                tabularNums = true,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.HEART,
+                    tint = WordwayColors.DangerInk,
+                    filled = true,
+                    modifier = Modifier.size(14.dp),
+                )
+                WordwayText(
+                    text = "60s, 3 tim",
+                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                    color = WordwayColors.DangerInk,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.STAR,
+                    tint = WordwayColors.ActionOrangeInk,
+                    filled = true,
+                    modifier = Modifier.size(14.dp),
+                )
+                WordwayText(
+                    text = "Kỷ lục: $bestScore",
+                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                    color = WordwayColors.InkWarmBrown,
+                )
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -319,47 +330,48 @@ fun ArcadeBlitzPlayStage(
             )
         }
 
-        // 2. Scoreboard Strip: Score | Unique | Best | Streak
+        // 2. Single lightweight score line (eliminates 4 boxed ArcadeStatTiles)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            ArcadeStatTile(
-                label = "Điểm",
-                value = "${blitzState.score}",
-                accent = WordwayColors.ActionOrangePrimary,
-                modifier = Modifier.weight(1f),
+            WordwayText(
+                text = "Điểm ${blitzState.score}",
+                style = WordwayDesign.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold,
+                color = WordwayColors.ActionOrangePrimary,
             )
-            ArcadeStatTile(
-                label = "Từ đúng",
-                value = "${blitzState.uniqueCorrectCardIds.size}",
-                accent = WordwayColors.ActionGreenPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            ArcadeStatTile(
-                label = "Kỷ lục",
-                value = "$liveBest",
-                accent = WordwayColors.InkWarmBrown,
-                modifier = Modifier.weight(1f),
-            )
-            ArcadeStatTile(
-                label = "Chuỗi",
-                value = "${multiplier}x",
-                accent = if (multiplier >= 2) WordwayColors.ActionOrangePrimary else WordwayColors.InkSecondary,
-                modifier = Modifier.weight(1f),
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (multiplier >= 2) {
+                    WordwayPillTag(
+                        text = "${multiplier}x chuỗi",
+                        background = WordwayColors.SunGoldSoft,
+                        contentColor = WordwayColors.InkWarmBrown,
+                        borderColor = null,
+                        tabularNums = true,
+                    )
+                }
+                WordwayText(
+                    text = "Kỷ lục $liveBest",
+                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                    color = WordwayColors.InkSecondary,
+                )
+            }
         }
 
         if (isFinished) {
             // 3A. End-of-Round Summary Card
             val beatRecord = blitzState.score > initialBestScore && blitzState.score > 0
             WordwayCard(
-                cornerRadius = 28.dp,
-                containerColor = WordwayColors.HeroPeachBg,
-                borderColor = WordwayColors.BorderTonal,
-                lipColor = WordwayColors.BlobPeach,
+                cornerRadius = 24.dp,
+                containerColor = WordwayColors.SurfaceElevated,
+                borderColor = WordwayColors.BorderCrisp,
                 contentPadding = PaddingValues(22.dp),
-                showBottomLip = true,
+                showBottomLip = false,
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -371,7 +383,7 @@ fun ArcadeBlitzPlayStage(
                         height = 136.dp,
                         animated = true,
                         showShadow = true,
-                        showSparkles = blitzState.score > 0,
+                        showSparkles = false,
                     )
                     if (beatRecord) {
                         WordwayPillTag(
@@ -389,9 +401,9 @@ fun ArcadeBlitzPlayStage(
                     )
                     WordwayText(
                         text =
-                            "Bạn đạt ${blitzState.score} điểm · " +
-                                "${blitzState.uniqueCorrectCardIds.size} từ chính xác · " +
-                                "Chuỗi dài nhất ${blitzState.maxStreak}.",
+                            "Bạn đạt ${blitzState.score} điểm, " +
+                                "${blitzState.uniqueCorrectCardIds.size} từ chính xác, " +
+                                "chuỗi dài nhất ${blitzState.maxStreak}.",
                         style = WordwayDesign.typography.bodyMedium,
                         color = WordwayColors.InkSecondary,
                         textAlign = TextAlign.Center,
@@ -403,97 +415,60 @@ fun ArcadeBlitzPlayStage(
                         tone = WordwayButtonTone.BURNT_ORANGE,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    WordwaySecondaryButton(
+                    WordwayGhostButton(
                         text = "Về danh sách trò chơi",
                         onClick = { onRequestExit(true) },
-                        compact = true,
-                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
         } else if (currentQuestion != null) {
-            // 3B. Active Object Spotlight Card (Circular Cropped Object Photo + Bé Cam)
+            // 3B. Flat Question Spotlight (Photo or Prominent Meaning Prompt, zero nested 3D lip)
+            val hasQuestionPhoto = !currentQuestion.photoUri.isNullOrBlank()
             WordwayCard(
-                cornerRadius = 26.dp,
+                cornerRadius = 24.dp,
                 containerColor = WordwayColors.SurfaceElevated,
-                borderColor = WordwayColors.BorderTonal,
-                lipColor = WordwayColors.BlobPeach,
-                contentPadding = PaddingValues(18.dp),
-                showBottomLip = true,
+                borderColor = WordwayColors.BorderCrisp,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
+                showBottomLip = false,
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WordwayPillTag(
-                            text = if (currentQuestion.isDemoRound) "Từ mẫu" else "Thẻ của bạn",
-                            background =
-                                if (currentQuestion.isDemoRound) {
-                                    WordwayColors.SurfaceTonal
-                                } else {
-                                    WordwayColors.ActionGreenSoft
-                                },
-                            contentColor =
-                                if (currentQuestion.isDemoRound) {
-                                    WordwayColors.ActionOrangeInk
-                                } else {
-                                    WordwayColors.PamGoodInk
-                                },
-                            borderColor = null,
-                        )
-                        WordwayText(
-                            text = "Vật này gọi là gì?",
-                            style = WordwayDesign.typography.labelChip,
-                            color = WordwayColors.InkSecondary,
-                        )
-                    }
+                    WordwayText(
+                        text = "Vật này gọi là gì?",
+                        style = WordwayDesign.typography.labelChip,
+                        color = WordwayColors.InkTertiary,
+                    )
 
-                    Box(
-                        modifier = Modifier.size(164.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    if (hasQuestionPhoto) {
                         WordwayPhotoVisual(
                             photoUri = currentQuestion.photoUri,
                             label = currentQuestion.targetSense,
-                            cornerRadius = 80.dp,
+                            cornerRadius = 78.dp,
                             containerColor = WordwayColors.HeroPeachBg,
                             modifier =
                                 Modifier
-                                    .size(156.dp)
+                                    .size(152.dp)
                                     .clip(CircleShape)
-                                    .border(3.5.dp, WordwayColors.BrandTangerine, CircleShape),
+                                    .border(3.dp, WordwayColors.BrandTangerine, CircleShape),
                         )
-                        Box(
-                            modifier =
-                                Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(54.dp)
-                                    .clip(CircleShape)
-                                    .background(WordwayColors.SunlitCream)
-                                    .border(2.dp, WordwayColors.BorderTonal, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            WordwayMascotView(
-                                pose = WordwayMascotPose.ARCADE,
-                                height = 42.dp,
-                                animated = true,
-                                showShadow = false,
-                            )
-                        }
+                        WordwayText(
+                            text = currentQuestion.targetSense,
+                            style = WordwayDesign.typography.titleMedium,
+                            color = WordwayColors.InkWarmBrown,
+                            textAlign = TextAlign.Center,
+                        )
+                    } else {
+                        WordwayText(
+                            text = currentQuestion.targetSense,
+                            style = WordwayDesign.typography.headlineLarge,
+                            color = WordwayColors.InkPrimary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 18.dp, horizontal = 8.dp),
+                        )
                     }
-
-                    WordwayText(
-                        text = currentQuestion.targetSense,
-                        style = WordwayDesign.typography.titleMedium,
-                        color = WordwayColors.InkWarmBrown,
-                        textAlign = TextAlign.Center,
-                    )
                 }
             }
 
@@ -584,38 +559,5 @@ fun ArcadeBlitzPlayStage(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ArcadeStatTile(
-    label: String,
-    value: String,
-    accent: androidx.compose.ui.graphics.Color,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier =
-            modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(WordwayColors.SurfaceElevated)
-                .border(1.5.dp, WordwayColors.BorderCrisp, RoundedCornerShape(16.dp))
-                .padding(vertical = 8.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        WordwayText(
-            text = value,
-            style = WordwayDesign.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.ExtraBold,
-            color = accent,
-            maxLines = 1,
-        )
-        WordwayText(
-            text = label,
-            style = WordwayDesign.typography.labelNav,
-            color = WordwayColors.InkSecondary,
-            maxLines = 1,
-        )
     }
 }

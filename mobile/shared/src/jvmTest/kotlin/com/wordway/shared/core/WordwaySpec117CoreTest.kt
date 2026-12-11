@@ -359,7 +359,7 @@ class WordwaySpec117CoreTest {
         val expectedSubtitles =
             mapOf(
                 ModelPackCatalog.CORE_OFFLINE_PACK_ID to "Nhanh, gọn nhẹ trên máy",
-                ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID to "Giải thích sâu · máy từ 8 GB RAM",
+                ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID to "Giải thích sâu, máy từ 8 GB RAM",
                 ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID to "Phát âm tự nhiên 5 ngôn ngữ không cần mạng",
                 ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID to "Hỏi bài bằng tiếng Việt không cần mạng",
                 ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID to "Luyện nói và Kiểm tra nhận từ không cần mạng",

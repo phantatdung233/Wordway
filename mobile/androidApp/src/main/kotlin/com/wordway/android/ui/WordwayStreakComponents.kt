@@ -1,5 +1,6 @@
 package com.wordway.android.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -20,9 +22,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wordway.android.R
 import com.wordway.shared.core.WordwayDisplayLabels
 import com.wordway.shared.core.progress.HeatmapCell
 import com.wordway.shared.core.progress.ProgressSnapshot
@@ -91,23 +97,19 @@ fun WordwayStreakHeroCard(
     modifier: Modifier = Modifier,
 ) {
     val streakCount = snapshot.streak.currentCount
-    val longestCount = snapshot.streak.longestCount
     val last7Days = snapshot.heatmapLast30Days.takeLast(7)
     val fallbackLabels = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")
 
-    val containerBg = if (todayLearned || streakCount > 0) WordwayColors.HeroPeachBg else WordwayColors.SurfaceElevated
-    val borderCol = if (todayLearned || streakCount > 0) WordwayColors.BorderTonal else WordwayColors.BorderCrisp
-    val lipCol = if (todayLearned || streakCount > 0) WordwayColors.BlobPeach else WordwayColors.LipNeutral
+    val borderCol =
+        if (todayLearned) WordwayColors.BrandTangerine.copy(alpha = 0.55f) else WordwayColors.BorderCrisp
 
     WordwayCard(
         modifier = modifier.clickable(onClick = onClick),
-        cornerRadius = 24.dp,
-        containerColor = containerBg,
+        cornerRadius = 22.dp,
+        containerColor = WordwayColors.SurfaceElevated,
         borderColor = borderCol,
-        lipColor = lipCol,
         contentPadding = PaddingValues(16.dp),
-        showBottomLip = true,
-        lipDepth = 4.dp,
+        showBottomLip = false,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -117,9 +119,9 @@ fun WordwayStreakHeroCard(
             Box(
                 modifier =
                     Modifier
-                        .size(52.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
-                        .background(WordwayColors.SurfaceElevated)
+                        .background(WordwayColors.HeroPeachBg)
                         .border(
                             1.5.dp,
                             if (todayLearned) WordwayColors.BrandTangerine else WordwayColors.BorderTonal,
@@ -129,52 +131,27 @@ fun WordwayStreakHeroCard(
             ) {
                 WordwayFlameIcon(
                     active = todayLearned || streakCount > 0,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(26.dp),
                 )
             }
-            Column(
+            WordwayText(
+                text = "$streakCount ngày liên tiếp",
+                style = WordwayDesign.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold,
+                color = WordwayColors.InkPrimary,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    WordwayText(
-                        text = "$streakCount ngày liên tiếp",
-                        style = WordwayDesign.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = WordwayColors.InkPrimary,
-                    )
-                }
-                val subtitle =
-                    when {
-                        todayLearned -> "Đã giữ lửa hôm nay · Kỷ lục $longestCount ngày"
-                        streakCount > 0 -> "Học 1 từ hoặc ôn 1 thẻ để nối chuỗi hôm nay!"
-                        else -> "Học 1 từ hôm nay để mở chuỗi mới"
-                    }
-                WordwayText(
-                    text = subtitle,
-                    style = WordwayDesign.typography.bodySmall,
-                    color = if (todayLearned) WordwayColors.PamGoodInk else WordwayColors.ActionOrangeInk,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            )
             WordwayIcon(
-                glyph = WordwayIconGlyph.FORWARD,
-                tint = WordwayColors.InkSecondary,
+                glyph = WordwayIconGlyph.CHEVRON_RIGHT,
+                tint = WordwayColors.InkTertiary,
                 modifier = Modifier.size(16.dp),
             )
         }
 
         if (last7Days.isNotEmpty()) {
+            WordwayDivider()
             Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(WordwayColors.SurfaceElevated)
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -192,30 +169,43 @@ fun WordwayStreakHeroCard(
                         Box(
                             modifier =
                                 Modifier
-                                    .size(30.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            active && isToday -> WordwayColors.BrandTangerine
-                                            active -> WordwayColors.ActionGreenPrimary
+                                            active && isToday -> WordwayColors.HeroPeachBg
+                                            active -> WordwayColors.HeroMintBg
                                             isToday -> WordwayColors.HeroPeachBg
                                             else -> WordwayColors.CanvasCream
                                         },
-                                    ).then(
-                                        if (isToday && !active) {
-                                            Modifier.border(1.8.dp, WordwayColors.BrandTangerine, CircleShape)
-                                        } else {
-                                            Modifier
-                                        },
+                                    ).border(
+                                        width =
+                                            when {
+                                                isToday && active -> 2.dp
+                                                isToday -> 1.8.dp
+                                                active -> 1.5.dp
+                                                else -> 1.dp
+                                            },
+                                        color =
+                                            when {
+                                                isToday -> WordwayColors.BrandTangerine
+                                                active -> WordwayColors.ActionGreenPrimary
+                                                else -> WordwayColors.BorderCrisp
+                                            },
+                                        shape = CircleShape,
                                     ),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (active) {
-                                WordwayIcon(
-                                    glyph = WordwayIconGlyph.CHECK,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.6.dp,
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                    contentDescription =
+                                        if (isToday) "Bé Cam đã giữ lửa hôm nay" else "Bé Cam đã học",
+                                    contentScale = ContentScale.Fit,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer(scaleX = 1.55f, scaleY = 1.55f),
                                 )
                             } else {
                                 val dotColor =
@@ -223,7 +213,7 @@ fun WordwayStreakHeroCard(
                                 Box(
                                     modifier =
                                         Modifier
-                                            .size(6.dp)
+                                            .size(if (isToday) 7.dp else 6.dp)
                                             .clip(CircleShape)
                                             .background(dotColor),
                                 )
@@ -308,7 +298,7 @@ fun WordwayStreakDetailSheet(
         WordwayInlineFeedback(
             text =
                 if (todayLearned) {
-                    "Hôm nay: +${snapshot.todaySavedCards} từ mới · ${snapshot.todayRecallsCount} lượt ôn."
+                    "Hôm nay: thêm ${snapshot.todaySavedCards} từ mới, ${snapshot.todayRecallsCount} lượt ôn."
                 } else {
                     "Hôm nay chưa có hoạt động — lưu 1 từ mới hoặc ôn 1 thẻ để giữ chuỗi."
                 },

@@ -13,15 +13,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -426,4 +432,186 @@ class AndroidModelPackAdaptersTest {
                 tempDir.deleteRecursively()
             }
         }
+
+    @Test
+    fun `transfer adapter prioritizes IPv4 ahead of IPv6 when hostResolver returns mixed addresses`() =
+        runBlocking {
+            val payload = "FAST_IPV4_OK".toByteArray(StandardCharsets.UTF_8)
+            LoopbackHttpServer { _, out ->
+                val head =
+                    "HTTP/1.1 200 OK\r\n" +
+                        "Content-Length: ${payload.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                out.write(head.toByteArray(StandardCharsets.UTF_8))
+                out.write(payload)
+                out.flush()
+            }.use { server ->
+                val port = server.baseUrl.substringAfterLast(":").toInt()
+                val ipv6FirstList =
+                    listOf(
+                        // Non-routable IPv6 documentation prefix listed before loopback IPv4
+                        InetAddress.getByName("2001:db8::1"),
+                        InetAddress.getByName("127.0.0.1"),
+                    )
+                AndroidModelPackTransferAdapter(
+                    connectivityChecker = ConnectivityChecker { true },
+                    hostResolver = { ipv6FirstList },
+                ).use { adapter ->
+                    val received = ByteArrayOutputStream()
+                    val outcome =
+                        adapter.executeSingleHop(
+                            request =
+                                SingleHopRequest(
+                                    url = "http://mock-hf.example.test:$port/model.litertlm",
+                                    connectTimeoutMs = 4_000,
+                                    readTimeoutMs = 4_000,
+                                ),
+                            cancellation = TransferCancellationToken(),
+                            onHeaders = { headers -> headers.statusCode == 200 },
+                            onChunk = { buffer, len -> received.write(buffer, 0, len) },
+                        )
+                    val completed = assertIs<SingleHopOutcome.Completed>(outcome)
+                    assertEquals(200, completed.headers.statusCode)
+                    assertContentEquals(payload, received.toByteArray())
+                }
+            }
+        }
+
+    @Test
+    fun `transfer adapter reuses HTTP keep-alive sockets and streams chunked transfer encoding cleanly`() =
+        runBlocking {
+            val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+            val acceptedConnections = AtomicInteger(0)
+            val requestPaths = mutableListOf<String>()
+            val running = AtomicBoolean(true)
+
+            val serverThread =
+                thread(isDaemon = true, name = "wordway-keepalive-test-server") {
+                    while (running.get()) {
+                        val client =
+                            try {
+                                serverSocket.accept()
+                            } catch (_: SocketException) {
+                                break
+                            }
+                        acceptedConnections.incrementAndGet()
+                        runCatching {
+                            client.use { socket ->
+                                val input = BufferedInputStream(socket.getInputStream())
+                                val out = socket.getOutputStream()
+                                while (running.get()) {
+                                    val firstLine = readLineAscii(input) ?: break
+                                    val reqPath = firstLine.split(" ").getOrElse(1) { "/" }
+                                    synchronized(requestPaths) { requestPaths.add(reqPath) }
+                                    while (true) {
+                                        val hdr = readLineAscii(input) ?: break
+                                        if (hdr.isEmpty()) break
+                                    }
+                                    when (reqPath) {
+                                        "/hop1" -> {
+                                            val redirectBody = "Redirecting".toByteArray(StandardCharsets.UTF_8)
+                                            val head =
+                                                "HTTP/1.1 302 Found\r\n" +
+                                                    "Location: /hop2\r\n" +
+                                                    "Content-Length: ${redirectBody.size}\r\n" +
+                                                    "Connection: keep-alive\r\n\r\n"
+                                            out.write(head.toByteArray(StandardCharsets.UTF_8))
+                                            out.write(redirectBody)
+                                            out.flush()
+                                        }
+                                        "/hop2" -> {
+                                            val partA = "CHUNK_ONE_"
+                                            val partB = "CHUNK_TWO_DONE"
+                                            val chunkedBody =
+                                                "${partA.length.toString(16)}\r\n$partA\r\n" +
+                                                    "${partB.length.toString(16)}\r\n$partB\r\n" +
+                                                    "0\r\n\r\n"
+                                            val head =
+                                                "HTTP/1.1 200 OK\r\n" +
+                                                    "Transfer-Encoding: chunked\r\n" +
+                                                    "Connection: keep-alive\r\n\r\n"
+                                            out.write(head.toByteArray(StandardCharsets.UTF_8))
+                                            out.write(chunkedBody.toByteArray(StandardCharsets.UTF_8))
+                                            out.flush()
+                                        }
+                                        else -> {
+                                            val bytes = "FILE_THREE".toByteArray(StandardCharsets.UTF_8)
+                                            val head =
+                                                "HTTP/1.1 200 OK\r\n" +
+                                                    "Content-Length: ${bytes.size}\r\n" +
+                                                    "Connection: close\r\n\r\n"
+                                            out.write(head.toByteArray(StandardCharsets.UTF_8))
+                                            out.write(bytes)
+                                            out.flush()
+                                            return@use
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+            try {
+                val base = "http://127.0.0.1:${serverSocket.localPort}"
+                AndroidModelPackTransferAdapter(connectivityChecker = ConnectivityChecker { true }).use { adapter ->
+                    // Hop 1: 302 with tiny drainable body stays pooled
+                    val hop1 =
+                        adapter.executeSingleHop(
+                            request = SingleHopRequest(url = "$base/hop1"),
+                            cancellation = TransferCancellationToken(),
+                            onHeaders = { headers -> headers.statusCode == 200 },
+                            onChunk = { _, _ -> },
+                        )
+                    assertEquals(302, assertIs<SingleHopOutcome.Completed>(hop1).headers.statusCode)
+
+                    // Hop 2: Chunked 200 reuses exact same TCP socket!
+                    val chunkedOut = ByteArrayOutputStream()
+                    val hop2 =
+                        adapter.executeSingleHop(
+                            request = SingleHopRequest(url = "$base/hop2"),
+                            cancellation = TransferCancellationToken(),
+                            onHeaders = { headers -> headers.statusCode == 200 },
+                            onChunk = { buf, len -> chunkedOut.write(buf, 0, len) },
+                        )
+                    assertEquals(200, assertIs<SingleHopOutcome.Completed>(hop2).headers.statusCode)
+                    assertEquals("CHUNK_ONE_CHUNK_TWO_DONE", String(chunkedOut.toByteArray(), StandardCharsets.UTF_8))
+
+                    // Hop 3: Next file reuses exact same TCP socket!
+                    val hop3Out = ByteArrayOutputStream()
+                    val hop3 =
+                        adapter.executeSingleHop(
+                            request = SingleHopRequest(url = "$base/file3"),
+                            cancellation = TransferCancellationToken(),
+                            onHeaders = { headers -> headers.statusCode == 200 },
+                            onChunk = { buf, len -> hop3Out.write(buf, 0, len) },
+                        )
+                    assertEquals(200, assertIs<SingleHopOutcome.Completed>(hop3).headers.statusCode)
+                    assertEquals("FILE_THREE", String(hop3Out.toByteArray(), StandardCharsets.UTF_8))
+
+                    assertEquals(1, acceptedConnections.get(), "All 3 sequential requests must reuse 1 socket")
+                    assertEquals(listOf("/hop1", "/hop2", "/file3"), requestPaths)
+                }
+            } finally {
+                running.set(false)
+                runCatching { serverSocket.close() }
+                serverThread.join(1_000L)
+            }
+        }
+
+    private fun readLineAscii(input: BufferedInputStream): String? {
+        val baos = ByteArrayOutputStream()
+        var prev = -1
+        while (true) {
+            val b = input.read()
+            if (b == -1) return if (baos.size() == 0) null else baos.toString(StandardCharsets.ISO_8859_1.name())
+            if (b == '\n'.code) {
+                val arr = baos.toByteArray()
+                val len = if (prev == '\r'.code && arr.isNotEmpty()) arr.size - 1 else arr.size
+                return String(arr, 0, len, StandardCharsets.ISO_8859_1)
+            }
+            baos.write(b)
+            prev = b
+        }
+    }
 }

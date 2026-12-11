@@ -71,12 +71,6 @@ fun CompletionCelebrationScreen(
                 .fillMaxSize()
                 .background(WordwayColors.CanvasCream),
     ) {
-        WordwaySceneryBackdrop(
-            showCornerBlobs = true,
-            showSparkles = true,
-            showMeadowHills = false,
-        )
-
         Column(
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -103,7 +97,7 @@ fun CompletionCelebrationScreen(
                         height = 152.dp,
                         animated = true,
                         showShadow = true,
-                        showSparkles = true,
+                        showSparkles = false,
                     )
                 }
 
@@ -155,7 +149,7 @@ fun CompletionCelebrationScreen(
                         capColor = WordwayColors.AccentBlueInk,
                         capInk = WordwayColors.InkOnDark,
                         valueInk = WordwayColors.AccentBlueInk,
-                        icon = WordwayIconGlyph.SPARKLE,
+                        icon = WordwayIconGlyph.CLOCK,
                         modifier = Modifier.weight(1f),
                     )
                     CelebrationStatCard(
@@ -176,7 +170,8 @@ fun CompletionCelebrationScreen(
                         .fillMaxWidth()
                         .background(WordwayColors.CanvasCream)
                         .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 WordwayPrimaryButton(
                     text = primaryButtonText,
@@ -186,10 +181,8 @@ fun CompletionCelebrationScreen(
                     onClick = onContinue,
                 )
                 if (!secondaryButtonText.isNullOrBlank() && onSecondaryAction != null) {
-                    WordwaySecondaryButton(
+                    WordwayGhostButton(
                         text = secondaryButtonText,
-                        compact = true,
-                        modifier = Modifier.fillMaxWidth(),
                         onClick = onSecondaryAction,
                     )
                 }

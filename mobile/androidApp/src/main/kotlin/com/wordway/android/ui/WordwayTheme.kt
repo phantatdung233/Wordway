@@ -127,8 +127,8 @@ import java.net.URL
  * Governed by docs/design/wordway-ui-kit.md and WCAG 2.2 AA/AAA contrast pairs.
  */
 object WordwayColors {
-    val CanvasCream = Color(0xFFFBF8F3)
-    val SurfaceElevated = Color(0xFFFFFDF9)
+    val CanvasCream = Color(0xFFF8F6F1)
+    val SurfaceElevated = Color(0xFFFFFFFF)
     val SurfaceTonal = Color(0xFFFFF4E8)
     val SurfaceWarmActive = Color(0xFFFFE6CF)
     val SurfaceTrack = Color(0xFFF2E9DF)
@@ -137,11 +137,11 @@ object WordwayColors {
     val StackPeekMid = Color(0xFFF5EDE3)
     val StackPeekBack = Color(0xFFEDE3D6)
 
-    val BorderCrisp = Color(0xFFE5DDD2)
+    val BorderCrisp = Color(0xFFE5E0D8)
     val BorderTonal = Color(0xFFF2DFC8)
     val BorderInteractive = Color(0xFF8D8074)
     val BorderInputRest = Color(0xFFD9CFC4)
-    val LipNeutral = Color(0xFFDDD2C5)
+    val LipNeutral = Color(0xFFD6CFC5)
 
     val InkPrimary = Color(0xFF211B18)
     val InkSecondary = Color(0xFF524A44)
@@ -180,7 +180,7 @@ object WordwayColors {
     val LavenderInk = Color(0xFF5D3FD3)
 
     // Storybook scenery & Figma-inspired sunlit warmth tokens
-    val SunlitCream = Color(0xFFFFFBF2)
+    val SunlitCream = Color(0xFFF8F6F1)
     val HeroPeachBg = Color(0xFFFFF4E3)
     val HeroMintBg = Color(0xFFEAF7EE)
     val InkWarmBrown = Color(0xFF5A3716)
@@ -2058,7 +2058,7 @@ internal object RemotePhotoUrlPolicy {
 internal fun formatSenseAndPhonetic(
     sense: String,
     phonetic: String?,
-    separator: String = " · ",
+    separator: String = " — ",
 ): String {
     val cleanSense = sense.trim()
     val cleanPhonetic = phonetic?.trim().orEmpty()

@@ -1,9 +1,13 @@
 package com.wordway.android.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -14,6 +18,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.wordway.shared.core.TargetLanguage
 
 /**
  * Unified custom geometric vector icon set for Wordway (2.2dp rounded strokes, zero Material/Unicode mixing).
@@ -32,11 +37,13 @@ enum class WordwayIconGlyph {
     CHECK,
     BACK,
     FORWARD,
+    CHEVRON_RIGHT,
     PLUS,
     TRASH,
     SHARE,
     FLAG,
     REFRESH,
+    CLOCK,
     HINT,
     CLOSE,
     CHAT_BUBBLE,
@@ -48,6 +55,8 @@ enum class WordwayIconGlyph {
     SEARCH,
     GLOBE,
     COPY,
+    DOWNLOAD,
+    PAUSE,
 }
 
 @Composable
@@ -498,6 +507,158 @@ fun WordwayIcon(
                         lineTo(w * 0.64f, h * 0.28f)
                     }
                 drawPath(backSheet, color = tint, style = stroke)
+            }
+            WordwayIconGlyph.CHEVRON_RIGHT -> {
+                val p =
+                    Path().apply {
+                        moveTo(w * 0.38f, h * 0.22f)
+                        lineTo(w * 0.66f, h * 0.50f)
+                        lineTo(w * 0.38f, h * 0.78f)
+                    }
+                drawPath(p, color = tint, style = stroke)
+            }
+            WordwayIconGlyph.CLOCK -> {
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.36f,
+                    center = Offset(w * 0.5f, h * 0.5f),
+                    style = stroke,
+                )
+                val hands =
+                    Path().apply {
+                        moveTo(w * 0.5f, h * 0.30f)
+                        lineTo(w * 0.5f, h * 0.52f)
+                        lineTo(w * 0.66f, h * 0.52f)
+                    }
+                drawPath(hands, color = tint, style = stroke)
+            }
+            WordwayIconGlyph.DOWNLOAD -> {
+                drawLine(tint, Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.62f), sw, StrokeCap.Round)
+                val arrow =
+                    Path().apply {
+                        moveTo(w * 0.30f, h * 0.44f)
+                        lineTo(w * 0.50f, h * 0.64f)
+                        lineTo(w * 0.70f, h * 0.44f)
+                    }
+                drawPath(arrow, color = tint, style = stroke)
+                val tray =
+                    Path().apply {
+                        moveTo(w * 0.18f, h * 0.66f)
+                        lineTo(w * 0.18f, h * 0.80f)
+                        lineTo(w * 0.82f, h * 0.80f)
+                        lineTo(w * 0.82f, h * 0.66f)
+                    }
+                drawPath(tray, color = tint, style = stroke)
+            }
+            WordwayIconGlyph.PAUSE -> {
+                drawLine(tint, Offset(w * 0.36f, h * 0.22f), Offset(w * 0.36f, h * 0.78f), sw * 1.25f, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.64f, h * 0.22f), Offset(w * 0.64f, h * 0.78f), sw * 1.25f, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+/**
+ * Clean vector country flags matching Duolingo's crisp rounded-rectangle language badges
+ * (no system emoji variance across Android OEMs).
+ */
+@Composable
+fun WordwayLanguageFlagIcon(
+    language: TargetLanguage,
+    modifier: Modifier = Modifier.size(width = 30.dp, height = 21.dp),
+) {
+    val shape = RoundedCornerShape(5.dp)
+    Box(
+        modifier =
+            modifier
+                .clip(shape)
+                .border(1.dp, WordwayColors.BorderCrisp, shape),
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            when (language) {
+                TargetLanguage.EN -> {
+                    // US-style stripes + indigo canton
+                    drawRect(color = Color.White)
+                    val stripeH = h / 7f
+                    for (i in 0 until 7 step 2) {
+                        drawRect(
+                            color = Color(0xFFD9383A),
+                            topLeft = Offset(0f, i * stripeH),
+                            size = Size(w, stripeH),
+                        )
+                    }
+                    drawRect(
+                        color = Color(0xFF2855A5),
+                        topLeft = Offset.Zero,
+                        size = Size(w * 0.46f, stripeH * 4f),
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = w * 0.045f,
+                        center = Offset(w * 0.16f, stripeH * 1.4f),
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = w * 0.045f,
+                        center = Offset(w * 0.31f, stripeH * 1.4f),
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = w * 0.045f,
+                        center = Offset(w * 0.235f, stripeH * 2.6f),
+                    )
+                }
+                TargetLanguage.JA -> {
+                    drawRect(color = Color.White)
+                    drawCircle(
+                        color = Color(0xFFD62839),
+                        radius = h * 0.30f,
+                        center = Offset(w * 0.50f, h * 0.50f),
+                    )
+                }
+                TargetLanguage.KO -> {
+                    drawRect(color = Color.White)
+                    val r = h * 0.27f
+                    val cx = w * 0.50f
+                    val cy = h * 0.50f
+                    drawArc(
+                        color = Color(0xFFCD2E3A),
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = true,
+                        topLeft = Offset(cx - r, cy - r),
+                        size = Size(r * 2f, r * 2f),
+                    )
+                    drawArc(
+                        color = Color(0xFF1D4E9E),
+                        startAngle = 0f,
+                        sweepAngle = 180f,
+                        useCenter = true,
+                        topLeft = Offset(cx - r, cy - r),
+                        size = Size(r * 2f, r * 2f),
+                    )
+                    val barSw = (h * 0.08f).coerceAtLeast(1.2.dp.toPx())
+                    val trigramInk = Color(0xFF211B18)
+                    drawLine(trigramInk, Offset(w * 0.14f, h * 0.28f), Offset(w * 0.26f, h * 0.18f), barSw)
+                    drawLine(trigramInk, Offset(w * 0.74f, h * 0.18f), Offset(w * 0.86f, h * 0.28f), barSw)
+                    drawLine(trigramInk, Offset(w * 0.14f, h * 0.72f), Offset(w * 0.26f, h * 0.82f), barSw)
+                    drawLine(trigramInk, Offset(w * 0.74f, h * 0.82f), Offset(w * 0.86f, h * 0.72f), barSw)
+                }
+                TargetLanguage.FR -> {
+                    drawRect(color = Color(0xFF1E56A0), topLeft = Offset.Zero, size = Size(w / 3f, h))
+                    drawRect(color = Color.White, topLeft = Offset(w / 3f, 0f), size = Size(w / 3f, h))
+                    drawRect(color = Color(0xFFD63230), topLeft = Offset(w * 2f / 3f, 0f), size = Size(w / 3f, h))
+                }
+                TargetLanguage.ZH -> {
+                    drawRect(color = Color(0xFFD9383A))
+                    drawCircle(
+                        color = Color(0xFFFFCA3A),
+                        radius = h * 0.20f,
+                        center = Offset(w * 0.28f, h * 0.36f),
+                    )
+                }
             }
         }
     }

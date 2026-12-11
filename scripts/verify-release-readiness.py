@@ -1442,6 +1442,11 @@ REQUIRED_SETTINGS_PARITY_TOKENS = (
     "updateTrackLevel",
     "setAudioPreferences",
 )
+REQUIRED_ANDROID_SETTINGS_PARITY_TOKENS = (
+    "Khuyên dùng cho máy này",
+    "withdrawCloudConsent",
+    "setAudioPreferences",
+)
 
 
 def _verify_audio_assets_and_ios_bundle(repo_root: Path, errors: list[str]) -> None:
@@ -1644,7 +1649,7 @@ def _verify_settings_5group_parity(repo_root: Path, errors: list[str]) -> None:
                 errors.append(
                     f"PacksAndSettingsScreen.kt missing 5-group Settings section: {heading}"
                 )
-        for token in REQUIRED_SETTINGS_PARITY_TOKENS:
+        for token in REQUIRED_ANDROID_SETTINGS_PARITY_TOKENS:
             if token not in android_text:
                 errors.append(f"PacksAndSettingsScreen.kt missing Settings parity control: {token}")
 

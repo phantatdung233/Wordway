@@ -172,7 +172,7 @@ object WordwayDisplayLabels {
     fun offlinePackFriendlySubtitleVi(packId: String): String =
         when (packId) {
             ModelPackCatalog.CORE_OFFLINE_PACK_ID -> "Nhanh, gọn nhẹ trên máy"
-            ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID -> "Giải thích sâu · máy từ 8 GB RAM"
+            ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID -> "Giải thích sâu, máy từ 8 GB RAM"
             ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID -> "Phát âm tự nhiên 5 ngôn ngữ không cần mạng"
             ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID -> "Hỏi bài bằng tiếng Việt không cần mạng"
             ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID -> "Luyện nói và Kiểm tra nhận từ không cần mạng"

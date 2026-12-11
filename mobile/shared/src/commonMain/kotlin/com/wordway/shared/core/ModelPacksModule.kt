@@ -99,6 +99,7 @@ class ModelPacksModule internal constructor(
         data class StreamCompleted(
             val downloadedBytes: Long,
             val totalBytes: Long,
+            val smoothedBps: Long = 0L,
         ) : HopStepOutcome
 
         data object RetryFromZeroOn416 : HopStepOutcome
@@ -1186,9 +1187,16 @@ class ModelPacksModule internal constructor(
         candidateBytes: Long,
         floorBytes: Long,
         totalBytes: Long,
+        speedBytesPerSec: Long = 0L,
         statusDetailVi: String? = null,
     ): Long {
         val displayedBytes = maxOf(candidateBytes, floorBytes).coerceAtMost(totalBytes)
+        val etaSeconds =
+            if (statusDetailVi == null && speedBytesPerSec > 0L && totalBytes > displayedBytes) {
+                ((totalBytes - displayedBytes) + speedBytesPerSec - 1L) / speedBytesPerSec
+            } else {
+                null
+            }
         setTelemetryIfCurrent(
             packId = packId,
             transferToken = transferToken,
@@ -1196,6 +1204,8 @@ class ModelPacksModule internal constructor(
                 LiveTransferTelemetry(
                     downloadedBytes = displayedBytes,
                     totalBytes = totalBytes,
+                    speedBytesPerSec = if (statusDetailVi == null) speedBytesPerSec else 0L,
+                    etaSeconds = etaSeconds,
                     statusDetailVi = statusDetailVi,
                 ),
         )
@@ -1224,6 +1234,7 @@ class ModelPacksModule internal constructor(
             )
 
             var completedBytes = 0L
+            var carrySmoothedBps = 0L
             val totalFiles = descriptor.remoteFiles.size
             for ((index, remoteFile) in descriptor.remoteFiles.withIndex()) {
                 if (shouldAbortMultiFileTransfer(descriptor, transferToken, cancellation)) return
@@ -1292,6 +1303,7 @@ class ModelPacksModule internal constructor(
                         candidateBytes = completedBytes + startOffset,
                         floorBytes = reportedFloorBytes,
                         totalBytes = descriptor.sizeBytes,
+                        speedBytesPerSec = carrySmoothedBps,
                     )
                     var currentFileOffset = startOffset
                     var fileDownloaded = startOffset
@@ -1311,6 +1323,7 @@ class ModelPacksModule internal constructor(
                                             useFileTotalAsPackTotal = false,
                                             transferToken = transferToken,
                                             initialCheckpointedPackBytes = lastCheckpointedPackBytes,
+                                            initialSmoothedBps = carrySmoothedBps,
                                         ),
                                     cancellation = cancellation,
                                     openWriter = { writeOffset ->
@@ -1327,6 +1340,9 @@ class ModelPacksModule internal constructor(
                         ) {
                             is HopStepOutcome.StreamCompleted -> {
                                 fileDownloaded = hopResult.downloadedBytes
+                                if (hopResult.smoothedBps > 0L) {
+                                    carrySmoothedBps = hopResult.smoothedBps
+                                }
                                 completedStream = true
                                 break
                             }
@@ -1430,6 +1446,7 @@ class ModelPacksModule internal constructor(
                         candidateBytes = completedBytes,
                         floorBytes = reportedFloorBytes,
                         totalBytes = descriptor.sizeBytes,
+                        speedBytesPerSec = carrySmoothedBps,
                     )
                 if (completedBytes - lastCheckpointedPackBytes >= checkpointIntervalBytes) {
                     dbLock.withLock {
@@ -1647,6 +1664,7 @@ class ModelPacksModule internal constructor(
         val useFileTotalAsPackTotal: Boolean,
         val transferToken: Long,
         val initialCheckpointedPackBytes: Long,
+        val initialSmoothedBps: Long = 0L,
     )
 
     private suspend fun executeRedirectLoop(
@@ -1692,7 +1710,8 @@ class ModelPacksModule internal constructor(
 
             var windowStartMs = monotonicTimeMs()
             var windowBytes = 0L
-            var smoothedBps = 0L
+            var smoothedBps = spec.initialSmoothedBps
+            var emittedLiveSpeed = spec.initialSmoothedBps > 0L
             var lastEmitMs = windowStartMs
 
             val hopOutcome =
@@ -1767,7 +1786,11 @@ class ModelPacksModule internal constructor(
                                 }
 
                             val nowMs = monotonicTimeMs()
-                            if (nowMs - lastEmitMs >= progressEmitIntervalMs) {
+                            val shouldEmitInitialSpeed =
+                                !emittedLiveSpeed &&
+                                    windowBytes >= INITIAL_SPEED_EMIT_MIN_BYTES &&
+                                    nowMs - lastEmitMs >= INITIAL_SPEED_EMIT_DELAY_MS
+                            if (nowMs - lastEmitMs >= progressEmitIntervalMs || shouldEmitInitialSpeed) {
                                 val elapsedMs = (nowMs - windowStartMs).coerceAtLeast(1L)
                                 val instantBps = (windowBytes * 1000L) / elapsedMs
                                 smoothedBps =
@@ -1776,6 +1799,7 @@ class ModelPacksModule internal constructor(
                                     } else {
                                         (smoothedBps * 6L + instantBps * 4L) / 10L
                                     }
+                                emittedLiveSpeed = smoothedBps > 0L
                                 val etaSeconds =
                                     if (smoothedBps > 0L && aggregateTotal > aggregateDownloaded) {
                                         ((aggregateTotal - aggregateDownloaded) + smoothedBps - 1L) / smoothedBps
@@ -1867,6 +1891,7 @@ class ModelPacksModule internal constructor(
                                 HopStepOutcome.StreamCompleted(
                                     downloadedBytes = fileDownloaded,
                                     totalBytes = effectiveFileTotal,
+                                    smoothedBps = smoothedBps,
                                 )
                             }
                         }
@@ -2400,6 +2425,8 @@ class ModelPacksModule internal constructor(
     companion object {
         const val DEFAULT_PROGRESS_EMIT_INTERVAL_MS = 350L
         const val DEFAULT_CHECKPOINT_INTERVAL_BYTES = 2L * 1024L * 1024L
+        private const val INITIAL_SPEED_EMIT_MIN_BYTES = 32L * 1024L
+        private const val INITIAL_SPEED_EMIT_DELAY_MS = 80L
         private const val MAX_416_RETRIES = 1
 
         internal fun defaultMonotonicTimeProvider(): () -> Long {

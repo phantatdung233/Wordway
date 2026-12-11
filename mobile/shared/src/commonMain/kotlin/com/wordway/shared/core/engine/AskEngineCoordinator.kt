@@ -11,6 +11,7 @@ import com.wordway.shared.core.ProcessingMode
 import com.wordway.shared.core.Track
 import com.wordway.shared.core.ask.SessionLock
 import com.wordway.shared.core.cards.AutoSaveOutcome
+import com.wordway.shared.core.cards.CardTopicClassifier
 import com.wordway.shared.db.Asks
 import com.wordway.shared.db.Responses
 import com.wordway.shared.db.WordwayDatabase
@@ -582,6 +583,44 @@ internal class AskEngineCoordinator(
                             CoreError.EngineRequestFailed(result.failure),
                         )
                 }
+        }
+    }
+
+    suspend fun classifyTopicForCard(
+        track: Track,
+        term: String,
+        sense: String?,
+    ): String? {
+        val activeEngine = engine ?: return null
+        val learner = currentLearner()
+        if (learner.processingMode == ProcessingMode.CLOUD && !hasActiveConsent(ConsentType.CLOUD_PROCESSING)) {
+            return null
+        }
+        val request =
+            EngineAskRequest(
+                askId = "topic-${idGenerator.nextId()}",
+                idempotencyKey = "topic-${idGenerator.nextId()}",
+                trackId = track.id,
+                processingMode = learner.processingMode,
+                nativeLanguage = track.nativeLanguage,
+                targetLanguage = track.targetLanguage,
+                level = track.level,
+                questionText = CardTopicClassifier.buildClassificationPrompt(term = term, sense = sense),
+                audioUri = null,
+                photoUri = null,
+                batterySaver = true,
+                persona = learner.persona,
+                ephemeralStateless = true,
+            )
+        return try {
+            when (val result = activeEngine.submitAsk(request)) {
+                is EngineAskResult.Success -> CardTopicClassifier.extractTopicFromEngineResult(result)
+                is EngineAskResult.Failure -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
         }
     }
 

@@ -1,6 +1,7 @@
 package com.wordway.android.platform
 
 import android.content.Context
+import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -11,6 +12,7 @@ import androidx.credentials.exceptions.GetCredentialProviderConfigurationExcepti
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import kotlinx.coroutines.CancellationException
@@ -49,20 +51,46 @@ internal class CredentialManagerGoogleCredentialFetcher(
         webClientId: String,
         hashedNonce: String,
     ): String {
-        val googleIdOption =
-            GetGoogleIdOption
-                .Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setServerClientId(webClientId)
+        val credentialManager = CredentialManager.create(activityContext)
+        val signInOption =
+            GetSignInWithGoogleOption
+                .Builder(webClientId)
                 .setNonce(hashedNonce)
                 .build()
-        val request =
+        val signInRequest =
             GetCredentialRequest
                 .Builder()
-                .addCredentialOption(googleIdOption)
+                .addCredentialOption(signInOption)
                 .build()
-        val credentialManager = CredentialManager.create(activityContext)
-        val response = credentialManager.getCredential(context = activityContext, request = request)
+        val response =
+            try {
+                credentialManager.getCredential(context = activityContext, request = signInRequest)
+            } catch (primaryError: GetCredentialException) {
+                if (primaryError is NoCredentialException || primaryError is GetCredentialUnsupportedException) {
+                    runCatching {
+                        Log.w(
+                            "WordwayGoogleAuth",
+                            "GetSignInWithGoogleOption fallback (${primaryError.javaClass.simpleName}): " +
+                                "${primaryError.message}",
+                        )
+                    }
+                    val googleIdOption =
+                        GetGoogleIdOption
+                            .Builder()
+                            .setFilterByAuthorizedAccounts(false)
+                            .setServerClientId(webClientId)
+                            .setNonce(hashedNonce)
+                            .build()
+                    val fallbackRequest =
+                        GetCredentialRequest
+                            .Builder()
+                            .addCredentialOption(googleIdOption)
+                            .build()
+                    credentialManager.getCredential(context = activityContext, request = fallbackRequest)
+                } else {
+                    throw primaryError
+                }
+            }
         val credential = response.credential
         if (credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -125,28 +153,35 @@ class AndroidGoogleAuthAdapter(
             throw cancelled
         } catch (_: GetCredentialCancellationException) {
             AndroidGoogleSignInResult.Cancelled
-        } catch (_: NoCredentialException) {
+        } catch (err: NoCredentialException) {
+            runCatching { Log.w("WordwayGoogleAuth", "NoCredentialException: ${err.message}") }
             AndroidGoogleSignInResult.Unavailable(
                 "Không tìm thấy tài khoản Google khả dụng trên thiết bị này. " +
                     "Hãy đăng nhập Google trên máy hoặc dùng Email OTP.",
             )
-        } catch (_: GetCredentialProviderConfigurationException) {
+        } catch (err: GetCredentialProviderConfigurationException) {
+            runCatching { Log.w("WordwayGoogleAuth", "ConfigException: ${err.message}") }
             AndroidGoogleSignInResult.Unavailable(
                 "Thiết bị này chưa hỗ trợ Google Play Services cho Đăng nhập Google. Hãy dùng Email OTP.",
             )
-        } catch (_: GetCredentialUnsupportedException) {
+        } catch (err: GetCredentialUnsupportedException) {
+            runCatching { Log.w("WordwayGoogleAuth", "UnsupportedException: ${err.message}") }
             AndroidGoogleSignInResult.Unavailable(
                 "Thiết bị này chưa hỗ trợ Credential Manager cho Đăng nhập Google. Hãy dùng Email OTP.",
             )
-        } catch (_: GetCredentialInterruptedException) {
+        } catch (err: GetCredentialInterruptedException) {
+            runCatching { Log.w("WordwayGoogleAuth", "InterruptedException: ${err.message}") }
             AndroidGoogleSignInResult.Failed("Quá trình đăng nhập Google bị gián đoạn. Hãy thử lại.")
-        } catch (_: GoogleIdTokenParsingException) {
+        } catch (err: GoogleIdTokenParsingException) {
+            runCatching { Log.w("WordwayGoogleAuth", "TokenParseException: ${err.message}") }
             AndroidGoogleSignInResult.Failed("Không thể đọc mã xác thực Google. Hãy thử lại.")
-        } catch (_: GetCredentialException) {
+        } catch (err: GetCredentialException) {
+            runCatching { Log.w("WordwayGoogleAuth", "GetCredentialException: ${err.message}") }
             AndroidGoogleSignInResult.Failed(
                 "Không thể đăng nhập Google lúc này. Hãy thử lại hoặc dùng Email OTP.",
             )
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            runCatching { Log.w("WordwayGoogleAuth", "Unexpected: ${err.javaClass.simpleName}: ${err.message}") }
             AndroidGoogleSignInResult.Failed(
                 "Không thể đăng nhập Google lúc này. Hãy thử lại hoặc dùng Email OTP.",
             )

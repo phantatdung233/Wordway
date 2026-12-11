@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wordway.android.platform.AndroidAudioRecorder
 import com.wordway.android.platform.WordwayAndroidHaptics
@@ -230,7 +231,7 @@ fun ProgressAndPlayScreen(
     val currentRound = activeRound
     val activeCelebration = completedSummary
 
-    Box(modifier = Modifier.fillMaxSize().background(WordwayColors.SunlitCream)) {
+    Box(modifier = Modifier.fillMaxSize().background(WordwayColors.CanvasCream)) {
         if (activeCelebration != null) {
             CompletionCelebrationScreen(
                 summary = activeCelebration,
@@ -250,14 +251,6 @@ fun ProgressAndPlayScreen(
                     },
             )
             return@Box
-        }
-
-        if (currentRound != null) {
-            WordwaySceneryBackdrop(
-                showCornerBlobs = false,
-                showSparkles = false,
-                showMeadowHills = true,
-            )
         }
 
         LazyColumn(
@@ -471,114 +464,108 @@ fun ProgressAndPlayScreen(
                     )
                 }
 
-                items(classicGames, key = { it.kind.name }) { entry ->
-                    val theme = gameCardTheme(entry.kind)
-                    WordwayCard(
-                        cornerRadius = 22.dp,
-                        containerColor = theme.cardBg,
-                        borderColor = theme.borderColor,
-                        lipColor = theme.lipColor,
-                        contentPadding = PaddingValues(16.dp),
-                        showBottomLip = true,
+                val classicRows = classicGames.chunked(2)
+                items(classicRows, key = { row -> row.joinToString(":") { it.kind.name } }) { rowEntries ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
+                        rowEntries.forEach { entry ->
+                            val theme = gameCardTheme(entry.kind)
+                            val needsWhisperOfflineCta =
+                                entry.kind == MinigameKind.SAY_THE_WORD &&
+                                    learnerState.processingMode == ProcessingMode.OFFLINE &&
+                                    !targetLanguageAsrReady &&
+                                    !isWhisperInstalled
+                            val actionIsSettings =
+                                !entry.isAvailable &&
+                                    (
+                                        needsWhisperOfflineCta ||
+                                            entry.lockReason == MinigameLockReason.OFFLINE_ASR_UNAVAILABLE
+                                    )
+                            val canOpen =
+                                entry.isAvailable || entry.canTryWithDemoCards || actionIsSettings
+                            val statusHint =
+                                when {
+                                    actionIsSettings -> "Tải gói nghe nói"
+                                    !entry.isAvailable && entry.canTryWithDemoCards -> "Chơi thử"
+                                    !entry.isAvailable -> "Cần thêm thẻ"
+                                    needsWhisperOfflineCta -> "Tải ASR để mượt hơn"
+                                    else -> null
+                                }
+
+                            WordwayCard(
+                                cornerRadius = 20.dp,
+                                containerColor = theme.cardBg,
+                                borderColor = theme.borderColor,
+                                lipColor = theme.lipColor,
+                                contentPadding = PaddingValues(14.dp),
+                                showBottomLip = true,
+                                lipDepth = 3.dp,
                                 modifier =
                                     Modifier
-                                        .size(64.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(theme.badgeBg)
-                                        .border(1.5.dp, theme.badgeInk.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
-                                        .padding(4.dp),
-                                contentAlignment = Alignment.Center,
+                                        .weight(1f)
+                                        .then(
+                                            if (canOpen) {
+                                                Modifier.clickable {
+                                                    if (actionIsSettings) {
+                                                        onOpenSettings()
+                                                    } else {
+                                                        launchGame(
+                                                            kind = entry.kind,
+                                                            useDemoCards = !entry.isAvailable,
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Modifier.alpha(0.68f)
+                                            },
+                                        ),
                             ) {
-                                WordwayMascotView(
-                                    pose = theme.mascotPose,
-                                    height = 56.dp,
-                                    animated = false,
-                                    showShadow = false,
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                WordwayText(
-                                    text = cleanMinigameTitle(entry.kind),
-                                    style = WordwayDesign.typography.titleMedium,
-                                )
-                                WordwayText(
-                                    text = WordwayDisplayLabels.minigameSubtitleVi(entry.kind),
-                                    style = WordwayDesign.typography.bodySmall,
-                                    color = WordwayColors.InkSecondary,
-                                )
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    WordwayMascotView(
+                                        pose = theme.mascotPose,
+                                        height = 66.dp,
+                                        animated = false,
+                                        showShadow = false,
+                                    )
+                                    WordwayText(
+                                        text = cleanMinigameTitle(entry.kind),
+                                        style = WordwayDesign.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = WordwayColors.InkPrimary,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    WordwayText(
+                                        text = WordwayDisplayLabels.minigameSubtitleVi(entry.kind),
+                                        style = WordwayDesign.typography.labelNav,
+                                        color = WordwayColors.InkSecondary,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (statusHint != null) {
+                                        WordwayText(
+                                            text = statusHint,
+                                            style = WordwayDesign.typography.labelNav,
+                                            fontWeight = FontWeight.Bold,
+                                            color = theme.badgeInk,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
-
-                        val needsWhisperOfflineCta =
-                            entry.kind == MinigameKind.SAY_THE_WORD &&
-                                learnerState.processingMode == ProcessingMode.OFFLINE &&
-                                !targetLanguageAsrReady &&
-                                !isWhisperInstalled
-
-                        if (entry.isAvailable) {
-                            WordwayPrimaryButton(
-                                text = "Chơi ngay",
-                                icon = WordwayIconGlyph.GAMEPAD,
-                                onClick = {
-                                    launchGame(kind = entry.kind, useDemoCards = false)
-                                },
-                                tone = WordwayButtonTone.TANGERINE,
-                                compact = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (needsWhisperOfflineCta) {
-                                WordwaySecondaryButton(
-                                    text = "Tải gói nghe nói ngoại tuyến",
-                                    icon = WordwayIconGlyph.MIC,
-                                    onClick = onOpenSettings,
-                                    compact = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        } else {
-                            entry.lockMessageVi?.let { reason ->
-                                WordwayText(
-                                    text = reason,
-                                    style = WordwayDesign.typography.labelChip,
-                                    color = WordwayColors.ActionOrangeInk,
-                                )
-                            }
-                            if (needsWhisperOfflineCta ||
-                                (
-                                    entry.kind == MinigameKind.SAY_THE_WORD &&
-                                        entry.lockReason == MinigameLockReason.OFFLINE_ASR_UNAVAILABLE
-                                )
-                            ) {
-                                WordwaySecondaryButton(
-                                    text = "Tải gói nghe nói ngoại tuyến",
-                                    icon = WordwayIconGlyph.MIC,
-                                    onClick = onOpenSettings,
-                                    compact = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            if (entry.canTryWithDemoCards) {
-                                WordwayPrimaryButton(
-                                    text = "Chơi bằng bộ từ khởi động",
-                                    icon = WordwayIconGlyph.GAMEPAD,
-                                    onClick = {
-                                        launchGame(kind = entry.kind, useDemoCards = true)
-                                    },
-                                    tone = WordwayButtonTone.TANGERINE,
-                                    compact = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                        if (rowEntries.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -1920,7 +1907,7 @@ private fun MinigameStickyFeedbackTray(
                 if (feedback.targetTerm.isNotBlank()) {
                     val confirmedLabel =
                         if (feedback.targetSense.isNotBlank()) {
-                            "${feedback.targetTerm} · ${feedback.targetSense}"
+                            "${feedback.targetTerm} — ${feedback.targetSense}"
                         } else {
                             feedback.targetTerm
                         }

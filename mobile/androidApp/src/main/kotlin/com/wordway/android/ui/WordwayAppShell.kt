@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -40,9 +42,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.wordway.android.platform.AndroidAudioRecorder
@@ -57,7 +61,6 @@ import com.wordway.android.widget.WordwayMomentWidgetStore
 import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.OnboardingCompletionOutcome
 import com.wordway.shared.core.WordwayCore
-import com.wordway.shared.core.WordwayDisplayLabels
 import com.wordway.shared.core.minigame.MinigameRound
 import com.wordway.shared.core.speech.TtsOrchestrator
 
@@ -176,7 +179,13 @@ fun WordwayAppShell(
     LaunchedEffect(externalNoticeMessage) {
         val msg = externalNoticeMessage?.trim()
         if (!msg.isNullOrEmpty()) {
-            toastController.show(msg, WordwayToastKind.SUCCESS)
+            val kind =
+                if (msg.startsWith("Đang tải") || msg.startsWith("Cần tải") || msg.startsWith("Máy chưa")) {
+                    WordwayToastKind.INFO
+                } else {
+                    WordwayToastKind.SUCCESS
+                }
+            toastController.show(msg, kind)
             onDismissExternalNotice()
         }
     }
@@ -247,15 +256,17 @@ fun WordwayAppShell(
             val needsOnboarding = !learnerState.learner.onboardingCompleted
             val isDarkTop = !needsOnboarding && activeTab == WordwayNavTab.CAMERA
             val view = LocalView.current
+            val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             SideEffect {
                 val window = (view.context as? Activity)?.window ?: return@SideEffect
                 val insetsController = WindowCompat.getInsetsController(window, view)
                 insetsController.isAppearanceLightStatusBars = !isDarkTop
-                insetsController.isAppearanceLightNavigationBars = true
+                insetsController.isAppearanceLightNavigationBars = !isDarkTop
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
                 if (needsOnboarding) {
+                    val isPreOnboardingAuthVisible = onboardingDraft.showPreOnboardingAuth && enableMoments
                     BackHandler(enabled = onboardingDraft.showPreOnboardingAuth) {
                         onboardingDraft = OnboardingFlowReducer.dismissPreOnboardingAuth(onboardingDraft)
                     }
@@ -265,10 +276,10 @@ fun WordwayAppShell(
                                 .fillMaxSize()
                                 .background(WordwayColors.CanvasCream)
                                 .statusBarsPadding()
-                                .navigationBarsPadding()
-                                .imePadding(),
+                                .then(if (!isImeVisible) Modifier.navigationBarsPadding() else Modifier)
+                                .then(if (!isPreOnboardingAuthVisible) Modifier.imePadding() else Modifier),
                     ) {
-                        if (onboardingDraft.showPreOnboardingAuth && enableMoments) {
+                        if (isPreOnboardingAuthVisible) {
                             MomentsScreen(
                                 core = core,
                                 ttsOrchestrator = ttsOrchestrator,
@@ -339,12 +350,13 @@ fun WordwayAppShell(
                             )
                     val hideBottomBar =
                         isLearnFocused ||
+                            isImeVisible ||
                             (
                                 activeTab == WordwayNavTab.CAMERA &&
                                     (askState.showResultOverlay || isCameraBottomBarHidden)
                             )
                     val isDarkCameraOverlay = activeTab == WordwayNavTab.CAMERA
-                    val useDarkNavSurface = false
+                    val useDarkNavSurface = isDarkCameraOverlay
 
                     Box(
                         modifier =
@@ -358,7 +370,7 @@ fun WordwayAppShell(
                                     .fillMaxSize()
                                     .statusBarsPadding()
                                     .then(
-                                        if (!isDarkCameraOverlay && hideBottomBar) {
+                                        if (!isDarkCameraOverlay && hideBottomBar && !isImeVisible) {
                                             Modifier.navigationBarsPadding()
                                         } else {
                                             Modifier
@@ -516,13 +528,14 @@ fun WordwayAppShell(
                                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                 label = "bottomReserveHeight",
                             )
-                            if (reserveHeight > 0.dp) {
+                            val effectiveReserveHeight = if (isImeVisible) 0.dp else reserveHeight
+                            if (effectiveReserveHeight > 0.dp) {
                                 Spacer(
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
                                             .navigationBarsPadding()
-                                            .height(reserveHeight),
+                                            .height(effectiveReserveHeight),
                                 )
                             }
                         }
@@ -646,104 +659,69 @@ private fun LearnSegmentedHeader(
     onCreateCard: () -> Unit,
 ) {
     val cardsState by core.cards.state.collectAsState()
-    val learnerState by core.learner.state.collectAsState()
-    val activeTrack = learnerState.activeTrack
     val dailyPoints =
         remember(cardsState.activeTrackId, cardsState.revision) {
             core.cards.minigameDailyPoints()
-        }
-    val subtitleText =
-        when {
-            selected == LearnSubSection.PLAY -> "Luyện nhớ từ vựng qua trò chơi"
-            cardsState.savedCardCount > 0 ->
-                "${cardsState.savedCardCount} thẻ · Đã nhớ ${cardsState.masteredCardCount}"
-            activeTrack != null ->
-                "${WordwayDisplayLabels.targetLanguageNameVi(
-                    activeTrack.targetLanguage,
-                )} · Trình độ ${WordwayDisplayLabels.levelCode(activeTrack.targetLanguage, activeTrack.level)}"
-            else -> "Sổ từ vựng cá nhân"
         }
 
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(WordwayColors.SunlitCream)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+                .background(WordwayColors.CanvasCream)
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
+            Row(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    WordwayText(
-                        text = "Học tập",
-                        style = WordwayDesign.typography.headlineLarge,
-                        color = WordwayColors.InkPrimary,
-                    )
-                    WordwayStreakPill(
-                        streakCount = streakCount,
-                        todayLearned = todayLearned,
-                        onClick = onOpenStreak,
-                        compact = true,
-                    )
-                }
                 WordwayText(
-                    text = subtitleText,
-                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                    color = WordwayColors.InkSecondary,
+                    text = "Học tập",
+                    style = WordwayDesign.typography.headlineLarge,
+                    color = WordwayColors.InkPrimary,
+                )
+                WordwayStreakPill(
+                    streakCount = streakCount,
+                    todayLearned = todayLearned,
+                    onClick = onOpenStreak,
+                    compact = true,
                 )
             }
 
             when (selected) {
                 LearnSubSection.COLLECTION -> {
                     val pillShape = RoundedCornerShape(14.dp)
-                    Box(
+                    Row(
                         modifier =
                             Modifier
-                                .height(44.dp)
+                                .height(42.dp)
+                                .clip(pillShape)
+                                .background(WordwayColors.SurfaceElevated)
+                                .border(1.5.dp, WordwayColors.BorderCrisp, pillShape)
                                 .semantics { contentDescription = "Tạo thẻ mới" }
-                                .clickable(onClick = onCreateCard),
+                                .clickable(onClick = onCreateCard)
+                                .padding(horizontal = 13.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .matchParentSize()
-                                    .padding(top = 3.dp)
-                                    .clip(pillShape)
-                                    .background(WordwayColors.BrandTangerineLip),
+                        WordwayIcon(
+                            glyph = WordwayIconGlyph.PLUS,
+                            tint = WordwayColors.ActionOrangeInk,
+                            modifier = Modifier.size(16.dp),
                         )
-                        Row(
-                            modifier =
-                                Modifier
-                                    .height(41.dp)
-                                    .clip(pillShape)
-                                    .background(WordwayColors.BrandTangerine)
-                                    .border(1.5.dp, WordwayColors.BrandTangerineBorder, pillShape)
-                                    .padding(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            WordwayIcon(
-                                glyph = WordwayIconGlyph.PLUS,
-                                tint = WordwayColors.InkPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            WordwayText(
-                                text = "Tạo thẻ",
-                                style = WordwayDesign.typography.labelButton,
-                                color = WordwayColors.InkPrimary,
-                            )
-                        }
+                        WordwayText(
+                            text = "Tạo thẻ",
+                            style = WordwayDesign.typography.labelChip,
+                            fontWeight = FontWeight.Bold,
+                            color = WordwayColors.ActionOrangeInk,
+                        )
                     }
                 }
 

@@ -208,9 +208,13 @@ class CloudEngine(
             emit(EngineAskEvent.StageChanged(ThinkingStage.PREPARING_MEDIA))
 
             val (effectivePhoto, historySnapshot) =
-                sessionLock.withLock {
-                    val photo = resolveVisualPhotoLocked(request.photoUri?.trim()?.takeIf { it.isNotEmpty() })
-                    photo to visualHistory.toList()
+                if (request.ephemeralStateless) {
+                    request.photoUri?.trim()?.takeIf { it.isNotEmpty() } to emptyList()
+                } else {
+                    sessionLock.withLock {
+                        val photo = resolveVisualPhotoLocked(request.photoUri?.trim()?.takeIf { it.isNotEmpty() })
+                        photo to visualHistory.toList()
+                    }
                 }
 
             val fields =
@@ -340,7 +344,7 @@ class CloudEngine(
             }
 
             val finalResp = completedResponse
-            if (!failed && finalResp != null) {
+            if (!request.ephemeralStateless && !failed && finalResp != null) {
                 val turn =
                     CloudSessionTurnPayload(
                         question =

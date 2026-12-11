@@ -9,6 +9,7 @@ import com.wordway.shared.core.cards.Card
 import com.wordway.shared.core.cards.CardEdit
 import com.wordway.shared.core.cards.CardManager
 import com.wordway.shared.core.cards.CardOrigin
+import com.wordway.shared.core.cards.CardTopicClassifier
 import com.wordway.shared.core.cards.CollectionFilter
 import com.wordway.shared.core.cards.DuplicateResolution
 import com.wordway.shared.core.cards.EditCardOutcome
@@ -154,6 +155,38 @@ class CardsModule internal constructor(
             is CoreResult.Success -> CardSaveOutcome.Saved(result.value)
             is CoreResult.Failure -> CardSaveOutcome.Failed(result.error)
         }
+    }
+
+    /**
+     * Infers and attaches a concise Vietnamese topic to an existing topic-less card via AI
+     * (falling back to a deterministic classifier when the active engine cannot run).
+     */
+    suspend fun autoClassifyCardTopic(cardId: String): String? {
+        val track = activeTrack() ?: return null
+        val existing = cardManager.card(cardId, track.id) ?: return null
+        existing.topic?.let { return it.name }
+
+        val resolvedTopic =
+            askCoordinator.classifyTopicForCard(
+                track = track,
+                term = existing.term,
+                sense = existing.sense,
+            ) ?: CardTopicClassifier.classifyFallback(term = existing.term, sense = existing.sense)
+
+        val latest = cardManager.card(cardId, track.id) ?: return null
+        latest.topic?.let { return it.name }
+
+        val updated =
+            cardManager.editCard(
+                activeTrack = track,
+                cardId = cardId,
+                edit = CardEdit(topicName = resolvedTopic),
+                collisionResolution = EditCollisionResolution.KeepSeparateSense,
+            )
+        if (updated is CoreResult.Success) {
+            invalidator.invalidate(DomainChange.CARDS)
+        }
+        return resolvedTopic
     }
 
     fun saveIncompleteCard(input: IncompleteCardInput): CardMutationOutcome {

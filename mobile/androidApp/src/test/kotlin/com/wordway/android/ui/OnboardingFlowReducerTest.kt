@@ -1,7 +1,6 @@
 package com.wordway.android.ui
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
-import com.wordway.shared.core.Level
 import com.wordway.shared.core.OnboardingCompletionOutcome
 import com.wordway.shared.core.Persona
 import com.wordway.shared.core.TargetLanguage
@@ -60,14 +59,14 @@ class OnboardingFlowReducerTest {
     }
 
     @Test
-    fun navigatesCleanlyAcrossSplitLevelPersonaAndConditionalAccountChoiceSteps() {
-        // 1. With enableMoments = true -> 8 steps ending on ACCOUNT_CHOICE
+    fun navigatesCleanlyAcrossSplitPersonaAndConditionalAccountChoiceSteps() {
+        // 1. With enableMoments = true -> 6 steps ending on ACCOUNT_CHOICE
         var state = OnboardingDraftState(enableMoments = true)
         assertEquals(OnboardingStep.WELCOME, state.currentStep)
         assertFalse(state.canGoBack)
         assertFalse(state.isFinalStep)
         assertEquals(1, state.stepNumber)
-        assertEquals(7, state.totalSteps)
+        assertEquals(6, state.totalSteps)
 
         // Going back from step 1 stays on step 1
         assertEquals(OnboardingStep.WELCOME, OnboardingFlowReducer.previousStep(state).currentStep)
@@ -76,7 +75,6 @@ class OnboardingFlowReducerTest {
             listOf(
                 OnboardingStep.WELCOME,
                 OnboardingStep.LANGUAGE,
-                OnboardingStep.LEVEL,
                 OnboardingStep.PERSONA,
                 OnboardingStep.PERMISSIONS,
                 OnboardingStep.AI_SETUP,
@@ -105,18 +103,17 @@ class OnboardingFlowReducerTest {
         assertEquals(OnboardingStep.AI_SETUP, state.currentStep)
         assertFalse(state.isFinalStep)
 
-        // 2. With enableMoments = false -> 6 steps ending on AI_SETUP (skips ACCOUNT_CHOICE)
+        // 2. With enableMoments = false -> 5 steps ending on AI_SETUP (skips ACCOUNT_CHOICE)
         var offlineOnlyState = OnboardingDraftState(enableMoments = false)
         val expectedOfflineOrder =
             listOf(
                 OnboardingStep.WELCOME,
                 OnboardingStep.LANGUAGE,
-                OnboardingStep.LEVEL,
                 OnboardingStep.PERSONA,
                 OnboardingStep.PERMISSIONS,
                 OnboardingStep.AI_SETUP,
             )
-        assertEquals(6, offlineOnlyState.totalSteps)
+        assertEquals(5, offlineOnlyState.totalSteps)
         expectedOfflineOrder.forEachIndexed { idx, expected ->
             assertEquals(expected, offlineOnlyState.currentStep)
             assertEquals(idx + 1, offlineOnlyState.stepNumber)
@@ -130,19 +127,16 @@ class OnboardingFlowReducerTest {
     }
 
     @Test
-    fun updatesLanguageLevelPersonaAndPermissions() {
+    fun updatesLanguagePersonaAndPermissions() {
         var state = OnboardingDraftState()
         assertEquals(TargetLanguage.EN, state.selectedLanguage)
-        assertEquals(Level.A1, state.selectedLevel)
         assertEquals(Persona.BUDDY, state.selectedPersona)
 
         state = OnboardingFlowReducer.selectLanguage(state, TargetLanguage.JA)
-        state = OnboardingFlowReducer.selectLevel(state, Level.B1)
         state = OnboardingFlowReducer.selectPersona(state, Persona.COACH)
         state = OnboardingFlowReducer.updatePermissions(state, cameraGranted = true, micGranted = false)
 
         assertEquals(TargetLanguage.JA, state.selectedLanguage)
-        assertEquals(Level.B1, state.selectedLevel)
         assertEquals(Persona.COACH, state.selectedPersona)
         assertTrue(state.cameraPermissionGranted)
         assertFalse(state.micPermissionGranted)
@@ -161,7 +155,6 @@ class OnboardingFlowReducerTest {
 
             var draft = OnboardingDraftState()
             draft = OnboardingFlowReducer.selectLanguage(draft, TargetLanguage.KO)
-            draft = OnboardingFlowReducer.selectLevel(draft, Level.B2)
             draft = OnboardingFlowReducer.selectPersona(draft, Persona.TRAVELER)
 
             val outcome = OnboardingFlowReducer.complete(core = core, draft = draft)
@@ -169,7 +162,6 @@ class OnboardingFlowReducerTest {
 
             assertTrue(completed.learner.onboardingCompleted)
             assertEquals(TargetLanguage.KO, completed.track.targetLanguage)
-            assertEquals(Level.B2, completed.track.level)
             assertEquals(Persona.TRAVELER, completed.learner.persona)
 
             // Verify persisted in LearnerSlice
@@ -177,7 +169,6 @@ class OnboardingFlowReducerTest {
             assertTrue(slice.learner.onboardingCompleted)
             assertEquals(completed.track.id, slice.activeTrack?.id)
             assertEquals(TargetLanguage.KO, slice.activeTrack?.targetLanguage)
-            assertEquals(Level.B2, slice.activeTrack?.level)
 
             // Verify BGM stopped and completion fanfare played
             assertEquals(listOf(true, false), soundPort.bgmStates)
@@ -204,7 +195,6 @@ class OnboardingFlowReducerTest {
             // 2. Final step (ACCOUNT_CHOICE): customize draft, open auth, press Back -> exact step & draft preserved!
             var draft = OnboardingDraftState(enableMoments = true)
             draft = OnboardingFlowReducer.selectLanguage(draft, TargetLanguage.JA)
-            draft = OnboardingFlowReducer.selectLevel(draft, Level.B2)
             draft = OnboardingFlowReducer.selectPersona(draft, Persona.COACH)
             while (draft.currentStep != OnboardingStep.ACCOUNT_CHOICE) {
                 draft = OnboardingFlowReducer.nextStep(draft)
@@ -222,7 +212,6 @@ class OnboardingFlowReducerTest {
             assertFalse(draft.showPreOnboardingAuth)
             assertEquals(OnboardingStep.ACCOUNT_CHOICE, draft.currentStep)
             assertEquals(TargetLanguage.JA, draft.selectedLanguage)
-            assertEquals(Level.B2, draft.selectedLevel)
             assertEquals(Persona.COACH, draft.selectedPersona)
             assertFalse(core.learner.state.value.learner.onboardingCompleted)
 
@@ -232,7 +221,6 @@ class OnboardingFlowReducerTest {
             val completed = assertIs<OnboardingCompletionOutcome.Completed>(outcome)
             assertTrue(completed.learner.onboardingCompleted)
             assertEquals(TargetLanguage.JA, completed.track.targetLanguage)
-            assertEquals(Level.B2, completed.track.level)
             assertEquals(Persona.COACH, completed.learner.persona)
 
             // 4. With enableMoments = false, openPreOnboardingAuth is safely ignored
@@ -317,6 +305,7 @@ class OnboardingFlowReducerTest {
                 OnboardingFlowReducer.evaluateSpeechRequirement(onlyTtsInstalled, downloadingAsr)
             assertFalse(whileDownloading.isSatisfied)
             assertTrue(whileDownloading.isDownloadingAsr)
+            assertTrue(whileDownloading.hasStartedOrInstalled)
             assertTrue(whileDownloading.pendingDownloadPackIds.isEmpty())
 
             val oneAsrInstalled =
@@ -329,6 +318,7 @@ class OnboardingFlowReducerTest {
                 }
             val satisfied = OnboardingFlowReducer.evaluateSpeechRequirement(onlyTtsInstalled, oneAsrInstalled)
             assertTrue(satisfied.isSatisfied)
+            assertTrue(satisfied.hasStartedOrInstalled)
             assertTrue(satisfied.hasInstalledTts)
             assertTrue(satisfied.hasInstalledAsr)
             assertTrue(satisfied.pendingDownloadPackIds.isEmpty())

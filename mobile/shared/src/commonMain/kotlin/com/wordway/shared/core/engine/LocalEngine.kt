@@ -179,8 +179,12 @@ class LocalEngine(
 
             val incomingPhoto = request.photoUri?.trim()?.takeIf { it.isNotEmpty() }
             val (effectivePhotoUri, historySnapshot) =
-                sessionLock.withLock {
-                    resolveFollowUpPhotoLocked(incomingPhoto) to followUpHistory.toList()
+                if (request.ephemeralStateless) {
+                    incomingPhoto to emptyList()
+                } else {
+                    sessionLock.withLock {
+                        resolveFollowUpPhotoLocked(incomingPhoto) to followUpHistory.toList()
+                    }
                 }
             val input =
                 OnDeviceInferenceInput(
@@ -223,7 +227,7 @@ class LocalEngine(
             }
 
             val finalResponse = completedResponse
-            if (finalResponse != null && effectivePhotoUri != null) {
+            if (!request.ephemeralStateless && finalResponse != null && effectivePhotoUri != null) {
                 sessionLock.withLock {
                     if (activePhotoUri == effectivePhotoUri) {
                         recordFollowUpTurnLocked(

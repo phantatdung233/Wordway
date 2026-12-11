@@ -571,6 +571,10 @@ internal class Supertonic3OnnxTtsPipeline(
             }
             val scaledDurationSec = (rawDuration / safeSpeed).coerceIn(0.05f, MAX_CHUNK_DURATION_SEC)
 
+            if (isCancelled()) {
+                return FloatArray(0) to assets.config.sampleRate
+            }
+
             // 2. Text encoder
             val encResult =
                 textEncSession.runInference(
@@ -621,6 +625,9 @@ internal class Supertonic3OnnxTtsPipeline(
             }
 
             // 4. Vocoder -> trim to exact duration * sampleRate & clamp [-1f, 1f]
+            if (isCancelled()) {
+                return FloatArray(0) to assets.config.sampleRate
+            }
             val vocResult =
                 vocoderSession.runInference(
                     floatInputs = mapOf("latent" to xt),

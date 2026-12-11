@@ -35,6 +35,17 @@ interface TextToSpeechPort {
         voiceId: String? = null,
     )
 
+    /**
+     * Best-effort non-playing warm/synthesis prefetch for an upcoming utterance (e.g., next segment
+     * during bilingual replay so language switches start playback with zero synthesis stutter).
+     */
+    suspend fun prefetch(
+        text: String,
+        language: LanguageCode,
+        speechRate: Float,
+        voiceId: String? = null,
+    ) {}
+
     fun stop()
 }
 
@@ -193,14 +204,33 @@ class TtsOrchestrator(
                 markActiveImmediately = true,
             )
         runSingleFlight(generation) {
-            for (segment in segments) {
-                if (!isGenerationCurrent(generation)) break
-                speakSegmentForGeneration(
-                    generation = generation,
-                    segment = segment,
-                    utteranceKey = key,
-                    clearOnFinish = false,
-                )
+            coroutineScope {
+                var prefetchJob: Job? = null
+                try {
+                    for (idx in segments.indices) {
+                        if (!isGenerationCurrent(generation)) break
+                        val segment = segments[idx]
+                        val nextSegment = segments.getOrNull(idx + 1)
+                        prefetchJob?.cancel()
+                        prefetchJob =
+                            if (nextSegment != null &&
+                                nextSegment.text.isNotBlank() &&
+                                isGenerationCurrent(generation)
+                            ) {
+                                launchPrefetchForSegment(generation, nextSegment)
+                            } else {
+                                null
+                            }
+                        speakSegmentForGeneration(
+                            generation = generation,
+                            segment = segment,
+                            utteranceKey = key,
+                            clearOnFinish = false,
+                        )
+                    }
+                } finally {
+                    prefetchJob?.cancel()
+                }
             }
         }
     }
@@ -294,9 +324,31 @@ class TtsOrchestrator(
                 )
             val createdJob =
                 playbackScope.launch(start = CoroutineStart.LAZY) {
+                    var prefetchJob: Job? = null
                     try {
-                        for (segment in channel) {
+                        val buffered = ArrayDeque<ResponseSegmentContract>()
+                        while (isGenerationCurrent(streamGeneration)) {
+                            val segment =
+                                if (buffered.isNotEmpty()) {
+                                    buffered.removeFirst()
+                                } else {
+                                    channel.receiveCatching().getOrNull() ?: break
+                                }
                             if (!isGenerationCurrent(streamGeneration)) break
+                            if (buffered.isEmpty()) {
+                                channel.tryReceive().getOrNull()?.let { buffered.addLast(it) }
+                            }
+                            val upcoming = buffered.firstOrNull()
+                            prefetchJob?.cancel()
+                            prefetchJob =
+                                if (upcoming != null &&
+                                    upcoming.text.isNotBlank() &&
+                                    isGenerationCurrent(streamGeneration)
+                                ) {
+                                    launchPrefetchForSegment(streamGeneration, upcoming)
+                                } else {
+                                    null
+                                }
                             speakSegmentForGeneration(
                                 generation = streamGeneration,
                                 segment = segment,
@@ -305,6 +357,7 @@ class TtsOrchestrator(
                             )
                         }
                     } finally {
+                        prefetchJob?.cancel()
                         lock.withLock {
                             if (activeSegmentChannel === channel) {
                                 activeSegmentChannel = null
@@ -569,6 +622,37 @@ class TtsOrchestrator(
         } finally {
             if (clearOnFinish) {
                 clearPlaybackStateIfCurrent(generation)
+            }
+        }
+    }
+
+    private fun CoroutineScope.launchPrefetchForSegment(
+        generation: Long,
+        segment: ResponseSegmentContract,
+    ): Job? {
+        val text = segment.text.trim()
+        if (text.isEmpty() || !isGenerationCurrent(generation)) return null
+        val (rate, voiceId) =
+            lock.withLock {
+                if (playbackGeneration != generation) {
+                    null
+                } else {
+                    TtsPreferences.DEFAULT_SPEECH_RATE to _preferences.value.preferredVoices[segment.lang]
+                }
+            } ?: return null
+        return launch {
+            try {
+                if (!isGenerationCurrent(generation)) return@launch
+                port.prefetch(
+                    text = text,
+                    language = segment.lang,
+                    speechRate = rate,
+                    voiceId = voiceId,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Best-effort prefetch; playback handles fallback cleanly on speak().
             }
         }
     }

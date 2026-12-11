@@ -2,7 +2,6 @@ package com.wordway.android.ui
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,87 +75,56 @@ fun HomeScreen(
             core.cards.collection(CollectionFilter()).take(6)
         }
 
-    val windowMetric =
-        remember(snapshot) {
-            snapshot.retentionForWindow(7)
-                ?: core.cards.progressRetentionForWindow(7)
-        }
     val todayLearned =
         snapshot.todaySavedCards > 0 ||
             snapshot.todayRecallsCount > 0 ||
             (snapshot.heatmapLast30Days.lastOrNull()?.isLearningDay == true)
-    val retentionPercent = windowMetric.retentionPercent
     val weeklyBarCells = snapshot.heatmapLast30Days.takeLast(7)
     var chartVisible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { chartVisible = true }
-    val animatedRetention by animateIntAsState(
-        targetValue = if (chartVisible) retentionPercent else 0,
-        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-        label = "retentionRoll",
-    )
 
-    Box(modifier = Modifier.fillMaxSize().background(WordwayColors.SunlitCream)) {
-        WordwaySceneryBackdrop(
-            showCornerBlobs = true,
-            showSparkles = false,
-            showMeadowHills = false,
-        )
-
+    Box(modifier = Modifier.fillMaxSize().background(WordwayColors.CanvasCream)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val activeLanguage = learnerState.activeTrack?.targetLanguage ?: TargetLanguage.EN
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WordwayWordmark(
+                        fontSize = 24.sp,
+                        showOrangeEmblem = true,
+                        showRays = false,
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            WordwayWordmark(
-                                fontSize = 27.sp,
-                                showOrangeEmblem = true,
-                                showRays = false,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            WordwayLanguageFlagIcon(
+                                language = activeLanguage,
+                                modifier = Modifier.size(width = 26.dp, height = 18.dp),
                             )
-                            val trackLabel =
-                                learnerState.activeTrack?.let {
-                                    "${WordwayDisplayLabels.targetLanguageNameVi(
-                                        it.targetLanguage,
-                                    )} · ${WordwayDisplayLabels.levelCode(it.targetLanguage, it.level)}"
-                                } ?: "Chưa chọn ngôn ngữ học"
                             WordwayText(
-                                text = trackLabel,
+                                text = activeLanguage.isoCode.uppercase(),
                                 style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                                color = WordwayColors.InkSecondary,
+                                fontWeight = FontWeight.Bold,
+                                color = WordwayColors.InkPrimary,
                             )
                         }
-                    }
-
-                    // Top status strip: Track badge | Level badge
-                    val trackShortCode =
-                        learnerState.activeTrack?.let {
-                            WordwayDisplayLabels.trackBadge(it.targetLanguage, it.level)
-                        } ?: "EN · A1"
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WordwayPillTag(
-                            text = trackShortCode,
-                            icon = WordwayIconGlyph.GLOBE,
-                            background = WordwayColors.SurfaceElevated,
-                            contentColor = WordwayColors.InkPrimary,
-                            borderColor = WordwayColors.BorderCrisp,
-                            tabularNums = true,
-                        )
                         WordwayPillTag(
                             text = "Cấp ${snapshot.xpProgress.level}",
                             background = WordwayColors.HeroPeachBg,
                             contentColor = WordwayColors.ActionOrangeInk,
-                            borderColor = WordwayColors.BorderTonal,
+                            borderColor = null,
                             tabularNums = true,
                         )
                     }
@@ -172,86 +140,32 @@ fun HomeScreen(
                 )
             }
 
-            // Warm-peach hero progress card
+            // Clean flattened progress card (single container layer, separated by dividers)
             item {
                 WordwayCard(
-                    cornerRadius = 26.dp,
-                    containerColor = WordwayColors.HeroPeachBg,
-                    borderColor = WordwayColors.BorderTonal,
-                    lipColor = WordwayColors.BlobPeach,
-                    contentPadding = PaddingValues(18.dp),
-                    showBottomLip = true,
-                    lipDepth = 4.dp,
+                    cornerRadius = 22.dp,
+                    containerColor = WordwayColors.SurfaceElevated,
+                    borderColor = WordwayColors.BorderCrisp,
+                    contentPadding = PaddingValues(16.dp),
+                    showBottomLip = false,
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            WordwayCalendarBadge(modifier = Modifier.size(34.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                WordwayText(
-                                    text = "Tiến độ học",
-                                    style = WordwayDesign.typography.titleLarge,
-                                )
-                                WordwayText(
-                                    text =
-                                        "Có học ${windowMetric.activeLearningDays}/7 ngày" +
-                                            " · +${windowMetric.cardsSavedCount} từ mới",
-                                    style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
-                                    color = WordwayColors.InkSecondary,
-                                )
-                            }
-                        }
-                        WordwayPillTag(
-                            text = "7 ngày",
-                            background = WordwayColors.SurfaceElevated,
-                            contentColor = WordwayColors.ActionOrangeInk,
-                            borderColor = WordwayColors.BorderTonal,
-                            tabularNums = true,
+                        WordwayCalendarBadge(modifier = Modifier.size(32.dp))
+                        WordwayText(
+                            text = "Tiến độ học",
+                            style = WordwayDesign.typography.titleLarge,
                         )
                     }
 
-                    // Today live activity strip
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(WordwayColors.SurfaceElevated)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WordwayText(
-                            text = "Hôm nay",
-                            style = WordwayDesign.typography.labelChip,
-                            fontWeight = FontWeight.Bold,
-                            color = WordwayColors.InkPrimary,
-                        )
-                        WordwayText(
-                            text =
-                                "+${snapshot.todaySavedCards} từ · " +
-                                    "${snapshot.todayRecallsCount} ôn tập · " +
-                                    "${cardsState.dueReviewCount} đến hạn",
-                            style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
-                            color = WordwayColors.ActionOrangeInk,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                    WordwayDivider()
 
-                    // Accurate 4-stat mastery breakdown (Tổng / Đã nhớ / Đang học / Mới)
+                    // 3-stat mastery breakdown directly on card surface (Tổng thẻ, Đã nhớ, Đang học)
                     Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(WordwayColors.SurfaceElevated)
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ProgressStatWell(
@@ -286,234 +200,97 @@ fun HomeScreen(
                             accent = WordwayColors.ActionOrangePrimary,
                             modifier = Modifier.weight(1f),
                         )
+                    }
+
+                    WordwayDivider()
+
+                    // 2-column section: 7 ngày học (vertical bars) + Hôm nay summary panel
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1.2f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            WordwayText(
+                                text = "7 ngày học",
+                                style = WordwayDesign.typography.labelChip,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            WeeklyBarsChart(cells = weeklyBarCells, animateIn = chartVisible)
+                        }
+
                         Box(
                             modifier =
                                 Modifier
                                     .width(1.dp)
-                                    .height(34.dp)
+                                    .height(108.dp)
                                     .background(WordwayColors.BorderCrisp),
                         )
-                        ProgressStatWell(
-                            value = snapshot.newCardsCount.toString(),
-                            label = "Mới",
-                            accent = WordwayColors.InkSecondary,
+
+                        Column(
                             modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    // Window-synced Activity Chart + Retention % + Window summary
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(WordwayColors.SurfaceElevated)
-                                .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1.15f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                WordwayText(
-                                    text = "Hoạt động 7 ngày qua",
-                                    style = WordwayDesign.typography.labelChip,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                WeeklyBarsChart(cells = weeklyBarCells, animateIn = chartVisible)
-                            }
-
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .width(1.5.dp)
-                                        .height(106.dp)
-                                        .background(WordwayColors.BorderCrisp),
+                            WordwayText(
+                                text = "Hôm nay",
+                                style = WordwayDesign.typography.labelChip,
+                                fontWeight = FontWeight.Bold,
+                                color = WordwayColors.InkPrimary,
                             )
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            TodayStatRow(
+                                label = "Từ mới",
+                                value = "+${snapshot.todaySavedCards}",
+                                valueColor = WordwayColors.ActionOrangeInk,
+                            )
+                            TodayStatRow(
+                                label = "Lượt ôn",
+                                value = snapshot.todayRecallsCount.toString(),
+                                valueColor = WordwayColors.PamGoodInk,
+                            )
+                            TodayStatRow(
+                                label = "Đến hạn",
+                                value = cardsState.dueReviewCount.toString(),
+                                valueColor =
+                                    if (cardsState.dueReviewCount > 0) {
+                                        WordwayColors.ActionOrangeInk
+                                    } else {
+                                        WordwayColors.InkSecondary
+                                    },
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                if (todayLearned) {
+                                    WordwayIcon(
+                                        glyph = WordwayIconGlyph.CHECK,
+                                        tint = WordwayColors.PamGoodInk,
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.6.dp,
+                                    )
+                                }
                                 WordwayText(
-                                    text = "Tỉ lệ nhớ (7 ngày)",
+                                    text = if (todayLearned) "Đã học hôm nay" else "Chưa học hôm nay",
                                     style = WordwayDesign.typography.labelNav,
-                                    color = WordwayColors.InkSecondary,
+                                    fontWeight = if (todayLearned) FontWeight.SemiBold else FontWeight.Medium,
+                                    color =
+                                        if (todayLearned) {
+                                            WordwayColors.PamGoodInk
+                                        } else {
+                                            WordwayColors.InkSecondary
+                                        },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (windowMetric.totalRecalls > 0) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        WordwayText(
-                                            text = "$animatedRetention%",
-                                            style =
-                                                WordwayDesign.typography.headlineSmall.copy(
-                                                    fontSize = 24.sp,
-                                                    fontFeatureSettings = "tnum",
-                                                ),
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = WordwayColors.InkPrimary,
-                                            maxLines = 1,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        WordwayMascotView(
-                                            pose = WordwayMascotPose.BOOK,
-                                            height = 42.dp,
-                                            animated = true,
-                                            showShadow = false,
-                                        )
-                                    }
-                                    WordwayProgressBar(
-                                        progress = animatedRetention / 100f,
-                                        fillColor = WordwayColors.ActionGreenPrimary,
-                                        height = 10.dp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    WordwayText(
-                                        text = "Đúng ${windowMetric.passedRecalls}/${windowMetric.totalRecalls} lượt",
-                                        style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
-                                        color = WordwayColors.PamGoodInk,
-                                        maxLines = 1,
-                                    )
-                                } else {
-                                    WordwayText(
-                                        text = "Chưa ôn",
-                                        style = WordwayDesign.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = WordwayColors.ActionOrangeInk,
-                                    )
-                                    WordwayText(
-                                        text = "Ôn thẻ để đo trí nhớ 7 ngày qua",
-                                        style = WordwayDesign.typography.labelNav,
-                                        color = WordwayColors.InkSecondary,
-                                    )
-                                }
-                            }
-                        }
-
-                        WordwayDivider()
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            WordwayText(
-                                text = "${windowMetric.reviewedCardCount} thẻ đã ôn",
-                                style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
-                                color = WordwayColors.InkSecondary,
-                            )
-                            WordwayText(
-                                text = "${snapshot.completedAsksCount} lần hỏi AI",
-                                style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
-                                color = WordwayColors.InkSecondary,
-                            )
-                            WordwayText(
-                                text = "Tổng ${snapshot.totalRecallsCount} lượt ôn",
-                                style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
-                                color = WordwayColors.InkSecondary,
-                            )
-                        }
-                    }
-
-                    val focusTopics = snapshot.topicBreakdown.take(3)
-                    if (focusTopics.isNotEmpty()) {
-                        Column(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(WordwayColors.SurfaceElevated)
-                                    .clickable(onClick = onOpenReview)
-                                    .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                WordwayText(
-                                    text = "Chủ đề từ vựng",
-                                    style = WordwayDesign.typography.titleSmall,
-                                )
-                                WordwayText(
-                                    text = "Thuộc / Tổng",
-                                    style = WordwayDesign.typography.labelNav,
-                                    color = WordwayColors.InkSecondary,
-                                )
-                            }
-                            focusTopics.forEach { topic ->
-                                val ratio =
-                                    if (topic.totalCards > 0) {
-                                        topic.masteredCards.toFloat() / topic.totalCards.toFloat()
-                                    } else {
-                                        0f
-                                    }
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        WordwayText(
-                                            text = topic.topicName,
-                                            style = WordwayDesign.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                        )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            if (topic.dueCards > 0) {
-                                                WordwayText(
-                                                    text = "${topic.dueCards} đến hạn",
-                                                    style =
-                                                        WordwayDesign.typography.labelNav.copy(
-                                                            fontFeatureSettings = "tnum",
-                                                        ),
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = WordwayColors.ActionOrangeInk,
-                                                )
-                                            }
-                                            WordwayText(
-                                                text = "${topic.masteredCards}/${topic.totalCards}",
-                                                style =
-                                                    WordwayDesign.typography.labelChip.copy(
-                                                        fontFeatureSettings = "tnum",
-                                                    ),
-                                                color = WordwayColors.PamGoodInk,
-                                            )
-                                        }
-                                    }
-                                    WordwayProgressBar(
-                                        progress = ratio,
-                                        fillColor = WordwayColors.ActionGreenPrimary,
-                                        height = 6.dp,
-                                    )
-                                }
                             }
                         }
                     }
 
                     WordwayPrimaryButton(
-                        text =
-                            if (cardsState.dueReviewCount > 0) {
-                                "Ôn ngay · ${cardsState.dueReviewCount} thẻ"
-                            } else {
-                                "Mở phiên ôn tập"
-                            },
+                        text = "Ôn ngay",
                         onClick = onOpenReview,
                         tone = WordwayButtonTone.TANGERINE,
                         modifier = Modifier.fillMaxWidth(),
@@ -527,19 +304,13 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        WordwaySectionStarBadge()
-                        WordwayText(
-                            text = "Vừa học gần đây",
-                            style = WordwayDesign.typography.titleLarge,
-                        )
-                    }
+                    WordwayText(
+                        text = "Vừa học gần đây",
+                        style = WordwayDesign.typography.titleLarge,
+                    )
                     WordwayGhostButton(
                         text = "Xem tất cả",
-                        icon = WordwayIconGlyph.FORWARD,
+                        icon = WordwayIconGlyph.CHEVRON_RIGHT,
                         onClick = onOpenCollection,
                     )
                 }
@@ -632,16 +403,9 @@ fun HomeScreen(
                         )
                     }
 
-                    // Glossy persisted XP Level card (Cấp L · X/Y XP, independent from Track.level)
                     Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(WordwayColors.HeroPeachBg)
-                                .border(1.5.dp, WordwayColors.BorderTonal, RoundedCornerShape(16.dp))
-                                .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -649,10 +413,9 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             WordwayText(
-                                text = "Tiến độ XP",
-                                style = WordwayDesign.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = WordwayColors.InkPrimary,
+                                text = "Tổng ${xp.totalXp} XP",
+                                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                                color = WordwayColors.InkSecondary,
                             )
                             WordwayText(
                                 text = "${xp.xpIntoCurrentLevel}/${xp.xpRequiredForNextLevel} XP",
@@ -666,14 +429,9 @@ fun HomeScreen(
                             fillColor = WordwayColors.BrandTangerine,
                             height = 12.dp,
                         )
-                        val xpTargetLang = learnerState.activeTrack?.targetLanguage ?: TargetLanguage.EN
-                        val xpTargetLevelLabel = WordwayDisplayLabels.levelCode(xpTargetLang, snapshot.targetLevel)
-                        WordwayText(
-                            text = "Tổng ${xp.totalXp} XP · Trình độ mục tiêu $xpTargetLevelLabel",
-                            style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
-                            color = WordwayColors.InkSecondary,
-                        )
                     }
+
+                    WordwayDivider()
 
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         snapshot.milestones.forEachIndexed { idx, m ->
@@ -796,6 +554,31 @@ private fun ProgressStatWell(
 }
 
 @Composable
+private fun TodayStatRow(
+    label: String,
+    value: String,
+    valueColor: Color,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WordwayText(
+            text = label,
+            style = WordwayDesign.typography.labelNav,
+            color = WordwayColors.InkSecondary,
+        )
+        WordwayText(
+            text = value,
+            style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+        )
+    }
+}
+
+@Composable
 private fun WeeklyBarsChart(
     cells: List<HeatmapCell>,
     animateIn: Boolean = true,
@@ -832,7 +615,8 @@ private fun WeeklyBarsChart(
         verticalAlignment = Alignment.Bottom,
     ) {
         entries.forEachIndexed { index, (label, value) ->
-            val targetFraction = if (value == 0) 0.16f else (0.32f + 0.68f * (value.toFloat() / maxVal.toFloat()))
+            val targetFraction =
+                if (value == 0) 0.16f else (0.32f + 0.68f * (value.toFloat() / maxVal.toFloat()))
             val animFraction by animateFloatAsState(
                 targetValue = if (animateIn) targetFraction else 0.12f,
                 animationSpec = tween(durationMillis = 480 + index * 55, easing = FastOutSlowInEasing),
@@ -868,7 +652,7 @@ private fun WeeklyBarsChart(
                 )
                 Spacer(Modifier.height(4.dp))
                 WordwayText(
-                    text = label,
+                    text = if (isToday) "Nay" else label,
                     style = WordwayDesign.typography.labelNav,
                     color = if (isToday) WordwayColors.ActionOrangeInk else WordwayColors.InkSecondary,
                 )
@@ -890,51 +674,40 @@ private fun RecentCardGridTile(
             Mastery.NEW -> WordwayColors.InkTertiary
         }
     val shape = RoundedCornerShape(16.dp)
-    Box(modifier = modifier.clickable(onClick = onClick)) {
-        Box(
-            modifier =
-                Modifier
-                    .matchParentSize()
-                    .padding(top = 3.dp)
-                    .clip(shape)
-                    .background(WordwayColors.LipNeutral),
+    Column(
+        modifier =
+            modifier
+                .clip(shape)
+                .background(WordwayColors.SurfaceElevated)
+                .border(1.5.dp, WordwayColors.BorderCrisp, shape)
+                .clickable(onClick = onClick)
+                .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        WordwayPhotoVisual(
+            photoUri = card.coverPhoto?.uri,
+            label = card.term,
+            modifier = Modifier.fillMaxWidth().height(68.dp),
+            cornerRadius = 10.dp,
         )
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 3.dp)
-                    .clip(shape)
-                    .background(WordwayColors.SurfaceElevated)
-                    .border(1.5.dp, WordwayColors.BorderCrisp, shape)
-                    .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        WordwayText(
+            text = card.term,
+            style = WordwayDesign.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            WordwayPhotoVisual(
-                photoUri = card.coverPhoto?.uri,
-                label = card.term,
-                modifier = Modifier.fillMaxWidth().height(68.dp),
-                cornerRadius = 10.dp,
-            )
+            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(masteryColor))
             WordwayText(
-                text = card.term,
-                style = WordwayDesign.typography.titleSmall,
+                text = card.sense ?: "Chưa có nghĩa",
+                style = WordwayDesign.typography.labelNav,
+                color = WordwayColors.InkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(masteryColor))
-                WordwayText(
-                    text = card.sense ?: "Chưa có nghĩa",
-                    style = WordwayDesign.typography.labelNav,
-                    color = WordwayColors.InkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

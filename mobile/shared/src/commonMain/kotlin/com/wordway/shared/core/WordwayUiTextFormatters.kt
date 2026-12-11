@@ -59,7 +59,7 @@ object WordwayUiTextFormatters {
         val speedLabel = WordwayDisplayLabels.formatTransferSpeedVi(speedBytesPerSec)
         if (speedBytesPerSec <= 0L) return speedLabel
         val etaLabel = WordwayDisplayLabels.formatEtaVi(etaSeconds)
-        return if (etaLabel.isNotEmpty()) "$speedLabel · còn $etaLabel" else speedLabel
+        return if (etaLabel.isNotEmpty()) "$speedLabel, còn $etaLabel" else speedLabel
     }
 
     /**

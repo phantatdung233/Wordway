@@ -336,35 +336,41 @@ fun MomentsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                // Circle Friends pill button
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 44.dp)
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .background(WordwayColors.SurfaceElevated)
-                                            .border(1.5.dp, WordwayColors.BorderCrisp, RoundedCornerShape(20.dp))
-                                            .clickable { activeSheet = MomentsSheet.FRIENDS }
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                if (momentsState.circleFriends.isNotEmpty()) {
+                                    // Circle Friends management pill (only shown once circle has friends)
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 44.dp)
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .background(WordwayColors.SurfaceElevated)
+                                                .border(
+                                                    1.5.dp,
+                                                    WordwayColors.BorderCrisp,
+                                                    RoundedCornerShape(20.dp),
+                                                ).semantics { contentDescription = "Quản lý vòng bạn bè" }
+                                                .clickable { activeSheet = MomentsSheet.FRIENDS }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        WordwayIcon(
-                                            glyph = WordwayIconGlyph.PLUS,
-                                            tint = WordwayColors.ActionOrangePrimary,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        WordwayText(
-                                            text = "${account.circleCount}/${account.circleLimit} bạn",
-                                            style =
-                                                WordwayDesign.typography.labelChip.copy(
-                                                    fontFeatureSettings = "tnum",
-                                                ),
-                                            color = WordwayColors.InkPrimary,
-                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            WordwayIcon(
+                                                glyph = WordwayIconGlyph.HEART,
+                                                tint = WordwayColors.ActionOrangePrimary,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            WordwayText(
+                                                text = "${account.circleCount}/${account.circleLimit} bạn",
+                                                style =
+                                                    WordwayDesign.typography.labelChip.copy(
+                                                        fontFeatureSettings = "tnum",
+                                                    ),
+                                                color = WordwayColors.InkPrimary,
+                                            )
+                                        }
                                     }
                                 }
                                 // Compact Settings icon button (tucks away Discover toggle, Sent history, Delete account)
@@ -568,15 +574,16 @@ fun MomentsScreen(
                 }
 
                 if (section == MomentsSection.CIRCLE) {
-                    // 3. Compact horizontal friend avatar filter strip
-                    item {
-                        FriendFilterStrip(
-                            friends = momentsState.circleFriends,
-                            selectedFriendId = filterFriendId,
-                            onSelectFriend = { filterFriendId = it },
-                            onOpenFriendsSheet = { activeSheet = MomentsSheet.FRIENDS },
-                            onSync = { syncMoments() },
-                        )
+                    // 3. Compact horizontal friend avatar filter strip (shown once circle has friends)
+                    if (momentsState.circleFriends.isNotEmpty()) {
+                        item {
+                            FriendFilterStrip(
+                                friends = momentsState.circleFriends,
+                                selectedFriendId = filterFriendId,
+                                onSelectFriend = { filterFriendId = it },
+                                onSync = { syncMoments() },
+                            )
+                        }
                     }
 
                     // 4. Tinder-style Swipeable Photo-first Moments Deck
@@ -1193,7 +1200,6 @@ private fun FriendFilterStrip(
     friends: List<CircleFriend>,
     selectedFriendId: String?,
     onSelectFriend: (String?) -> Unit,
-    onOpenFriendsSheet: () -> Unit,
     onSync: () -> Unit,
 ) {
     Row(
@@ -1218,12 +1224,6 @@ private fun FriendFilterStrip(
                     onClick = { onSelectFriend(friend.accountId) },
                 )
             }
-            WordwayTonalChip(
-                text = "Mời bạn",
-                icon = WordwayIconGlyph.PLUS,
-                selected = false,
-                onClick = onOpenFriendsSheet,
-            )
         }
         WordwayIconButton(
             glyph = WordwayIconGlyph.REFRESH,
@@ -1326,11 +1326,17 @@ private fun CircleSwipeDeck(
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                             ) {
                                 WordwayText(
-                                    text = "${moment.senderDisplayName} · ${moment.targetLanguage.isoCode.uppercase()}",
+                                    text = moment.senderDisplayName,
                                     style = WordwayDesign.typography.labelChip,
                                     color = WordwayColors.InkOnDark,
                                 )
                             }
+                            WordwayPillTag(
+                                text = moment.targetLanguage.isoCode.uppercase(),
+                                background = WordwayColors.CameraGlass,
+                                contentColor = WordwayColors.InkOnDark,
+                                borderColor = WordwayColors.CameraGlassStroke,
+                            )
                             if (moment.savedLocally) {
                                 WordwayPillTag(
                                     text = "Đã lưu",
@@ -1421,7 +1427,7 @@ private fun SwipeHintBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         WordwayText(
-            text = "← Quẹt trái $leftLabel · Quẹt phải lưu thẻ →",
+            text = "Quẹt trái $leftLabel, quẹt phải lưu thẻ",
             style = WordwayDesign.typography.labelNav,
             color = WordwayColors.InkSecondary,
         )
@@ -1890,7 +1896,7 @@ private fun SendMomentSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 WordwayText(
-                    text = "Tùy chọn: $ttlVi · $blurVi",
+                    text = "Tùy chọn: $ttlVi, $blurVi",
                     style = WordwayDesign.typography.labelChip,
                     color = WordwayColors.InkSecondary,
                 )
@@ -2319,7 +2325,7 @@ private fun MomentsSettingsSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             WordwayText(
-                                text = "${sent.saveCount} lượt lưu · $visibilityLabel",
+                                text = "${sent.saveCount} lượt lưu ($visibilityLabel)",
                                 style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
                                 color = WordwayColors.InkSecondary,
                             )
@@ -2477,11 +2483,12 @@ private fun MomentsAuthCanvas(
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                WordwayTonalChip(
-                    text = "Quay lại",
-                    icon = WordwayIconGlyph.BACK,
-                    selected = false,
+                WordwayIconButton(
+                    glyph = WordwayIconGlyph.BACK,
                     onClick = backAction,
+                    size = 44.dp,
+                    cornerRadius = 14.dp,
+                    contentDescription = "Quay lại",
                 )
             }
         }
@@ -2684,10 +2691,9 @@ private fun DiscoverCardStack(
                                     .border(1.dp, WordwayColors.CameraGlassStroke, RoundedCornerShape(16.dp))
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
-                            val diffLabel = WordwayDisplayLabels.difficultyCode(item.targetLanguage, item.difficulty)
                             WordwayText(
-                                text = "$sourceBadge · $diffLabel",
-                                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                                text = sourceBadge,
+                                style = WordwayDesign.typography.labelChip,
                                 color = WordwayColors.InkOnDark,
                             )
                         }

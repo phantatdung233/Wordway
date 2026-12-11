@@ -1176,7 +1176,7 @@ def test_guided_ux_and_audio_parity_rejects_settings_5group_regressions(tmp_path
     tabs_swift.write_text(tabs_text, encoding="utf-8")
 
     # Regress Android Settings: drop section heading, recommended badge, withdrawCloudConsent,
-    # updateTrackLevel, setAudioPreferences
+    # setAudioPreferences (Level/updateTrackLevel was removed on Android while kept on iOS)
     settings_kt = (
         root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt"
     )
@@ -1184,7 +1184,6 @@ def test_guided_ux_and_audio_parity_rejects_settings_5group_regressions(tmp_path
     settings_text = settings_text.replace("Quyền riêng tư", "Riêng tư cũ")
     settings_text = settings_text.replace("Khuyên dùng cho máy này", "Gợi ý")
     settings_text = settings_text.replace("withdrawCloudConsent", "removedWithdraw")
-    settings_text = settings_text.replace("updateTrackLevel", "removedTrackLevel")
     settings_text = settings_text.replace("setAudioPreferences", "removedAudioPrefs")
     settings_kt.write_text(settings_text, encoding="utf-8")
 
@@ -1214,9 +1213,6 @@ def test_guided_ux_and_audio_parity_rejects_settings_5group_regressions(tmp_path
     ), errors
     assert any(
         "PacksAndSettingsScreen.kt" in err and "withdrawCloudConsent" in err for err in errors
-    ), errors
-    assert any(
-        "PacksAndSettingsScreen.kt" in err and "updateTrackLevel" in err for err in errors
     ), errors
     assert any(
         "PacksAndSettingsScreen.kt" in err and "setAudioPreferences" in err for err in errors

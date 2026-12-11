@@ -9,6 +9,7 @@ import ai.onnxruntime.TensorInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Looper
 import android.util.Log
 import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.packs.ModelPackCatalog
@@ -31,6 +32,7 @@ import java.net.URI
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 import java.nio.LongBuffer
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
@@ -706,6 +708,10 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
     private val lock = Any()
     private val playbackGen = AtomicLong(0L)
     private var activeTrack: AudioTrack? = null
+    private val stopExecutor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "WordwayAudioTrackStop").apply { isDaemon = true }
+        }
 
     override fun play(
         samples: FloatArray,
@@ -918,12 +924,29 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
     }
 
     override fun stop() {
-        playbackGen.incrementAndGet()
-        stopActiveTrackOnly()
+        val stopGen = playbackGen.incrementAndGet()
+        val isMainThread =
+            runCatching {
+                Looper.getMainLooper()?.thread === Thread.currentThread()
+            }.getOrDefault(false)
+        if (isMainThread) {
+            stopExecutor.execute {
+                stopActiveTrackOnly(targetGen = stopGen)
+            }
+        } else {
+            stopActiveTrackOnly(targetGen = stopGen)
+        }
     }
 
-    private fun stopActiveTrackOnly() {
-        val track = synchronized(lock) { activeTrack }
+    private fun stopActiveTrackOnly(targetGen: Long? = null) {
+        val track =
+            synchronized(lock) {
+                if (targetGen != null && playbackGen.get() != targetGen) {
+                    null
+                } else {
+                    activeTrack
+                }
+            }
         if (track != null) {
             runCatching { track.setVolume(0f) }
             runCatching { track.pause() }
@@ -1347,6 +1370,22 @@ class AndroidOnnxTtsRunner(
         }
     }
 
+    override suspend fun prefetch(
+        pack: ResolvedSpeechPack,
+        text: String,
+        language: LanguageCode,
+        speechRate: Float,
+        voiceId: String?,
+    ) {
+        prewarm(
+            pack = pack,
+            text = text,
+            language = language,
+            speechRate = speechRate,
+            voiceId = voiceId,
+        )
+    }
+
     override suspend fun speak(
         pack: ResolvedSpeechPack,
         text: String,
@@ -1357,17 +1396,16 @@ class AndroidOnnxTtsRunner(
         val cleanedText = text.trim()
         if (cleanedText.isEmpty()) return
         val myGen = activeGeneration.incrementAndGet()
-        audioPlayer.stop()
-
-        val packDir = File(pack.directoryPath)
-        val validated =
-            resolveValidatedPack(pack, packDir)
-                ?: throw OnnxSpeechFallbackException(
-                    "Manifest hoặc tệp ONNX của gói '${pack.packId}' không hợp lệ.",
-                )
         val cacheKey = buildCacheKey(pack.packId, language, voiceId, speechRate, cleanedText)
 
         withContext(ioDispatcher) {
+            audioPlayer.stop()
+            val packDir = File(pack.directoryPath)
+            val validated =
+                resolveValidatedPack(pack, packDir)
+                    ?: throw OnnxSpeechFallbackException(
+                        "Manifest hoặc tệp ONNX của gói '${pack.packId}' không hợp lệ.",
+                    )
             try {
                 if (activeGeneration.get() != myGen || !isActive) {
                     return@withContext

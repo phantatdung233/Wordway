@@ -1,6 +1,7 @@
 package com.wordway.android.platform
 
 import android.content.Context
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -8,10 +9,17 @@ import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.WordwayDisplayLabels
 import com.wordway.shared.core.speech.TextToSpeechPort
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -65,12 +73,24 @@ internal class TtsUtteranceContinuationRegistry {
 
 /**
  * Native Android TextToSpeech adapter satisfying KMP TextToSpeechPort (F-16..F-20, EC-09).
+ *
+ * Keeps all blocking Binder IPC (`isLanguageAvailable`, `setLanguage`, `speak`, `stop`) off the
+ * Android main thread and caches per-locale availability and active locale to eliminate UI and
+ * audio stutters when switching languages.
  */
 class AndroidTextToSpeechAdapter(
     context: Context,
     private val onMissingLocaleMessage: ((String) -> Unit)? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : TextToSpeechPort {
     private val registry = TtsUtteranceContinuationRegistry()
+    private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val localeAvailabilityCache = ConcurrentHashMap<LanguageCode, Int>()
+    private val localeLock = Any()
+    private var activeLocale: Locale? = null
+    private var activeVoiceId: String? = null
+    private var activeSpeechRate: Float? = null
+
     private val _lastErrorMessageVi = MutableStateFlow<String?>(null)
     val lastErrorMessageVi: StateFlow<String?> = _lastErrorMessageVi.asStateFlow()
 
@@ -79,7 +99,11 @@ class AndroidTextToSpeechAdapter(
 
     private val engine: TextToSpeech =
         TextToSpeech(context.applicationContext) { status ->
-            ready = status == TextToSpeech.SUCCESS
+            val initialized = status == TextToSpeech.SUCCESS
+            ready = initialized
+            if (initialized) {
+                ioScope.launch { warmLocaleAvailabilityCache() }
+            }
         }.apply {
             setOnUtteranceProgressListener(
                 object : UtteranceProgressListener() {
@@ -115,8 +139,37 @@ class AndroidTextToSpeechAdapter(
 
     override fun hasVoiceFor(language: LanguageCode): Boolean {
         if (!ready) return false
-        val availability = engine.isLanguageAvailable(language.toAndroidLocale())
-        return availability >= TextToSpeech.LANG_AVAILABLE
+        localeAvailabilityCache[language]?.let { cached ->
+            return isLocaleReady(cached)
+        }
+        if (isOnMainThread()) {
+            ioScope.launch { queryAndCacheAvailability(language) }
+            return true
+        }
+        return isLocaleReady(queryAndCacheAvailability(language))
+    }
+
+    override suspend fun prefetch(
+        text: String,
+        language: LanguageCode,
+        speechRate: Float,
+        voiceId: String?,
+    ) {
+        if (!ready || text.isBlank()) return
+        withContext(ioDispatcher) {
+            val availability = queryAndCacheAvailability(language)
+            if (!isLocaleReady(availability) || registry.pendingCount() > 0) {
+                return@withContext
+            }
+            val locale = language.toAndroidLocale()
+            synchronized(localeLock) {
+                if (registry.pendingCount() == 0 && activeLocale != locale) {
+                    runCatching { engine.language = locale }
+                    activeLocale = locale
+                    activeVoiceId = null
+                }
+            }
+        }
     }
 
     override suspend fun speak(
@@ -128,8 +181,34 @@ class AndroidTextToSpeechAdapter(
         if (!ready || text.isBlank()) return
 
         val locale = language.toAndroidLocale()
-        val localeAvailability = engine.isLanguageAvailable(locale)
-        if (!isLocaleReady(localeAvailability)) {
+        val localeReady =
+            withContext(ioDispatcher) {
+                val localeAvailability = queryAndCacheAvailability(language)
+                if (!isLocaleReady(localeAvailability)) {
+                    false
+                } else {
+                    synchronized(localeLock) {
+                        if (activeLocale != locale) {
+                            engine.language = locale
+                            activeLocale = locale
+                            activeVoiceId = null
+                        }
+                        val normalizedVoice = voiceId?.trim()?.takeIf { it.isNotEmpty() }
+                        if (normalizedVoice != activeVoiceId) {
+                            if (normalizedVoice != null) {
+                                engine.voices?.firstOrNull { it.name == normalizedVoice }?.let { engine.voice = it }
+                            }
+                            activeVoiceId = normalizedVoice
+                        }
+                        if (activeSpeechRate != speechRate) {
+                            engine.setSpeechRate(speechRate)
+                            activeSpeechRate = speechRate
+                        }
+                    }
+                    true
+                }
+            }
+        if (!localeReady) {
             val message = missingLocaleMessageVi(language)
             _lastErrorMessageVi.value = message
             runCatching { Log.w(TTS_LOG_TAG, message) }
@@ -137,36 +216,72 @@ class AndroidTextToSpeechAdapter(
             return
         }
         _lastErrorMessageVi.value = null
-        engine.language = locale
-        if (!voiceId.isNullOrBlank()) {
-            engine.voices?.firstOrNull { it.name == voiceId }?.let { engine.voice = it }
-        }
-        engine.setSpeechRate(speechRate)
 
         val utteranceId = UUID.randomUUID().toString()
-        suspendCancellableCoroutine { cont ->
-            registry.register(utteranceId, cont)
-            cont.invokeOnCancellation {
-                registry.remove(utteranceId)
-                engine.stop()
-            }
-            val queued = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            if (queued != TextToSpeech.SUCCESS) {
-                registry.onError(utteranceId)
+        withContext(ioDispatcher) {
+            suspendCancellableCoroutine { cont ->
+                registry.register(utteranceId, cont)
+                cont.invokeOnCancellation {
+                    registry.remove(utteranceId)
+                    stopEngineOffMain()
+                }
+                val queued = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                if (queued != TextToSpeech.SUCCESS) {
+                    registry.onError(utteranceId)
+                }
             }
         }
     }
 
     override fun stop() {
-        engine.stop()
         registry.clearAndCompleteAll()
+        stopEngineOffMain()
     }
 
     fun shutdown() {
-        stop()
-        engine.shutdown()
+        ioScope.cancel()
+        registry.clearAndCompleteAll()
+        runCatching { engine.stop() }
+        runCatching { engine.shutdown() }
+        localeAvailabilityCache.clear()
+        synchronized(localeLock) {
+            activeLocale = null
+            activeVoiceId = null
+            activeSpeechRate = null
+        }
         ready = false
     }
+
+    private fun stopEngineOffMain() {
+        if (isOnMainThread()) {
+            ioScope.launch { runCatching { engine.stop() } }
+        } else {
+            runCatching { engine.stop() }
+        }
+    }
+
+    private fun warmLocaleAvailabilityCache() {
+        LanguageCode.entries.forEach { lang ->
+            if (ready) {
+                queryAndCacheAvailability(lang)
+            }
+        }
+    }
+
+    private fun queryAndCacheAvailability(language: LanguageCode): Int {
+        localeAvailabilityCache[language]?.let { return it }
+        val availability =
+            runCatching {
+                engine.isLanguageAvailable(language.toAndroidLocale())
+            }.getOrDefault(TextToSpeech.LANG_MISSING_DATA)
+        localeAvailabilityCache[language] = availability
+        return availability
+    }
+
+    private fun isOnMainThread(): Boolean =
+        runCatching {
+            Looper.getMainLooper()?.thread === Thread.currentThread()
+        }.getOrDefault(false)
 
     private fun LanguageCode.toAndroidLocale(): Locale =
         when (this) {

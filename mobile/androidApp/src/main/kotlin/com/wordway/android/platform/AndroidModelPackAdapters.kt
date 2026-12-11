@@ -2,8 +2,10 @@ package com.wordway.android.platform
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.DnsResolver
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.StatFs
 import com.wordway.shared.core.packs.DeviceCapabilities
 import com.wordway.shared.core.packs.ModelPackArchiveFormat
@@ -32,25 +34,56 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.URL
+import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 private const val STREAM_BUFFER_BYTES = 64 * 1024
+private const val SOCKET_RECEIVE_BUFFER_BYTES = 256 * 1024
 private const val READ_POLL_INTERVAL_MS = 250
+private const val PER_IP_CONNECT_TIMEOUT_MS = 3_500
+private const val DNS_TYPE_A_TIMEOUT_MS = 2_500L
+private const val DNS_CACHE_TTL_MS = 5L * 60_000L
+private const val KEEP_ALIVE_IDLE_TTL_MS = 45_000L
+private const val MAX_POOL_PER_HOST = 4
+private const val MAX_REUSABLE_DRAIN_BYTES = 8L * 1024L
+private val IPV4_LITERAL_REGEX = Regex("""\d{1,3}(?:\.\d{1,3}){3}""")
 private const val MODEL_PACKS_STORAGE_SUBDIR = "model_packs"
 private const val MAX_ZIP_ARCHIVE_ENTRIES = 512
 private const val MIN_ZIP_UNCOMPRESSED_LIMIT_BYTES = 64L * 1024L * 1024L
@@ -88,6 +121,7 @@ class AndroidConnectivityChecker(
 class AndroidModelPackTransferAdapter(
     private val connectivityChecker: ConnectivityChecker = ConnectivityChecker { true },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val hostResolver: ((String) -> List<InetAddress>)? = null,
 ) : ModelPackTransferPort,
     AutoCloseable {
     constructor(context: Context) : this(
@@ -95,8 +129,19 @@ class AndroidModelPackTransferAdapter(
     )
 
     private val disconnectScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val dnsExecutor =
+        Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "WordwayModelPackDns").apply { isDaemon = true }
+        }
+    private val fastEngine =
+        FastHttpTransferEngine(
+            dnsExecutor = dnsExecutor,
+            hostResolver = hostResolver,
+        )
 
     override fun close() {
+        fastEngine.close()
+        dnsExecutor.shutdownNow()
         disconnectScope.cancel()
     }
 
@@ -113,126 +158,873 @@ class AndroidModelPackTransferAdapter(
                 return@withContext SingleHopOutcome.Cancelled
             }
 
-            var connection: HttpURLConnection? = null
-            var unregisterCancel: (() -> Unit)? = null
-            var jobCancelHandle: DisposableHandle? = null
-            try {
-                val url = URI(request.url).toURL()
-                val conn =
-                    (url.openConnection() as? HttpURLConnection)
-                        ?: return@withContext SingleHopOutcome.TransportError(
-                            "Không thể mở kết nối HTTP cho ${request.url}",
-                        )
-                connection = conn
-                conn.instanceFollowRedirects = false
-                conn.connectTimeout = request.connectTimeoutMs
-                conn.readTimeout =
-                    if (Build.VERSION.SDK_INT == 0) {
-                        minOf(request.readTimeoutMs, READ_POLL_INTERVAL_MS).coerceAtLeast(1)
-                    } else {
-                        request.readTimeoutMs
-                    }
-                conn.useCaches = false
-                conn.doInput = true
-                conn.requestMethod = "GET"
-                request.headers.forEach { (key, value) ->
-                    conn.setRequestProperty(key, value)
-                }
-                request.rangeHeader?.takeIf { it.isNotBlank() }?.let { range ->
-                    conn.setRequestProperty("Range", range)
-                }
-
-                unregisterCancel =
-                    cancellation.onCancel {
-                        disconnectAsync(conn)
-                    }
-                jobCancelHandle =
-                    currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-                        if (cause != null) {
-                            disconnectAsync(conn)
-                        }
-                    }
-
-                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
-                    return@withContext SingleHopOutcome.Cancelled
-                }
-
-                val statusCode = conn.responseCode
-                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
-                    return@withContext SingleHopOutcome.Cancelled
-                }
-
-                val headers =
-                    SingleHopHeaders(
-                        statusCode = statusCode,
-                        location = conn.getHeaderField("Location"),
-                        contentRange = conn.getHeaderField("Content-Range"),
-                        contentLength = conn.contentLengthLong.takeIf { it >= 0L },
+            val uri =
+                try {
+                    URI(request.url)
+                } catch (ex: Exception) {
+                    return@withContext SingleHopOutcome.TransportError(
+                        ex.message ?: "URL không hợp lệ: ${request.url}",
                     )
-
-                val shouldStreamBody = onHeaders(headers)
-                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
-                    return@withContext SingleHopOutcome.Cancelled
-                }
-                if (!shouldStreamBody) {
-                    return@withContext SingleHopOutcome.Completed(headers = headers, bytesStreamed = 0L)
                 }
 
-                var streamed = 0L
-                val buffer = ByteArray(STREAM_BUFFER_BYTES)
-                conn.inputStream.use { input ->
-                    var idleReadMs = 0L
-                    while (!cancellation.isCancelled && currentCoroutineContext().isActive) {
-                        val readStartNs = System.nanoTime()
-                        val read =
-                            try {
-                                input.read(buffer)
-                            } catch (timeout: SocketTimeoutException) {
-                                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
-                                    return@withContext SingleHopOutcome.Cancelled
-                                }
-                                idleReadMs +=
-                                    TimeUnit.NANOSECONDS
-                                        .toMillis(System.nanoTime() - readStartNs)
-                                        .coerceAtLeast(1L)
-                                if (idleReadMs >= request.readTimeoutMs.toLong()) {
-                                    throw timeout
-                                }
-                                continue
-                            }
-                        idleReadMs = 0L
-                        if (read == -1) break
-                        if (read == 0) continue
-                        if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
-                            return@withContext SingleHopOutcome.Cancelled
-                        }
-                        onChunk(buffer, read)
-                        streamed += read
-                    }
-                }
-                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
-                    SingleHopOutcome.Cancelled
-                } else {
-                    SingleHopOutcome.Completed(headers = headers, bytesStreamed = streamed)
-                }
-            } catch (_: CancellationException) {
-                SingleHopOutcome.Cancelled
-            } catch (ex: Exception) {
-                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
-                    SingleHopOutcome.Cancelled
-                } else {
-                    SingleHopOutcome.TransportError(ex.message ?: ex.javaClass.simpleName)
-                }
-            } finally {
-                unregisterCancel?.invoke()
-                jobCancelHandle?.dispose()
-                connection?.let { conn -> runCatching { conn.disconnect() } }
+            val proxies = runCatching { ProxySelector.getDefault()?.select(uri) }.getOrNull().orEmpty()
+            val usesProxy = proxies.any { it.type() != Proxy.Type.DIRECT }
+            if (usesProxy) {
+                executeSingleHopViaHttpUrlConnection(
+                    request = request,
+                    url = uri.toURL(),
+                    cancellation = cancellation,
+                    onHeaders = onHeaders,
+                    onChunk = onChunk,
+                )
+            } else {
+                fastEngine.executeSingleHop(
+                    uri = uri,
+                    request = request,
+                    cancellation = cancellation,
+                    onHeaders = onHeaders,
+                    onChunk = onChunk,
+                )
             }
         }
+
+    private suspend fun executeSingleHopViaHttpUrlConnection(
+        request: SingleHopRequest,
+        url: URL,
+        cancellation: TransferCancellationToken,
+        onHeaders: (SingleHopHeaders) -> Boolean,
+        onChunk: (buffer: ByteArray, length: Int) -> Unit,
+    ): SingleHopOutcome {
+        var connection: HttpURLConnection? = null
+        var unregisterCancel: (() -> Unit)? = null
+        var jobCancelHandle: DisposableHandle? = null
+        return try {
+            val conn =
+                (url.openConnection() as? HttpURLConnection)
+                    ?: return SingleHopOutcome.TransportError(
+                        "Không thể mở kết nối HTTP cho ${request.url}",
+                    )
+            connection = conn
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = request.connectTimeoutMs
+            conn.readTimeout = effectiveReadTimeoutMs(request.readTimeoutMs)
+            conn.useCaches = false
+            conn.doInput = true
+            conn.requestMethod = "GET"
+            request.headers.forEach { (key, value) ->
+                conn.setRequestProperty(key, value)
+            }
+            request.rangeHeader?.takeIf { it.isNotBlank() }?.let { range ->
+                conn.setRequestProperty("Range", range)
+            }
+
+            unregisterCancel =
+                cancellation.onCancel {
+                    disconnectAsync(conn)
+                }
+            jobCancelHandle =
+                currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                    if (cause != null) {
+                        disconnectAsync(conn)
+                    }
+                }
+
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                return SingleHopOutcome.Cancelled
+            }
+
+            val statusCode = conn.responseCode
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                return SingleHopOutcome.Cancelled
+            }
+
+            val headers =
+                SingleHopHeaders(
+                    statusCode = statusCode,
+                    location = conn.getHeaderField("Location"),
+                    contentRange = conn.getHeaderField("Content-Range"),
+                    contentLength = conn.contentLengthLong.takeIf { it >= 0L },
+                )
+
+            val shouldStreamBody = onHeaders(headers)
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                return SingleHopOutcome.Cancelled
+            }
+            if (!shouldStreamBody) {
+                return SingleHopOutcome.Completed(headers = headers, bytesStreamed = 0L)
+            }
+
+            var streamed = 0L
+            val buffer = ByteArray(STREAM_BUFFER_BYTES)
+            conn.inputStream.use { input ->
+                var idleReadMs = 0L
+                while (!cancellation.isCancelled && currentCoroutineContext().isActive) {
+                    val readStartNs = System.nanoTime()
+                    val read =
+                        try {
+                            input.read(buffer)
+                        } catch (timeout: SocketTimeoutException) {
+                            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                                return SingleHopOutcome.Cancelled
+                            }
+                            idleReadMs +=
+                                TimeUnit.NANOSECONDS
+                                    .toMillis(System.nanoTime() - readStartNs)
+                                    .coerceAtLeast(1L)
+                            if (idleReadMs >= request.readTimeoutMs.toLong()) {
+                                throw timeout
+                            }
+                            continue
+                        }
+                    idleReadMs = 0L
+                    if (read == -1) break
+                    if (read == 0) continue
+                    if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                        return SingleHopOutcome.Cancelled
+                    }
+                    onChunk(buffer, read)
+                    streamed += read
+                }
+            }
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                SingleHopOutcome.Cancelled
+            } else {
+                SingleHopOutcome.Completed(headers = headers, bytesStreamed = streamed)
+            }
+        } catch (_: CancellationException) {
+            SingleHopOutcome.Cancelled
+        } catch (ex: Exception) {
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                SingleHopOutcome.Cancelled
+            } else {
+                SingleHopOutcome.TransportError(ex.message ?: ex.javaClass.simpleName)
+            }
+        } finally {
+            unregisterCancel?.invoke()
+            jobCancelHandle?.dispose()
+            connection?.let { conn -> runCatching { conn.disconnect() } }
+        }
+    }
 
     private fun disconnectAsync(connection: HttpURLConnection) {
         disconnectScope.launch {
             runCatching { connection.disconnect() }
+        }
+    }
+}
+
+private fun effectiveReadTimeoutMs(readTimeoutMs: Int): Int =
+    if (Build.VERSION.SDK_INT == 0) {
+        minOf(readTimeoutMs, READ_POLL_INTERVAL_MS).coerceAtLeast(1)
+    } else {
+        readTimeoutMs.coerceAtLeast(1)
+    }
+
+/**
+ * High-speed HTTP/1.1 keep-alive single-hop client with IPv4-first DNS caching and Q+ `DnsResolver.TYPE_A`
+ * lookup so mobile transfers bypass broken ISP IPv6 routes and reuse warm CDN/resolver TLS sockets.
+ */
+internal class FastHttpTransferEngine(
+    private val dnsExecutor: Executor,
+    private val hostResolver: ((String) -> List<InetAddress>)? = null,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) : AutoCloseable {
+    private data class PoolKey(
+        val scheme: String,
+        val host: String,
+        val port: Int,
+    )
+
+    private data class CachedDnsEntry(
+        val addresses: List<InetAddress>,
+        val cachedAtMs: Long,
+    )
+
+    private class PooledSocket(
+        val key: PoolKey,
+        val socket: Socket,
+        val input: BufferedInputStream,
+        val output: OutputStream,
+        var lastUsedAtMs: Long,
+    )
+
+    private data class ParsedHttpResponse(
+        val headers: SingleHopHeaders,
+        val serverWantsClose: Boolean,
+        val isChunked: Boolean,
+    )
+
+    private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
+    private val poolLock = Any()
+    private val connectionPool = mutableMapOf<PoolKey, ArrayDeque<PooledSocket>>()
+
+    override fun close() {
+        val drained =
+            synchronized(poolLock) {
+                val all = mutableListOf<PooledSocket>()
+                connectionPool.values.forEach { queue ->
+                    while (queue.isNotEmpty()) {
+                        all.add(queue.removeFirst())
+                    }
+                }
+                connectionPool.clear()
+                all
+            }
+        drained.forEach { closeQuietly(it.socket) }
+        dnsCache.clear()
+    }
+
+    suspend fun executeSingleHop(
+        uri: URI,
+        request: SingleHopRequest,
+        cancellation: TransferCancellationToken,
+        onHeaders: (SingleHopHeaders) -> Boolean,
+        onChunk: (buffer: ByteArray, length: Int) -> Unit,
+    ): SingleHopOutcome {
+        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+        val isHttps =
+            when (scheme) {
+                "https" -> true
+                "http" -> false
+                else ->
+                    return SingleHopOutcome.TransportError("Không hỗ trợ giao thức tải: $scheme")
+            }
+        val host =
+            uri.host?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return SingleHopOutcome.TransportError("URL tải xuống thiếu tên miền hợp lệ.")
+        val port =
+            if (uri.port > 0) {
+                uri.port
+            } else if (isHttps) {
+                443
+            } else {
+                80
+            }
+        val key = PoolKey(scheme = scheme, host = host.lowercase(Locale.US), port = port)
+
+        val rawPath = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
+        val rawQuery = uri.rawQuery?.let { "?$it" }.orEmpty()
+        val requestTarget = "$rawPath$rawQuery"
+        val defaultPort = if (isHttps) 443 else 80
+        val hostHeader = if (port == defaultPort) host else "$host:$port"
+        val requestBytes = buildHttpRequestBytes(request, requestTarget, hostHeader)
+        val pollTimeoutMs = effectiveReadTimeoutMs(request.readTimeoutMs)
+
+        val activeSocketRef = AtomicReference<Socket?>(null)
+        val unregisterCancel = cancellation.onCancel { closeQuietly(activeSocketRef.get()) }
+        val jobCancelHandle =
+            currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    closeQuietly(activeSocketRef.get())
+                }
+            }
+
+        var currentConn: PooledSocket? = null
+        var returnedToPool = false
+        return try {
+            var parsedResponse: ParsedHttpResponse? = null
+            var borrowedConn = borrowPooledSocket(key)
+            if (borrowedConn != null) {
+                currentConn = borrowedConn
+                activeSocketRef.set(borrowedConn.socket)
+                borrowedConn.socket.soTimeout = pollTimeoutMs
+                val pooledParsed =
+                    try {
+                        borrowedConn.output.write(requestBytes)
+                        borrowedConn.output.flush()
+                        parseStatusAndHeaders(
+                            input = borrowedConn.input,
+                            readTimeoutMs = request.readTimeoutMs,
+                            cancellation = cancellation,
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                if (pooledParsed != null) {
+                    parsedResponse = pooledParsed
+                } else {
+                    activeSocketRef.set(null)
+                    closeQuietly(borrowedConn.socket)
+                    currentConn = null
+                    borrowedConn = null
+                }
+            }
+
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                return SingleHopOutcome.Cancelled
+            }
+
+            if (parsedResponse == null) {
+                val freshConn =
+                    openFreshConnection(
+                        key = key,
+                        originalHost = host,
+                        isHttps = isHttps,
+                        connectTimeoutMs = request.connectTimeoutMs,
+                        pollTimeoutMs = pollTimeoutMs,
+                        cancellation = cancellation,
+                        activeSocketRef = activeSocketRef,
+                    )
+                currentConn = freshConn
+                activeSocketRef.set(freshConn.socket)
+                freshConn.output.write(requestBytes)
+                freshConn.output.flush()
+                parsedResponse =
+                    parseStatusAndHeaders(
+                        input = freshConn.input,
+                        readTimeoutMs = request.readTimeoutMs,
+                        cancellation = cancellation,
+                    ) ?: throw EOFException("Máy chủ đóng kết nối trước khi gửi phản hồi HTTP")
+            }
+
+            val conn = requireNotNull(currentConn)
+            val response = parsedResponse
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                return SingleHopOutcome.Cancelled
+            }
+
+            val shouldStreamBody = onHeaders(response.headers)
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                return SingleHopOutcome.Cancelled
+            }
+
+            if (!shouldStreamBody) {
+                val canReuse =
+                    !response.serverWantsClose &&
+                        !response.isChunked &&
+                        response.headers.contentLength != null &&
+                        response.headers.contentLength in 0L..MAX_REUSABLE_DRAIN_BYTES
+                if (canReuse &&
+                    drainFixedBytes(
+                        input = conn.input,
+                        bytesToDrain = response.headers.contentLength ?: 0L,
+                        readTimeoutMs = request.readTimeoutMs,
+                        cancellation = cancellation,
+                    )
+                ) {
+                    activeSocketRef.set(null)
+                    returnToPool(conn)
+                    returnedToPool = true
+                }
+                return SingleHopOutcome.Completed(headers = response.headers, bytesStreamed = 0L)
+            }
+
+            val (streamed, cleanBoundary) =
+                streamResponseBody(
+                    input = conn.input,
+                    headers = response.headers,
+                    isChunked = response.isChunked,
+                    readTimeoutMs = request.readTimeoutMs,
+                    cancellation = cancellation,
+                    onChunk = onChunk,
+                )
+
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                SingleHopOutcome.Cancelled
+            } else {
+                if (cleanBoundary && !response.serverWantsClose) {
+                    activeSocketRef.set(null)
+                    returnToPool(conn)
+                    returnedToPool = true
+                }
+                SingleHopOutcome.Completed(headers = response.headers, bytesStreamed = streamed)
+            }
+        } catch (_: CancellationException) {
+            SingleHopOutcome.Cancelled
+        } catch (ex: Exception) {
+            if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                SingleHopOutcome.Cancelled
+            } else {
+                SingleHopOutcome.TransportError(ex.message ?: ex.javaClass.simpleName)
+            }
+        } finally {
+            activeSocketRef.set(null)
+            unregisterCancel()
+            jobCancelHandle?.dispose()
+            if (!returnedToPool) {
+                currentConn?.let { closeQuietly(it.socket) }
+            }
+        }
+    }
+
+    private fun buildHttpRequestBytes(
+        request: SingleHopRequest,
+        requestTarget: String,
+        hostHeader: String,
+    ): ByteArray {
+        val sb = StringBuilder(256)
+        sb.append("GET ").append(requestTarget).append(" HTTP/1.1\r\n")
+        sb.append("Host: ").append(hostHeader).append("\r\n")
+        sb.append("Connection: keep-alive\r\n")
+        request.headers.forEach { (key, value) ->
+            if (!key.equals("Host", ignoreCase = true) && !key.equals("Connection", ignoreCase = true)) {
+                sb
+                    .append(key)
+                    .append(": ")
+                    .append(value)
+                    .append("\r\n")
+            }
+        }
+        request.rangeHeader?.takeIf { it.isNotBlank() }?.let { range ->
+            sb.append("Range: ").append(range).append("\r\n")
+        }
+        sb.append("\r\n")
+        return sb.toString().toByteArray(StandardCharsets.ISO_8859_1)
+    }
+
+    private fun borrowPooledSocket(key: PoolKey): PooledSocket? {
+        val now = nowMs()
+        val stale = mutableListOf<PooledSocket>()
+        val selected =
+            synchronized(poolLock) {
+                val queue = connectionPool[key] ?: return@synchronized null
+                var candidate: PooledSocket? = null
+                while (queue.isNotEmpty()) {
+                    val entry = queue.removeFirst()
+                    val expired = now - entry.lastUsedAtMs > KEEP_ALIVE_IDLE_TTL_MS
+                    val socketDead =
+                        expired ||
+                            entry.socket.isClosed ||
+                            entry.socket.isInputShutdown ||
+                            entry.socket.isOutputShutdown
+                    if (socketDead) {
+                        stale.add(entry)
+                    } else {
+                        candidate = entry
+                        break
+                    }
+                }
+                if (queue.isEmpty()) {
+                    connectionPool.remove(key)
+                }
+                candidate
+            }
+        stale.forEach { closeQuietly(it.socket) }
+        return selected
+    }
+
+    private fun returnToPool(conn: PooledSocket) {
+        if (conn.socket.isClosed || conn.socket.isInputShutdown || conn.socket.isOutputShutdown) {
+            closeQuietly(conn.socket)
+            return
+        }
+        conn.lastUsedAtMs = nowMs()
+        var evicted: PooledSocket? = null
+        synchronized(poolLock) {
+            val queue = connectionPool.getOrPut(conn.key) { ArrayDeque() }
+            if (queue.size >= MAX_POOL_PER_HOST) {
+                evicted = queue.removeFirst()
+            }
+            queue.addLast(conn)
+        }
+        evicted?.let { closeQuietly(it.socket) }
+    }
+
+    private fun resolveAddressesIpv4First(
+        host: String,
+        cancellation: TransferCancellationToken,
+    ): List<InetAddress> {
+        hostResolver?.let { resolver ->
+            return partitionIpv4First(resolver(host))
+        }
+        val literalOrLoopback =
+            host.equals("localhost", ignoreCase = true) ||
+                host.contains(':') ||
+                IPV4_LITERAL_REGEX.matches(host)
+        if (literalOrLoopback) {
+            return partitionIpv4First(InetAddress.getAllByName(host).toList())
+        }
+        val now = nowMs()
+        dnsCache[host]?.let { cached ->
+            if (now - cached.cachedAtMs < DNS_CACHE_TTL_MS && cached.addresses.isNotEmpty()) {
+                return cached.addresses
+            }
+        }
+        val ipv4Only = queryIpv4ViaAndroidDnsResolver(host, cancellation)
+        val resolved =
+            if (ipv4Only.isNotEmpty()) {
+                ipv4Only
+            } else {
+                partitionIpv4First(InetAddress.getAllByName(host).toList())
+            }
+        if (resolved.isNotEmpty()) {
+            dnsCache[host] = CachedDnsEntry(addresses = resolved, cachedAtMs = now)
+        }
+        return resolved
+    }
+
+    private fun queryIpv4ViaAndroidDnsResolver(
+        host: String,
+        cancellation: TransferCancellationToken,
+    ): List<InetAddress> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val latch = CountDownLatch(1)
+        val answerRef = AtomicReference<List<InetAddress>>(emptyList())
+        val signal = CancellationSignal()
+        val unregister =
+            cancellation.onCancel {
+                signal.cancel()
+                latch.countDown()
+            }
+        return try {
+            DnsResolver.getInstance().query(
+                null,
+                host,
+                DnsResolver.TYPE_A,
+                DnsResolver.FLAG_EMPTY,
+                dnsExecutor,
+                signal,
+                object : DnsResolver.Callback<List<InetAddress>> {
+                    override fun onAnswer(
+                        answer: List<InetAddress>,
+                        rcode: Int,
+                    ) {
+                        answerRef.set(answer.filterIsInstance<Inet4Address>())
+                        latch.countDown()
+                    }
+
+                    override fun onError(error: DnsResolver.DnsException) {
+                        latch.countDown()
+                    }
+                },
+            )
+            latch.await(DNS_TYPE_A_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            answerRef.get()
+        } catch (_: Throwable) {
+            emptyList()
+        } finally {
+            signal.cancel()
+            unregister()
+        }
+    }
+
+    private fun openFreshConnection(
+        key: PoolKey,
+        originalHost: String,
+        isHttps: Boolean,
+        connectTimeoutMs: Int,
+        pollTimeoutMs: Int,
+        cancellation: TransferCancellationToken,
+        activeSocketRef: AtomicReference<Socket?>,
+    ): PooledSocket {
+        val addresses = resolveAddressesIpv4First(originalHost, cancellation)
+        if (addresses.isEmpty()) {
+            throw IOException("Không phân giải được địa chỉ IP cho $originalHost")
+        }
+        val budgetMs = connectTimeoutMs.toLong().coerceAtLeast(1_000L)
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs)
+        var connectedRaw: Socket? = null
+        var lastError: IOException? = null
+
+        for (address in addresses) {
+            if (cancellation.isCancelled) {
+                throw CancellationException("Transfer cancelled during connect")
+            }
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
+            if (remainingMs <= 0L) break
+            val attemptTimeoutMs = minOf(PER_IP_CONNECT_TIMEOUT_MS.toLong(), remainingMs).toInt().coerceAtLeast(1)
+            val candidate = Socket()
+            activeSocketRef.set(candidate)
+            try {
+                candidate.tcpNoDelay = true
+                runCatching { candidate.receiveBufferSize = SOCKET_RECEIVE_BUFFER_BYTES }
+                candidate.connect(InetSocketAddress(address, key.port), attemptTimeoutMs)
+                connectedRaw = candidate
+                break
+            } catch (io: IOException) {
+                lastError = io
+                activeSocketRef.set(null)
+                closeQuietly(candidate)
+            }
+        }
+
+        val tcpSocket =
+            connectedRaw ?: throw (lastError ?: SocketTimeoutException("Hết thời gian kết nối tới $originalHost"))
+
+        val finalSocket: Socket =
+            if (isHttps) {
+                try {
+                    val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                    val sslSocket = factory.createSocket(tcpSocket, originalHost, key.port, true) as SSLSocket
+                    activeSocketRef.set(sslSocket)
+                    if (!isIpLiteral(originalHost)) {
+                        val params = sslSocket.sslParameters
+                        params.serverNames = listOf(SNIHostName(originalHost))
+                        sslSocket.sslParameters = params
+                    }
+                    sslSocket.soTimeout = pollTimeoutMs
+                    sslSocket.startHandshake()
+                    val verifier = HttpsURLConnection.getDefaultHostnameVerifier()
+                    val verified = verifier.verify(originalHost, sslSocket.session)
+                    if (!verified) {
+                        throw SSLPeerUnverifiedException("Chứng chỉ TLS không khớp tên miền $originalHost")
+                    }
+                    sslSocket
+                } catch (err: Throwable) {
+                    activeSocketRef.set(null)
+                    closeQuietly(tcpSocket)
+                    throw err
+                }
+            } else {
+                tcpSocket.soTimeout = pollTimeoutMs
+                tcpSocket
+            }
+
+        return PooledSocket(
+            key = key,
+            socket = finalSocket,
+            input = BufferedInputStream(finalSocket.getInputStream(), STREAM_BUFFER_BYTES),
+            output = finalSocket.getOutputStream(),
+            lastUsedAtMs = nowMs(),
+        )
+    }
+
+    private suspend fun parseStatusAndHeaders(
+        input: BufferedInputStream,
+        readTimeoutMs: Int,
+        cancellation: TransferCancellationToken,
+    ): ParsedHttpResponse? {
+        while (true) {
+            val statusLine = readNonEmptyStatusLine(input, readTimeoutMs, cancellation) ?: return null
+            val firstSpace = statusLine.indexOf(' ')
+            if (firstSpace <= 0) throw IOException("Phản hồi HTTP không hợp lệ: $statusLine")
+            val version = statusLine.substring(0, firstSpace).trim().uppercase(Locale.US)
+            val rest = statusLine.substring(firstSpace + 1).trimStart()
+            val codeEnd = rest.indexOf(' ').let { if (it < 0) rest.length else it }
+            val statusCode =
+                rest.substring(0, codeEnd).toIntOrNull()
+                    ?: throw IOException("Mã trạng thái HTTP không hợp lệ: $statusLine")
+
+            val headerMap = mutableMapOf<String, String>()
+            while (true) {
+                val line = readAsciiLineWithTimeout(input, readTimeoutMs, cancellation) ?: break
+                if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    val name = line.substring(0, colon).trim().lowercase(Locale.US)
+                    val value = line.substring(colon + 1).trim()
+                    headerMap[name] =
+                        if (headerMap.containsKey(name) && name == "transfer-encoding") {
+                            "${headerMap[name]}, $value"
+                        } else {
+                            value
+                        }
+                }
+            }
+            if (statusCode in 100..199) {
+                continue
+            }
+
+            val headers =
+                SingleHopHeaders(
+                    statusCode = statusCode,
+                    location = headerMap["location"],
+                    contentRange = headerMap["content-range"],
+                    contentLength = headerMap["content-length"]?.toLongOrNull()?.takeIf { it >= 0L },
+                )
+            val isChunked = headerMap["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
+            val serverWantsClose =
+                (headerMap["connection"]?.contains("close", ignoreCase = true) == true) ||
+                    version == "HTTP/1.0"
+            return ParsedHttpResponse(
+                headers = headers,
+                serverWantsClose = serverWantsClose,
+                isChunked = isChunked,
+            )
+        }
+    }
+
+    private suspend fun readNonEmptyStatusLine(
+        input: BufferedInputStream,
+        readTimeoutMs: Int,
+        cancellation: TransferCancellationToken,
+    ): String? {
+        while (true) {
+            val line = readAsciiLineWithTimeout(input, readTimeoutMs, cancellation) ?: return null
+            if (line.isNotEmpty()) return line
+        }
+    }
+
+    private fun readAsciiLine(input: BufferedInputStream): String? {
+        val baos = ByteArrayOutputStream(128)
+        var prev = -1
+        while (true) {
+            val b = input.read()
+            if (b == -1) {
+                return if (baos.size() == 0) null else baos.toString(StandardCharsets.ISO_8859_1.name())
+            }
+            if (b == '\n'.code) {
+                val bytes = baos.toByteArray()
+                val len = if (prev == '\r'.code && bytes.isNotEmpty()) bytes.size - 1 else bytes.size
+                return String(bytes, 0, len, StandardCharsets.ISO_8859_1)
+            }
+            baos.write(b)
+            prev = b
+        }
+    }
+
+    private suspend fun drainFixedBytes(
+        input: BufferedInputStream,
+        bytesToDrain: Long,
+        readTimeoutMs: Int,
+        cancellation: TransferCancellationToken,
+    ): Boolean {
+        if (bytesToDrain <= 0L) return true
+        val discard = ByteArray(minOf(bytesToDrain, 4096L).toInt())
+        var remaining = bytesToDrain
+        while (remaining > 0L) {
+            val toRead = minOf(discard.size.toLong(), remaining).toInt()
+            val n = readWithIdleTimeout(input, discard, 0, toRead, readTimeoutMs, cancellation)
+            if (n <= 0) return false
+            remaining -= n
+        }
+        return true
+    }
+
+    private suspend fun streamResponseBody(
+        input: BufferedInputStream,
+        headers: SingleHopHeaders,
+        isChunked: Boolean,
+        readTimeoutMs: Int,
+        cancellation: TransferCancellationToken,
+        onChunk: (buffer: ByteArray, length: Int) -> Unit,
+    ): Pair<Long, Boolean> {
+        var streamed = 0L
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+
+        if (isChunked) {
+            while (!cancellation.isCancelled && currentCoroutineContext().isActive) {
+                val sizeLine =
+                    readAsciiLineWithTimeout(input, readTimeoutMs, cancellation)
+                        ?: return streamed to false
+                val hexSize = sizeLine.substringBefore(';').trim()
+                val chunkSize =
+                    hexSize.toLongOrNull(16)
+                        ?: throw IOException("Kích thước chunk HTTP không hợp lệ: $sizeLine")
+                if (chunkSize == 0L) {
+                    while (!cancellation.isCancelled && currentCoroutineContext().isActive) {
+                        val trailer = readAsciiLineWithTimeout(input, readTimeoutMs, cancellation)
+                        if (trailer.isNullOrEmpty()) break
+                    }
+                    return streamed to true
+                }
+                var remainingInChunk = chunkSize
+                while (remainingInChunk > 0L && !cancellation.isCancelled && currentCoroutineContext().isActive) {
+                    val toRead = minOf(buffer.size.toLong(), remainingInChunk).toInt()
+                    val n = readWithIdleTimeout(input, buffer, 0, toRead, readTimeoutMs, cancellation)
+                    if (n == -1) return streamed to false
+                    if (n == 0) continue
+                    onChunk(buffer, n)
+                    streamed += n
+                    remainingInChunk -= n
+                }
+                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                    return streamed to false
+                }
+                // Consume trailing CRLF terminating the chunk body
+                readAsciiLineWithTimeout(input, readTimeoutMs, cancellation) ?: return streamed to false
+            }
+            return streamed to false
+        }
+
+        val expectedLength = headers.contentLength
+        if (expectedLength != null) {
+            if (expectedLength == 0L) return 0L to true
+            var remaining = expectedLength
+            while (remaining > 0L && !cancellation.isCancelled && currentCoroutineContext().isActive) {
+                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                val n = readWithIdleTimeout(input, buffer, 0, toRead, readTimeoutMs, cancellation)
+                if (n == -1) return streamed to false
+                if (n == 0) continue
+                onChunk(buffer, n)
+                streamed += n
+                remaining -= n
+            }
+            return streamed to (remaining == 0L && !cancellation.isCancelled)
+        }
+
+        // Unframed HTTP body: EOF terminates response (cannot reuse socket)
+        while (!cancellation.isCancelled && currentCoroutineContext().isActive) {
+            val n = readWithIdleTimeout(input, buffer, 0, buffer.size, readTimeoutMs, cancellation)
+            if (n == -1) break
+            if (n == 0) continue
+            onChunk(buffer, n)
+            streamed += n
+        }
+        return streamed to false
+    }
+
+    private suspend fun readAsciiLineWithTimeout(
+        input: BufferedInputStream,
+        readTimeoutMs: Int,
+        cancellation: TransferCancellationToken,
+    ): String? {
+        var idleReadMs = 0L
+        while (!cancellation.isCancelled && currentCoroutineContext().isActive) {
+            val startNs = System.nanoTime()
+            try {
+                return readAsciiLine(input)
+            } catch (timeout: SocketTimeoutException) {
+                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                    throw CancellationException("Transfer cancelled during header/chunk line read")
+                }
+                idleReadMs += TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).coerceAtLeast(1L)
+                if (idleReadMs >= readTimeoutMs.toLong()) throw timeout
+            }
+        }
+        return null
+    }
+
+    private suspend fun readWithIdleTimeout(
+        input: BufferedInputStream,
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+        readTimeoutMs: Int,
+        cancellation: TransferCancellationToken,
+    ): Int {
+        var idleReadMs = 0L
+        while (!cancellation.isCancelled && currentCoroutineContext().isActive) {
+            val startNs = System.nanoTime()
+            try {
+                return input.read(buffer, offset, length)
+            } catch (timeout: SocketTimeoutException) {
+                if (cancellation.isCancelled || !currentCoroutineContext().isActive) {
+                    throw CancellationException("Transfer cancelled during socket read")
+                }
+                idleReadMs += TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).coerceAtLeast(1L)
+                if (idleReadMs >= readTimeoutMs.toLong()) throw timeout
+            }
+        }
+        return -1
+    }
+
+    private fun partitionIpv4First(addresses: List<InetAddress>): List<InetAddress> {
+        if (addresses.size <= 1) return addresses
+        val ipv4 = ArrayList<InetAddress>(addresses.size)
+        val ipv6 = ArrayList<InetAddress>(addresses.size)
+        for (addr in addresses) {
+            when (addr) {
+                is Inet4Address -> ipv4.add(addr)
+                is Inet6Address -> ipv6.add(addr)
+                else -> ipv4.add(addr)
+            }
+        }
+        if (ipv6.isEmpty()) return ipv4
+        if (ipv4.isEmpty()) return ipv6
+        return ArrayList<InetAddress>(addresses.size).apply {
+            addAll(ipv4)
+            addAll(ipv6)
+        }
+    }
+
+    private fun isIpLiteral(host: String): Boolean = host.contains(':') || IPV4_LITERAL_REGEX.matches(host)
+
+    private fun closeQuietly(socket: Socket?) {
+        if (socket != null) {
+            runCatching { socket.close() }
         }
     }
 }

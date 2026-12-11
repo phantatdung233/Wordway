@@ -18,6 +18,14 @@ interface NeuralTtsRunner {
         voiceId: String?,
     )
 
+    suspend fun prefetch(
+        pack: ResolvedSpeechPack,
+        text: String,
+        language: LanguageCode,
+        speechRate: Float,
+        voiceId: String?,
+    ) {}
+
     fun stop()
 
     fun evictSessions()
@@ -118,6 +126,51 @@ class CompositeNeuralTextToSpeechPort(
         }
         _lastTtsEngineUsed.value = ENGINE_SYSTEM_TTS
         fallbackPort.speak(
+            text = text,
+            language = language,
+            speechRate = speechRate,
+            voiceId = voiceId,
+        )
+    }
+
+    override suspend fun prefetch(
+        text: String,
+        language: LanguageCode,
+        speechRate: Float,
+        voiceId: String?,
+    ) {
+        if (text.isBlank()) return
+        if (speechMemoryGate.tryAcquireSpeechExecution()) {
+            var handled = false
+            try {
+                val resolved =
+                    OnnxSpeechPackRouter.resolveTtsPack(
+                        language = language,
+                        preferredPackId = preferredPackIdProvider(),
+                        directoryLookup = directoryLookup,
+                    )
+                if (resolved != null) {
+                    handled = true
+                    try {
+                        neuralRunner.prefetch(
+                            pack = resolved,
+                            text = text,
+                            language = language,
+                            speechRate = speechRate,
+                            voiceId = voiceId,
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        // Best-effort neural prefetch; actual speak() records diagnostics or falls back.
+                    }
+                }
+            } finally {
+                speechMemoryGate.releaseSpeechExecution()
+            }
+            if (handled) return
+        }
+        fallbackPort.prefetch(
             text = text,
             language = language,
             speechRate = speechRate,

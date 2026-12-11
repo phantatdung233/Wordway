@@ -95,6 +95,7 @@ data class EngineAskRequest(
     val photoUri: String? = null,
     val batterySaver: Boolean = false,
     val persona: Persona = Persona.BUDDY,
+    val ephemeralStateless: Boolean = false,
 )
 
 sealed interface EngineAskEvent {

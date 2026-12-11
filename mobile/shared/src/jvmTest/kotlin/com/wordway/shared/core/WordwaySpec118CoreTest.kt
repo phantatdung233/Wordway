@@ -1,5 +1,8 @@
 package com.wordway.shared.core
 
+import com.wordway.shared.contracts.ProcessingMode
+import com.wordway.shared.contracts.Response
+import com.wordway.shared.contracts.ResponseSegment
 import com.wordway.shared.core.ask.SessionLock
 import com.wordway.shared.core.speech.TextToSpeechPort
 import com.wordway.shared.core.speech.TtsOrchestrator
@@ -251,5 +254,81 @@ class WordwaySpec118CoreTest {
                     }
                 }
             }
+        }
+
+    @Test
+    fun `TtsOrchestrator replayResponse prefetches upcoming bilingual segment while current segment plays`() =
+        runTest(StandardTestDispatcher()) {
+            val releaseFirstSpeak = CompletableDeferred<Unit>()
+            val firstSpeakStarted = CompletableDeferred<Unit>()
+            val secondPrefetchStarted = CompletableDeferred<Unit>()
+            val prefetchedCalls = mutableListOf<Pair<LanguageCode, String>>()
+            val spokenCalls = mutableListOf<Pair<LanguageCode, String>>()
+
+            val port =
+                object : TextToSpeechPort {
+                    override fun hasVoiceFor(language: LanguageCode): Boolean = true
+
+                    override suspend fun speak(
+                        text: String,
+                        language: LanguageCode,
+                        speechRate: Float,
+                        voiceId: String?,
+                    ) {
+                        spokenCalls += language to text
+                        if (language == LanguageCode.VI) {
+                            firstSpeakStarted.complete(Unit)
+                            releaseFirstSpeak.await()
+                        }
+                    }
+
+                    override suspend fun prefetch(
+                        text: String,
+                        language: LanguageCode,
+                        speechRate: Float,
+                        voiceId: String?,
+                    ) {
+                        prefetchedCalls += language to text
+                        secondPrefetchStarted.complete(Unit)
+                    }
+
+                    override fun stop() = Unit
+                }
+
+            val orchestrator = TtsOrchestrator(port = port)
+            val response =
+                Response(
+                    responseId = "resp-prefetch",
+                    askId = "ask-prefetch",
+                    nativeLanguage = LanguageCode.VI,
+                    targetLanguage = TargetLanguage.EN,
+                    processingMode = ProcessingMode.OFFLINE,
+                    confidence = 0.96,
+                    isLowConfidence = false,
+                    modelVersion = "test-v1",
+                    segments =
+                        listOf(
+                            ResponseSegment(0, LanguageCode.VI, "Đây là tách cà phê"),
+                            ResponseSegment(1, LanguageCode.EN, "coffee cup"),
+                        ),
+                )
+
+            val replayJob = async { orchestrator.replayResponse(response) }
+            firstSpeakStarted.await()
+            secondPrefetchStarted.await()
+
+            assertEquals(listOf(LanguageCode.EN to "coffee cup"), prefetchedCalls)
+            assertEquals(listOf(LanguageCode.VI to "Đây là tách cà phê"), spokenCalls)
+
+            releaseFirstSpeak.complete(Unit)
+            replayJob.await()
+
+            assertEquals(
+                listOf(
+                    LanguageCode.VI to "Đây là tách cà phê",
+                    LanguageCode.EN to "coffee cup",
+                ),
+                spokenCalls,
+            )
         }
 }
