@@ -28,12 +28,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,7 +41,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -68,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -82,6 +79,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -161,6 +159,7 @@ fun AskScreen(
     onShowError: (String) -> Unit = {},
     onHideBottomBarChanged: (Boolean) -> Unit = {},
     offlineAiWarmupState: OfflineAiWarmupState = OfflineAiWarmupState.IDLE,
+    lowOverheadThinkingUi: Boolean = false,
     onPrewarmTtsTerm: suspend (text: String, language: LanguageCode) -> Unit = { _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
@@ -698,11 +697,15 @@ fun AskScreen(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .height(if (showResultOverlay) 480.dp else 320.dp)
+                        .height(if (showResultOverlay) 220.dp else 320.dp)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)),
+                                colors =
+                                    listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = if (showResultOverlay) 0.62f else 0.88f),
+                                    ),
                             ),
                         ),
             )
@@ -758,6 +761,9 @@ fun AskScreen(
                             stage = askState.thinkingStage ?: ThinkingStage.PREPARING_MEDIA,
                             hasPhoto = hasAnchoredPhoto,
                             detectedObject = askState.detectedObject,
+                            lowOverheadMode =
+                                learnerState.processingMode == ProcessingMode.OFFLINE &&
+                                    (lowOverheadThinkingUi || learnerState.learner.batterySaver),
                             onCancel = {
                                 cancelActiveVoiceCapture()
                                 flowCoordinator.cancelThinking(onReturnToLiveCamera = { returnToLiveCamera() })
@@ -788,6 +794,9 @@ fun AskScreen(
                     AskOverlayPresentation.SINGLE_VOCAB_RESULT ->
                         SingleVocabAskResultOverlay(
                             targetLang = targetLanguage.languageCode,
+                            targetLanguage = targetLanguage,
+                            persona = learnerState.learner.persona,
+                            processingMode = learnerState.processingMode,
                             segments = askState.segments,
                             completedResponse = askState.completedResponse,
                             candidates = askState.candidates,
@@ -799,15 +808,17 @@ fun AskScreen(
                             runtimeFallbackNotice = askState.runtimeFallbackNoticeVi,
                             ttsState = askState.ttsState,
                             onEditCrop = { showCropSheet = true },
+                            onOpenCameraOptions = { showCameraOptionsSheet = true },
                             onDismissRuntimeFallback = { askSession.dismissRuntimeFallbackNotice() },
                             onDismissTtsWarning = { askSession.clearTtsWarnings() },
                             onReplay = { askSession.replayResponse() },
+                            onStopSpeech = { core.ttsOrchestrator?.stop() },
                             onSpeakWord = { text, lang -> askSession.speakText(text, lang) },
                             onSaveCandidate = { candidate ->
                                 askSession.saveCandidate(candidate = candidate)
                             },
                             onAskNewPhoto = { returnToLiveCamera() },
-                            modifier = Modifier.align(Alignment.BottomCenter),
+                            modifier = Modifier.fillMaxSize(),
                         )
 
                     AskOverlayPresentation.NONE ->
@@ -1653,26 +1664,16 @@ private fun ThreeStyleCameraDock(
                 }
 
                 AskInputStyle.TEXT -> {
-                    Row(
+                    CompactInlineTextComposer(
+                        text = textQuestion,
+                        onTextChange = onTextQuestionChange,
+                        targetLanguageName = targetLanguageName,
+                        hasAnchoredPhoto = hasAnchoredPhoto,
+                        isSending = isCapturing,
+                        onOpenGallery = onOpenGallery,
+                        onSubmit = onSubmitTextAsk,
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CameraDockRoundAction(
-                            glyph = WordwayIconGlyph.PHOTO,
-                            label = "Thư viện",
-                            highlighted = hasAnchoredPhoto,
-                            onClick = onOpenGallery,
-                            modifier = Modifier.weight(1f),
-                        )
-                        CompactInlineTextComposer(
-                            text = textQuestion,
-                            onTextChange = onTextQuestionChange,
-                            targetLanguageName = targetLanguageName,
-                            isSending = isCapturing,
-                            onSubmit = onSubmitTextAsk,
-                            modifier = Modifier.weight(2.4f).padding(start = 6.dp),
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -1741,7 +1742,9 @@ private fun CompactInlineTextComposer(
     text: String,
     onTextChange: (String) -> Unit,
     targetLanguageName: String,
+    hasAnchoredPhoto: Boolean,
     isSending: Boolean,
+    onOpenGallery: () -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1760,10 +1763,45 @@ private fun CompactInlineTextComposer(
                 .clip(cardShape)
                 .background(darkGlassSurface)
                 .border(1.dp, darkGlassBorder, cardShape)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(44.dp)
+                    .semantics { contentDescription = "Chọn ảnh từ thư viện" }
+                    .clickable(enabled = !isSending, onClick = onOpenGallery),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (hasAnchoredPhoto) WordwayColors.BrandTangerine else Color.White.copy(alpha = 0.12f),
+                        ).border(
+                            width = 1.dp,
+                            color =
+                                if (hasAnchoredPhoto) {
+                                    WordwayColors.BrandTangerineBorder
+                                } else {
+                                    WordwayColors.CameraGlassStroke
+                                },
+                            shape = CircleShape,
+                        ),
+                contentAlignment = Alignment.Center,
+            ) {
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.PHOTO,
+                    tint = if (hasAnchoredPhoto) WordwayColors.InkPrimary else warmCreamInk,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
         Box(
             modifier =
                 Modifier
@@ -1777,7 +1815,7 @@ private fun CompactInlineTextComposer(
         ) {
             if (text.isEmpty()) {
                 WordwayText(
-                    text = "Hỏi bằng $targetLanguageName...",
+                    text = if (hasAnchoredPhoto) "Hỏi về ảnh này..." else "Hỏi bằng $targetLanguageName...",
                     style = WordwayDesign.typography.bodyMedium,
                     color = mutedCreamInk,
                     maxLines = 1,
@@ -1944,6 +1982,9 @@ private fun AskNoticeOnlyOverlay(
 @Composable
 private fun SingleVocabAskResultOverlay(
     targetLang: LanguageCode,
+    targetLanguage: TargetLanguage,
+    persona: Persona,
+    processingMode: ProcessingMode,
     segments: List<ResponseSegment>,
     completedResponse: Response?,
     candidates: List<CardCandidate>,
@@ -1955,23 +1996,47 @@ private fun SingleVocabAskResultOverlay(
     runtimeFallbackNotice: String?,
     ttsState: TtsPlaybackState,
     onEditCrop: () -> Unit,
+    onOpenCameraOptions: () -> Unit,
     onDismissRuntimeFallback: () -> Unit,
     onDismissTtsWarning: () -> Unit,
     onReplay: () -> Unit,
+    onStopSpeech: () -> Unit,
     onSpeakWord: (String, LanguageCode) -> Unit,
     onSaveCandidate: (CardCandidate) -> Unit,
     onAskNewPhoto: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeCandidate = candidates.firstOrNull()
+    var selectedCandidateIndex by remember(completedResponse?.responseId, candidates.size) {
+        mutableIntStateOf(0)
+    }
+    val safeIndex =
+        if (candidates.isEmpty()) {
+            -1
+        } else {
+            selectedCandidateIndex.coerceIn(0, candidates.lastIndex)
+        }
+    val activeCandidate = if (safeIndex >= 0) candidates[safeIndex] else null
     val hasTtsWarning = ttsState.warnings.isNotEmpty()
     val explanationNote =
         remember(segments, activeCandidate) {
             WordwayUiTextFormatters.buildDedupedAskNote(segments = segments, candidate = activeCandidate)
         }
+    val bubbleAnnotatedText =
+        remember(segments, explanationNote, activeCandidate, targetLang) {
+            buildAskResultBubbleText(
+                segments = segments,
+                explanationNote = explanationNote,
+                candidate = activeCandidate,
+                targetLang = targetLang,
+            )
+        }
     val toast = LocalWordwayToast.current
-    var isNoteExpanded by remember(activeCandidate?.term, explanationNote) { mutableStateOf(false) }
-    var isNoteTruncated by remember(activeCandidate?.term, explanationNote) { mutableStateOf(false) }
+    var isNoteExpanded by remember(completedResponse?.responseId, activeCandidate?.term, bubbleAnnotatedText) {
+        mutableStateOf(false)
+    }
+    var isNoteTruncated by remember(completedResponse?.responseId, activeCandidate?.term, bubbleAnnotatedText) {
+        mutableStateOf(false)
+    }
     var cardVisible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { cardVisible = true }
     val overlayAlpha by animateFloatAsState(
@@ -1995,50 +2060,367 @@ private fun SingleVocabAskResultOverlay(
         toast.show(msg, WordwayToastKind.SUCCESS)
     }
 
+    val darkSheetSurface = Color(0xF51D1917)
+    val darkCardSurface = Color(0xFF282320)
+    val darkExampleSurface = Color(0xFF332D29)
+    val darkSubtleBorder = Color.White.copy(alpha = 0.10f)
+    val mutedDarkInk = Color(0xFFB5ACA4)
+    val secondaryDarkInk = Color(0xFFD9D1C9)
+    val targetLangName = WordwayDisplayLabels.targetLanguageNameVi(targetLanguage)
+    val isOffline = processingMode == ProcessingMode.OFFLINE
+
     Column(
         modifier =
             modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .graphicsLayer {
                     alpha = overlayAlpha
                     translationY = overlaySlidePx
-                }.navigationBarsPadding()
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+                },
     ) {
+        // 1. Top Floating Tutor Explanation Bubble (anchored at top over captured scene)
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (hasTtsWarning) {
-                WordwayInlineFeedback(
-                    text = "Đang dùng giọng đọc mặc định của thiết bị.",
-                    modifier = Modifier.clickable(onClick = onDismissTtsWarning),
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(WordwayColors.ActionOrangePrimary)
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                            .semantics { contentDescription = "Phong cách gia sư: ${persona.displayNameVi}" }
+                            .clickable(onClick = onOpenCameraOptions)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    WordwayText(
+                        text = persona.displayNameVi,
+                        style = WordwayDesign.typography.labelChip,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = WordwayColors.InkOnDark,
+                    )
+                }
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xD91D5FA8))
+                            .border(1.dp, WordwayColors.CameraGlassStroke, RoundedCornerShape(999.dp))
+                            .semantics { contentDescription = "Ngôn ngữ: Việt sang $targetLangName" }
+                            .clickable(onClick = onOpenCameraOptions)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WordwayText(
+                            text = "Việt",
+                            style = WordwayDesign.typography.labelChip,
+                            fontWeight = FontWeight.Bold,
+                            color = WordwayColors.InkOnDark,
+                        )
+                        WordwayIcon(
+                            glyph = WordwayIconGlyph.FORWARD,
+                            tint = WordwayColors.InkOnDark,
+                            strokeWidth = 1.8.dp,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        WordwayText(
+                            text = targetLangName,
+                            style = WordwayDesign.typography.labelChip,
+                            fontWeight = FontWeight.Bold,
+                            color = WordwayColors.InkOnDark,
+                        )
+                    }
+                }
             }
 
-            WordwayCard(
-                cornerRadius = 26.dp,
-                contentPadding = PaddingValues(16.dp),
-                showBottomLip = true,
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xE61A1512))
+                        .border(1.dp, WordwayColors.CameraGlassStroke, RoundedCornerShape(22.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (activeCandidate != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // 84dp Photo/Sticker Thumbnail — tap directly to adjust crop/sticker
-                        val thumbShape = RoundedCornerShape(20.dp)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isOffline) {
+                                                WordwayColors.MeadowMid
+                                            } else {
+                                                WordwayColors.BrandTangerine
+                                            },
+                                        ),
+                            )
+                            WordwayText(
+                                text = if (isOffline) "AI ngoại tuyến" else "AI đám mây",
+                                style = WordwayDesign.typography.labelNav,
+                                color = mutedDarkInk,
+                                maxLines = 1,
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (hasTtsWarning) {
+                                                WordwayColors.BrandTangerine
+                                            } else {
+                                                WordwayColors.MeadowMid
+                                            },
+                                        ),
+                            )
+                            WordwayText(
+                                text =
+                                    if (hasTtsWarning) {
+                                        "Chưa có giọng đọc ngoại tuyến"
+                                    } else {
+                                        "Giọng đọc ngoại tuyến"
+                                    },
+                                style = WordwayDesign.typography.labelNav,
+                                color = mutedDarkInk,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    val completedResp = completedResponse
+                    val canReplayResponse = completedResp != null
+                    val replayActive =
+                        if (completedResp != null) {
+                            isTtsResponseActive(
+                                ttsState = ttsState,
+                                responseId = completedResp.responseId,
+                            )
+                        } else if (activeCandidate != null) {
+                            isTtsUtteranceActive(
+                                ttsState = ttsState,
+                                text = activeCandidate.term,
+                                language = targetLang,
+                            )
+                        } else {
+                            false
+                        }
+                    if (canReplayResponse || activeCandidate != null) {
                         Box(
                             modifier =
                                 Modifier
-                                    .size(84.dp)
-                                    .clip(thumbShape)
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (replayActive) {
+                                            WordwayColors.ActionOrangePrimary
+                                        } else {
+                                            WordwayColors.AccentBlueInk
+                                        },
+                                    ).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                    .semantics {
+                                        contentDescription =
+                                            if (replayActive) "Dừng đọc giải thích" else "Nghe giải thích"
+                                    }.clickable {
+                                        if (replayActive) {
+                                            onStopSpeech()
+                                        } else if (canReplayResponse) {
+                                            onReplay()
+                                        } else if (activeCandidate != null) {
+                                            onSpeakWord(activeCandidate.term, targetLang)
+                                        }
+                                    },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WordwayIcon(
+                                glyph = if (replayActive) WordwayIconGlyph.PAUSE else WordwayIconGlyph.PLAY,
+                                tint = WordwayColors.InkOnDark,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (isNoteTruncated || isNoteExpanded) {
+                                    Modifier.clickable { isNoteExpanded = !isNoteExpanded }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    BasicText(
+                        text = bubbleAnnotatedText,
+                        style = WordwayDesign.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        maxLines = if (isNoteExpanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { layoutResult ->
+                            if (!isNoteExpanded) {
+                                isNoteTruncated = layoutResult.hasVisualOverflow
+                            }
+                        },
+                    )
+                    if (isNoteTruncated || isNoteExpanded) {
+                        WordwayText(
+                            text = if (isNoteExpanded) "Thu gọn" else "Xem thêm",
+                            style = WordwayDesign.typography.labelChip,
+                            fontWeight = FontWeight.Bold,
+                            color = WordwayColors.BrandTangerine,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Open middle stage so captured scene remains clearly visible
+        Spacer(modifier = Modifier.weight(1f))
+
+        // 3. Bottom Sheet: "Từ vựng tìm thấy" + tilted sticker/photo card + example + save CTA
+        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(sheetShape)
+                    .background(darkSheetSurface)
+                    .border(1.dp, darkSubtleBorder, sheetShape)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                WordwayText(
+                    text = if (activeCandidate != null) "Từ vựng tìm thấy" else "Giải thích nhanh",
+                    style = WordwayDesign.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = WordwayColors.InkOnDark,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                ResultCardCloseButton(
+                    onClick = onAskNewPhoto,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
+            }
+
+            if (hasTtsWarning) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF33271D))
+                            .border(1.dp, WordwayColors.BrandTangerine.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .clickable(onClick = onDismissTtsWarning)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    WordwayText(
+                        text = "Chưa sẵn sàng giọng đọc ngoại tuyến cho ngôn ngữ này.",
+                        style = WordwayDesign.typography.bodySmall,
+                        color = WordwayColors.BrandTangerine,
+                    )
+                }
+            }
+
+            if (candidates.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    candidates.forEachIndexed { idx, candidate ->
+                        val isSelected = idx == safeIndex
+                        val chipShape = RoundedCornerShape(999.dp)
+                        Box(
+                            modifier =
+                                Modifier
+                                    .clip(chipShape)
+                                    .background(
+                                        if (isSelected) {
+                                            WordwayColors.ActionOrangePrimary
+                                        } else {
+                                            darkExampleSurface
+                                        },
+                                    ).border(
+                                        width = 1.dp,
+                                        color =
+                                            if (isSelected) {
+                                                WordwayColors.BrandTangerine
+                                            } else {
+                                                darkSubtleBorder
+                                            },
+                                        shape = chipShape,
+                                    ).clickable { selectedCandidateIndex = idx }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            WordwayText(
+                                text = candidate.term,
+                                style = WordwayDesign.typography.labelChip,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = WordwayColors.InkOnDark,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (activeCandidate != null) {
+                val cardShape = RoundedCornerShape(22.dp)
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(darkCardSurface)
+                            .border(1.dp, darkSubtleBorder, cardShape)
+                            .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Tilted sticker / white-bordered photo thumbnail + bottom-right pencil badge
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(88.dp)
                                     .then(
                                         if (canEditCrop) {
                                             Modifier
@@ -2050,41 +2432,54 @@ private fun SingleVocabAskResultOverlay(
                                             Modifier
                                         },
                                     ),
+                            contentAlignment = Alignment.Center,
                         ) {
+                            val visualBoxModifier =
+                                Modifier
+                                    .size(78.dp)
+                                    .graphicsLayer { rotationZ = -2.5f }
                             if (cardPhotoBitmap != null) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                if (isStickerCardVisual) {
-                                                    WordwayColors.HeroPeachBg
-                                                } else {
-                                                    WordwayColors.SurfaceTonal
-                                                },
-                                            ).border(1.5.dp, WordwayColors.BorderCrisp, thumbShape)
-                                            .then(if (isStickerCardVisual) Modifier.padding(4.dp) else Modifier),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Image(
-                                        bitmap = cardPhotoBitmap,
-                                        contentDescription = activeCandidate.term,
-                                        contentScale =
-                                            if (isStickerCardVisual) {
-                                                ContentScale.Fit
-                                            } else {
-                                                ContentScale.Crop
-                                            },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                if (isStickerCardVisual) {
+                                    Box(
+                                        modifier = visualBoxModifier,
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Image(
+                                            bitmap = cardPhotoBitmap,
+                                            contentDescription = activeCandidate.term,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                } else {
+                                    val thumbShape = RoundedCornerShape(14.dp)
+                                    Box(
+                                        modifier =
+                                            visualBoxModifier
+                                                .shadow(6.dp, thumbShape)
+                                                .clip(thumbShape)
+                                                .background(Color.White)
+                                                .border(3.dp, Color.White, thumbShape)
+                                                .padding(2.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Image(
+                                            bitmap = cardPhotoBitmap,
+                                            contentDescription = activeCandidate.term,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)),
+                                        )
+                                    }
                                 }
                             } else {
+                                val monogramShape = RoundedCornerShape(16.dp)
                                 Box(
                                     modifier =
-                                        Modifier
-                                            .fillMaxSize()
+                                        visualBoxModifier
+                                            .shadow(4.dp, monogramShape)
+                                            .clip(monogramShape)
                                             .background(WordwayColors.HeroPeachBg)
-                                            .border(1.5.dp, WordwayColors.BorderTonal, thumbShape),
+                                            .border(2.5.dp, Color.White, monogramShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     WordwayText(
@@ -2096,22 +2491,23 @@ private fun SingleVocabAskResultOverlay(
                                     )
                                 }
                             }
+
                             if (canEditCrop) {
                                 Box(
                                     modifier =
                                         Modifier
                                             .align(Alignment.BottomEnd)
-                                            .padding(4.dp)
-                                            .size(24.dp)
+                                            .size(28.dp)
+                                            .shadow(3.dp, CircleShape)
                                             .clip(CircleShape)
-                                            .background(WordwayColors.SurfaceElevated)
-                                            .border(1.5.dp, WordwayColors.ActionOrangePrimary, CircleShape),
+                                            .background(Color.White)
+                                            .border(1.5.dp, WordwayColors.AccentBlueInk, CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     WordwayIcon(
                                         glyph = WordwayIconGlyph.EDIT,
-                                        tint = WordwayColors.ActionOrangePrimary,
-                                        modifier = Modifier.size(12.dp),
+                                        tint = WordwayColors.AccentBlueInk,
+                                        modifier = Modifier.size(13.dp),
                                     )
                                 }
                             }
@@ -2119,109 +2515,102 @@ private fun SingleVocabAskResultOverlay(
 
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             WordwayText(
                                 text = activeCandidate.term,
                                 style = WordwayDesign.typography.headlineSmall,
-                                color = WordwayColors.InkPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = WordwayColors.InkOnDark,
                             )
                             activeCandidate.phonetic?.takeIf { it.isNotBlank() }?.let { ipa ->
                                 WordwayText(
                                     text = ipa,
                                     style = WordwayDesign.typography.bodySmall,
-                                    color = WordwayColors.InkTertiary,
+                                    color = mutedDarkInk,
                                 )
                             }
                             WordwayText(
                                 text = activeCandidate.sense,
                                 style = WordwayDesign.typography.titleSmall,
-                                color = WordwayColors.InkSecondary,
+                                color = secondaryDarkInk,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
 
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ResultCardCloseButton(onClick = onAskNewPhoto)
-                            val wordSpeaking =
-                                isTtsUtteranceActive(
-                                    ttsState = ttsState,
-                                    text = activeCandidate.term,
-                                    language = targetLang,
-                                )
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (wordSpeaking) {
-                                                WordwayColors.SurfaceWarmActive
-                                            } else {
-                                                WordwayColors.HeroPeachBg
-                                            },
-                                        ).border(
-                                            width = if (wordSpeaking) 2.dp else 1.5.dp,
-                                            color =
-                                                if (wordSpeaking) {
-                                                    WordwayColors.ActionOrangePrimary
-                                                } else {
-                                                    WordwayColors.BorderTonal
-                                                },
-                                            shape = CircleShape,
-                                        ).semantics { contentDescription = "Nghe phát âm từ" }
-                                        .clickable {
-                                            onSpeakWord(activeCandidate.term, targetLang)
+                        val wordSpeaking =
+                            isTtsUtteranceActive(
+                                ttsState = ttsState,
+                                text = activeCandidate.term,
+                                language = targetLang,
+                            )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (wordSpeaking) {
+                                            WordwayColors.SurfaceWarmActive
+                                        } else {
+                                            WordwayColors.HeroPeachBg
                                         },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                WordwaySpeakerGlyph(
-                                    isActive = wordSpeaking,
-                                    tint = WordwayColors.ActionOrangePrimary,
-                                    iconSize = 19.dp,
-                                )
-                            }
+                                    ).border(
+                                        width = if (wordSpeaking) 2.dp else 1.5.dp,
+                                        color =
+                                            if (wordSpeaking) {
+                                                WordwayColors.ActionOrangePrimary
+                                            } else {
+                                                WordwayColors.BorderTonal
+                                            },
+                                        shape = CircleShape,
+                                    ).semantics { contentDescription = "Nghe phát âm từ" }
+                                    .clickable {
+                                        onSpeakWord(activeCandidate.term, targetLang)
+                                    },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WordwaySpeakerGlyph(
+                                isActive = wordSpeaking,
+                                tint = WordwayColors.ActionOrangePrimary,
+                                iconSize = 19.dp,
+                            )
                         }
                     }
 
-                    // Clean Bilingual Example box with left vertical accent bar
+                    // Nested Bilingual Example Container
+                    val exampleShape = RoundedCornerShape(16.dp)
+                    val highlightedExample =
+                        remember(activeCandidate.example.target, activeCandidate.term) {
+                            buildHighlightedExampleText(
+                                exampleTarget = activeCandidate.example.target,
+                                term = activeCandidate.term,
+                            )
+                        }
                     Row(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(WordwayColors.CanvasCream)
-                                .border(1.dp, WordwayColors.BorderTonal, RoundedCornerShape(14.dp))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .clip(exampleShape)
+                                .background(darkExampleSurface)
+                                .border(1.dp, darkSubtleBorder, exampleShape)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .width(4.dp)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(WordwayColors.ActionGreenPrimary),
-                        )
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            WordwayText(
-                                text = activeCandidate.example.target,
-                                style = WordwayDesign.typography.titleSmall,
-                                color = WordwayColors.InkPrimary,
+                            BasicText(
+                                text = highlightedExample,
+                                style = WordwayDesign.typography.titleSmall.copy(lineHeight = 20.sp),
                             )
                             WordwayText(
                                 text = activeCandidate.example.native,
                                 style = WordwayDesign.typography.bodySmall,
-                                color = WordwayColors.InkSecondary,
+                                color = mutedDarkInk,
                             )
                         }
                         val exampleSpeaking =
@@ -2237,17 +2626,17 @@ private fun SingleVocabAskResultOverlay(
                                     .clip(CircleShape)
                                     .background(
                                         if (exampleSpeaking) {
-                                            WordwayColors.ActionGreenSoft
+                                            WordwayColors.ActionOrangePrimary.copy(alpha = 0.42f)
                                         } else {
-                                            WordwayColors.SurfaceElevated
+                                            WordwayColors.ActionOrangePrimary.copy(alpha = 0.24f)
                                         },
                                     ).border(
                                         width = if (exampleSpeaking) 1.5.dp else 1.dp,
                                         color =
                                             if (exampleSpeaking) {
-                                                WordwayColors.ActionGreenPrimary
+                                                WordwayColors.BrandTangerine
                                             } else {
-                                                WordwayColors.BorderCrisp
+                                                WordwayColors.BrandTangerine.copy(alpha = 0.45f)
                                             },
                                         shape = CircleShape,
                                     ).semantics { contentDescription = "Nghe câu ví dụ" }
@@ -2258,140 +2647,155 @@ private fun SingleVocabAskResultOverlay(
                         ) {
                             WordwaySpeakerGlyph(
                                 isActive = exampleSpeaking,
-                                tint = WordwayColors.ActionGreenPrimary,
-                                iconSize = 17.dp,
+                                tint = WordwayColors.BrandTangerine,
+                                iconSize = 18.dp,
                             )
-                        }
-                    }
-
-                    explanationNote?.let { note ->
-                        Column(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (isNoteTruncated || isNoteExpanded) {
-                                            Modifier.clickable { isNoteExpanded = !isNoteExpanded }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            WordwayText(
-                                text = note,
-                                style = WordwayDesign.typography.bodySmall,
-                                color = WordwayColors.InkSecondary,
-                                maxLines = if (isNoteExpanded) Int.MAX_VALUE else 3,
-                                overflow = TextOverflow.Ellipsis,
-                                onTextLayout = { layoutResult ->
-                                    if (!isNoteExpanded) {
-                                        isNoteTruncated = layoutResult.hasVisualOverflow
-                                    }
-                                },
-                            )
-                            if (isNoteTruncated || isNoteExpanded) {
-                                WordwayText(
-                                    text = if (isNoteExpanded) "Thu gọn" else "Xem thêm",
-                                    style = WordwayDesign.typography.labelChip,
-                                    fontWeight = FontWeight.Bold,
-                                    color = WordwayColors.ActionOrangePrimary,
-                                )
-                            }
                         }
                     }
 
                     val isSaved = activeCandidate.term in savedCardIdsByTerm
-                    WordwayPrimaryButton(
-                        text = if (isSaved) "Đã lưu" else "Lưu vào Bộ thẻ",
-                        icon = WordwayIconGlyph.CHECK,
-                        tone = WordwayButtonTone.SUCCESS,
-                        enabled = !isSaved,
-                        compact = true,
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        onClick = { onSaveCandidate(activeCandidate) },
-                    )
-                } else {
-                    // Text-only / general explanation answer without extracted vocabulary candidate
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        val inlineText =
-                            buildAnnotatedString {
-                                segments.forEachIndexed { idx, seg ->
-                                    if (idx > 0) append(" ")
-                                    if (seg.lang == targetLang) {
-                                        withStyle(
-                                            SpanStyle(
-                                                color = WordwayColors.ActionOrangePrimary,
-                                                fontWeight = FontWeight.Bold,
-                                            ),
-                                        ) {
-                                            append(seg.text)
-                                        }
-                                    } else {
-                                        withStyle(SpanStyle(color = WordwayColors.InkPrimary)) {
-                                            append(seg.text)
-                                        }
-                                    }
-                                }
-                            }
-                        BasicText(
-                            text = inlineText,
-                            style = WordwayDesign.typography.bodyLarge.copy(lineHeight = 23.sp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    if (isSaved) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 46.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(WordwayColors.ActionGreenPrimary)
+                                    .border(1.dp, WordwayColors.ActionGreenLip, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            ResultCardCloseButton(onClick = onAskNewPhoto)
-                            if (completedResponse != null) {
-                                val replayActive =
-                                    isTtsResponseActive(
-                                        ttsState = ttsState,
-                                        responseId = completedResponse.responseId,
-                                    )
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (replayActive) {
-                                                    WordwayColors.SurfaceWarmActive
-                                                } else {
-                                                    WordwayColors.HeroPeachBg
-                                                },
-                                            ).border(
-                                                width = if (replayActive) 2.dp else 1.5.dp,
-                                                color =
-                                                    if (replayActive) {
-                                                        WordwayColors.ActionOrangePrimary
-                                                    } else {
-                                                        WordwayColors.BorderTonal
-                                                    },
-                                                shape = CircleShape,
-                                            ).semantics { contentDescription = "Nghe câu trả lời" }
-                                            .clickable { onReplay() },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    WordwaySpeakerGlyph(
-                                        isActive = replayActive,
-                                        tint = WordwayColors.ActionOrangePrimary,
-                                        iconSize = 19.dp,
-                                    )
-                                }
-                            }
+                            WordwayIcon(
+                                glyph = WordwayIconGlyph.CHECK,
+                                tint = WordwayColors.InkOnDark,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            WordwayText(
+                                text = "Đã lưu",
+                                style = WordwayDesign.typography.labelButton,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = WordwayColors.InkOnDark,
+                            )
                         }
+                    } else {
+                        WordwayPrimaryButton(
+                            text = "Lưu vào Bộ thẻ",
+                            icon = WordwayIconGlyph.CHECK,
+                            tone = WordwayButtonTone.BURNT_ORANGE,
+                            compact = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onSaveCandidate(activeCandidate) },
+                        )
                     }
                 }
+            } else {
+                WordwayPrimaryButton(
+                    text = "Hỏi ảnh mới",
+                    icon = WordwayIconGlyph.CAMERA,
+                    tone = WordwayButtonTone.BURNT_ORANGE,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onAskNewPhoto,
+                )
             }
         }
     }
 }
+
+private fun buildAskResultBubbleText(
+    segments: List<ResponseSegment>,
+    explanationNote: String?,
+    candidate: CardCandidate?,
+    targetLang: LanguageCode,
+): AnnotatedString =
+    buildAnnotatedString {
+        if (segments.isNotEmpty()) {
+            val noLeadingSpaceChars =
+                setOf('.', ',', '!', '?', ';', ':', ')', ']', '}', '。', '、', '！', '？', '」', '』', '】')
+            var prevTrailingChar: Char? = null
+            segments.forEachIndexed { idx, seg ->
+                val text = seg.text.trim()
+                if (text.isEmpty()) return@forEachIndexed
+                if (idx > 0 && prevTrailingChar != null) {
+                    val firstChar = text.first()
+                    val needsSpace =
+                        firstChar !in noLeadingSpaceChars &&
+                            prevTrailingChar !in setOf('(', '[', '{', '「', '『', '【', ' ')
+                    if (needsSpace) append(' ')
+                }
+                if (seg.lang == targetLang) {
+                    withStyle(
+                        SpanStyle(
+                            color = WordwayColors.BrandTangerine,
+                            fontWeight = FontWeight.ExtraBold,
+                        ),
+                    ) {
+                        append(text)
+                    }
+                } else {
+                    withStyle(SpanStyle(color = WordwayColors.InkOnDark)) {
+                        append(text)
+                    }
+                }
+                prevTrailingChar = text.lastOrNull()
+            }
+        } else if (!explanationNote.isNullOrBlank()) {
+            withStyle(SpanStyle(color = WordwayColors.InkOnDark)) {
+                append(explanationNote)
+            }
+        } else if (candidate != null) {
+            withStyle(SpanStyle(color = WordwayColors.InkOnDark)) {
+                append("Đây là ")
+            }
+            withStyle(
+                SpanStyle(
+                    color = WordwayColors.BrandTangerine,
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+            ) {
+                append(candidate.term)
+            }
+            withStyle(SpanStyle(color = WordwayColors.InkOnDark)) {
+                append(" (${candidate.sense}).")
+            }
+        }
+    }
+
+private fun buildHighlightedExampleText(
+    exampleTarget: String,
+    term: String,
+): AnnotatedString =
+    buildAnnotatedString {
+        val cleanTerm = term.trim()
+        val matchIdx =
+            if (cleanTerm.isNotEmpty()) {
+                exampleTarget.indexOf(cleanTerm, ignoreCase = true)
+            } else {
+                -1
+            }
+        if (matchIdx < 0) {
+            withStyle(SpanStyle(color = WordwayColors.InkOnDark, fontWeight = FontWeight.SemiBold)) {
+                append(exampleTarget)
+            }
+            return@buildAnnotatedString
+        }
+        if (matchIdx > 0) {
+            withStyle(SpanStyle(color = WordwayColors.InkOnDark, fontWeight = FontWeight.SemiBold)) {
+                append(exampleTarget.substring(0, matchIdx))
+            }
+        }
+        withStyle(SpanStyle(color = WordwayColors.BrandTangerine, fontWeight = FontWeight.ExtraBold)) {
+            append(exampleTarget.substring(matchIdx, matchIdx + cleanTerm.length))
+        }
+        val endIdx = matchIdx + cleanTerm.length
+        if (endIdx < exampleTarget.length) {
+            withStyle(SpanStyle(color = WordwayColors.InkOnDark, fontWeight = FontWeight.SemiBold)) {
+                append(exampleTarget.substring(endIdx))
+            }
+        }
+    }
 
 @Composable
 private fun ResultCardCloseButton(
@@ -2410,15 +2814,15 @@ private fun ResultCardCloseButton(
         Box(
             modifier =
                 Modifier
-                    .size(36.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(WordwayColors.CanvasCream)
-                    .border(1.2.dp, WordwayColors.BorderCrisp, CircleShape),
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             WordwayIcon(
                 glyph = WordwayIconGlyph.CLOSE,
-                tint = WordwayColors.InkSecondary,
+                tint = WordwayColors.InkOnDark,
                 modifier = Modifier.size(16.dp),
             )
         }

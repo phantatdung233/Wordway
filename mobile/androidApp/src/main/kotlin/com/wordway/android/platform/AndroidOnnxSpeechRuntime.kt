@@ -22,6 +22,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,6 +35,7 @@ import java.net.URI
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 import java.nio.LongBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -47,6 +51,7 @@ private const val DEFAULT_MAX_LISTEN_DURATION_MS = 8_000L
 private const val DEFAULT_ORT_BIG_CORE_THREADS = 4
 private const val AUDIO_PLAYBACK_DRAIN_POLL_MS = 15L
 private const val AUDIO_PLAYBACK_DRAIN_GRACE_MS = 500L
+private const val AUDIO_PLAYBACK_TAIL_STALL_MS = 90L
 private const val STATIC_AUDIO_MAX_SECONDS = 3
 private const val ORT_OPT_CACHE_DIR_NAME = "ort_opt"
 private const val DEFAULT_PCM_LRU_MAX_ENTRIES = 28
@@ -679,14 +684,27 @@ internal fun awaitAudioTrackPlaybackDrain(
     extraTimeoutMs: Long = AUDIO_PLAYBACK_DRAIN_GRACE_MS,
 ): Boolean {
     if (totalFrames <= 0 || sampleRateHz <= 0) return true
+    val startMs = nowMs()
     val durationMs = ((totalFrames.toLong() * 1_000L) / sampleRateHz.toLong()).coerceAtLeast(1L)
-    val deadlineMs = nowMs() + durationMs + extraTimeoutMs
+    val deadlineMs = startMs + durationMs + extraTimeoutMs
+    var lastHeadFrames = 0
+    var lastProgressAtMs = startMs
     while (!isStopped()) {
         val playedFrames = readPlaybackHeadFrames().coerceAtLeast(0)
         if (playedFrames >= totalFrames) {
             return true
         }
-        val remainingMs = deadlineMs - nowMs()
+        val now = nowMs()
+        if (playedFrames > lastHeadFrames) {
+            lastHeadFrames = playedFrames
+            lastProgressAtMs = now
+        } else if (lastHeadFrames > 0 &&
+            now >= startMs + durationMs &&
+            (now - lastProgressAtMs) >= AUDIO_PLAYBACK_TAIL_STALL_MS
+        ) {
+            return true
+        }
+        val remainingMs = deadlineMs - now
         if (remainingMs <= 0L) {
             return false
         }
@@ -1218,9 +1236,12 @@ class AndroidOnnxTtsRunner(
     private val sessionCache = OnnxSessionCache(sessionEngine)
     private val supertonicPipeline = Supertonic3OnnxTtsPipeline(sessionCache = sessionCache)
     private val activeGeneration = AtomicLong(0L)
+    private val stopGeneration = AtomicLong(0L)
     private val synthesisMutex = Mutex()
     private val playbackMutex = Mutex()
     private val pcmCache = TtsPcmLruCache()
+    private val inFlightSynthesis = ConcurrentHashMap<TtsCacheKey, CompletableDeferred<CachedPcmAudio?>>()
+    private val urgentSpeakCount = MutableStateFlow(0)
     private val manifestLock = Any()
     private var cachedPackValidation: ValidatedPackCacheEntry? = null
 
@@ -1327,46 +1348,63 @@ class AndroidOnnxTtsRunner(
     ) {
         val cleanedText = text.trim()
         if (cleanedText.isEmpty() || language == LanguageCode.ZH) return
-        val startGen = activeGeneration.get()
+        val myStopGen = stopGeneration.get()
         val cacheKey = buildCacheKey(pack.packId, language, voiceId, speechRate, cleanedText)
         if (pcmCache.get(cacheKey) != null) return
 
-        withContext(ioDispatcher) {
-            if (activeGeneration.get() != startGen || !isActive) return@withContext
-            try {
-                val packDir = File(pack.directoryPath)
-                val validated = resolveValidatedPack(pack, packDir) ?: return@withContext
-                if (!validated.hasRequiredAssets) return@withContext
-                synthesisMutex.withLock {
-                    if (activeGeneration.get() != startGen || !isActive) return@withLock
-                    if (pcmCache.get(cacheKey) != null) return@withLock
-                    val (waveform, sampleRateHz) =
-                        supertonicPipeline.synthesize(
-                            packDirectory = packDir,
-                            text = cleanedText,
-                            language = language,
-                            speechRate = speechRate,
-                            voiceId = voiceId,
-                            isCancelled = { activeGeneration.get() != startGen || !isActive },
-                        )
-                    if (activeGeneration.get() == startGen && isActive && waveform.isNotEmpty()) {
-                        pcmCache.put(
-                            cacheKey,
-                            CachedPcmAudio(
-                                samples = conditionTtsToPcm16(waveform, sampleRateHz),
-                                sampleRateHz = sampleRateHz,
-                            ),
-                        )
+        urgentSpeakCount.first { it == 0 }
+        if (stopGeneration.get() != myStopGen || pcmCache.get(cacheKey) != null) return
+
+        val deferred = CompletableDeferred<CachedPcmAudio?>()
+        if (inFlightSynthesis.putIfAbsent(cacheKey, deferred) != null) {
+            return
+        }
+
+        var completedResult: CachedPcmAudio? = null
+        try {
+            withContext(ioDispatcher) {
+                if (stopGeneration.get() != myStopGen || !isActive) return@withContext
+                try {
+                    val packDir = File(pack.directoryPath)
+                    val validated = resolveValidatedPack(pack, packDir) ?: return@withContext
+                    if (!validated.hasRequiredAssets) return@withContext
+                    synthesisMutex.withLock {
+                        if (stopGeneration.get() != myStopGen || !isActive) return@withLock
+                        pcmCache.get(cacheKey)?.let { cached ->
+                            completedResult = cached
+                            return@withLock
+                        }
+                        val (waveform, sampleRateHz) =
+                            supertonicPipeline.synthesize(
+                                packDirectory = packDir,
+                                text = cleanedText,
+                                language = language,
+                                speechRate = speechRate,
+                                voiceId = voiceId,
+                                isCancelled = { stopGeneration.get() != myStopGen || !isActive },
+                            )
+                        if (stopGeneration.get() == myStopGen && isActive && waveform.isNotEmpty()) {
+                            val encoded =
+                                CachedPcmAudio(
+                                    samples = conditionTtsToPcm16(waveform, sampleRateHz),
+                                    sampleRateHz = sampleRateHz,
+                                )
+                            pcmCache.put(cacheKey, encoded)
+                            completedResult = encoded
+                        }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (err: Throwable) {
+                    logOnnxSpeechWarning(
+                        "ONNX TTS prewarm bỏ qua (${pack.packId}, ${language.isoCode}): ${err.message}",
+                        err,
+                    )
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (err: Throwable) {
-                logOnnxSpeechWarning(
-                    "ONNX TTS prewarm bỏ qua (${pack.packId}, ${language.isoCode}): ${err.message}",
-                    err,
-                )
             }
+        } finally {
+            inFlightSynthesis.remove(cacheKey, deferred)
+            deferred.complete(completedResult)
         }
     }
 
@@ -1410,47 +1448,63 @@ class AndroidOnnxTtsRunner(
                 if (activeGeneration.get() != myGen || !isActive) {
                     return@withContext
                 }
-                val cachedAudio = pcmCache.get(cacheKey)
-                val readyAudio =
-                    if (cachedAudio != null) {
-                        cachedAudio
+                val fromCache = pcmCache.get(cacheKey)
+                val coalesced =
+                    if (fromCache == null) {
+                        inFlightSynthesis[cacheKey]?.await()?.also {
+                            if (activeGeneration.get() != myGen || !isActive) {
+                                return@withContext
+                            }
+                        }
                     } else {
-                        if (!validated.hasRequiredAssets) {
-                            throw OnnxSpeechFallbackException(
-                                "Gói '${pack.packId}' thiếu đủ 4 mô hình/cấu hình Supertonic 3 (tts.json, unicode_indexer.json, voice_styles).",
-                            )
-                        }
-                        synthesisMutex.withLock {
-                            if (activeGeneration.get() != myGen || !isActive) {
-                                return@withLock null
-                            }
-                            pcmCache.get(cacheKey)?.let { return@withLock it }
-                            val (waveform, sampleRateHz) =
-                                supertonicPipeline.synthesize(
-                                    packDirectory = packDir,
-                                    text = cleanedText,
-                                    language = language,
-                                    speechRate = speechRate,
-                                    voiceId = voiceId,
-                                    isCancelled = { activeGeneration.get() != myGen || !isActive },
-                                )
-                            if (activeGeneration.get() != myGen || !isActive) {
-                                return@withLock null
-                            }
-                            if (waveform.isEmpty()) {
-                                throw OnnxSpeechFallbackException(
-                                    "Supertonic 3 không tạo ra mẫu âm thanh cho gói '${validated.resolved.manifest.packId}'.",
-                                )
-                            }
-                            val encoded =
-                                CachedPcmAudio(
-                                    samples = conditionTtsToPcm16(waveform, sampleRateHz),
-                                    sampleRateHz = sampleRateHz,
-                                )
-                            pcmCache.put(cacheKey, encoded)
-                            encoded
-                        }
+                        null
                     }
+                val readyAudio =
+                    fromCache
+                        ?: coalesced
+                        ?: pcmCache.get(cacheKey)
+                        ?: run {
+                            if (!validated.hasRequiredAssets) {
+                                throw OnnxSpeechFallbackException(
+                                    "Gói '${pack.packId}' thiếu đủ 4 mô hình/cấu hình Supertonic 3 (tts.json, unicode_indexer.json, voice_styles).",
+                                )
+                            }
+                            urgentSpeakCount.update { it + 1 }
+                            try {
+                                synthesisMutex.withLock {
+                                    if (activeGeneration.get() != myGen || !isActive) {
+                                        return@withLock null
+                                    }
+                                    pcmCache.get(cacheKey)?.let { return@withLock it }
+                                    val (waveform, sampleRateHz) =
+                                        supertonicPipeline.synthesize(
+                                            packDirectory = packDir,
+                                            text = cleanedText,
+                                            language = language,
+                                            speechRate = speechRate,
+                                            voiceId = voiceId,
+                                            isCancelled = { activeGeneration.get() != myGen || !isActive },
+                                        )
+                                    if (activeGeneration.get() != myGen || !isActive) {
+                                        return@withLock null
+                                    }
+                                    if (waveform.isEmpty()) {
+                                        throw OnnxSpeechFallbackException(
+                                            "Supertonic 3 không tạo ra mẫu âm thanh cho gói '${validated.resolved.manifest.packId}'.",
+                                        )
+                                    }
+                                    val encoded =
+                                        CachedPcmAudio(
+                                            samples = conditionTtsToPcm16(waveform, sampleRateHz),
+                                            sampleRateHz = sampleRateHz,
+                                        )
+                                    pcmCache.put(cacheKey, encoded)
+                                    encoded
+                                }
+                            } finally {
+                                urgentSpeakCount.update { (it - 1).coerceAtLeast(0) }
+                            }
+                        }
 
                 if (readyAudio == null || activeGeneration.get() != myGen || !isActive) {
                     return@withContext
@@ -1496,15 +1550,28 @@ class AndroidOnnxTtsRunner(
 
     override fun stop() {
         activeGeneration.incrementAndGet()
+        stopGeneration.incrementAndGet()
+        cancelAllInFlightPrewarms()
         audioPlayer.stop()
     }
 
     override fun evictSessions() {
         activeGeneration.incrementAndGet()
+        stopGeneration.incrementAndGet()
+        cancelAllInFlightPrewarms()
         audioPlayer.stop()
         sessionCache.evictAll()
         pcmCache.clear()
         clearManifestCache()
+    }
+
+    private fun cancelAllInFlightPrewarms() {
+        val snapshot = inFlightSynthesis.entries.toList()
+        snapshot.forEach { (key, deferred) ->
+            if (inFlightSynthesis.remove(key, deferred)) {
+                deferred.complete(null)
+            }
+        }
     }
 }
 

@@ -77,6 +77,7 @@ class LiteRtOnDeviceInferencePortTest {
     ) : NativeLiteRtRuntimePort {
         val prewarmedPaths = mutableListOf<String>()
         val cancelledIds = mutableListOf<String>()
+        val earlyStoppedIds = mutableListOf<String>()
         var closedCount = 0
         var lastModelPath: String? = null
         var lastPrompt: String? = null
@@ -114,6 +115,10 @@ class LiteRtOnDeviceInferencePortTest {
 
         override fun cancel(askId: String) {
             cancelledIds.add(askId)
+        }
+
+        override fun requestEarlyStop(askId: String) {
+            earlyStoppedIds.add(askId)
         }
 
         override fun close() {
@@ -492,5 +497,53 @@ class LiteRtOnDeviceInferencePortTest {
             assertTrue(metrics.decodeTokensPerSec > 10.0)
             assertEquals(2_400, metrics.ramUsedMb)
             assertEquals(fakeClock.utcMs, metrics.recordedAtUtcMs)
+        }
+
+    @Test
+    fun streamInferenceTriggersEarlyStopAfterCardAndHonorsVisionOverride() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val observedMaxEdges = mutableListOf<Int>()
+            val fakeRuntime =
+                FakeNativeLiteRtRuntimePort(
+                    onGenerate = { _, _, _, _, _, onChunk ->
+                        onChunk("OBJ: cup | cốc sứ | /kʌp/\n")
+                        onChunk("VI: Đây là cốc sứ.\n")
+                        onChunk("EN: cup — A warm cup.\n")
+                        onChunk("CARD: noun | Đồ dùng | A1 | A warm cup. | Một chiếc cốc ấm.\n")
+                        onChunk("Trailing extra explanation ignored")
+                        ""
+                    },
+                )
+            val port =
+                LiteRtOnDeviceInferencePort(
+                    modelPathProvider = { "/models/core-offline-v1.litertlm" },
+                    nativeRuntime = fakeRuntime,
+                    imageResizer =
+                        ImageResizerPort { raw, maxLongEdgePx, _ ->
+                            observedMaxEdges.add(maxLongEdgePx)
+                            raw
+                        },
+                    localMediaLoader = { validJpegBytes },
+                    ioDispatcher = dispatcher,
+                    visionMaxLongEdgeOverridePx = 336,
+                )
+
+            val events =
+                port
+                    .streamInference(
+                        sampleInput(
+                            askId = "ask-early-1",
+                            photoUri = "file:///photos/cup.jpg",
+                            batterySaver = false,
+                        ),
+                    ).toList()
+
+            assertEquals(listOf(336), observedMaxEdges)
+            assertEquals(listOf("ask-early-1"), fakeRuntime.earlyStoppedIds)
+            assertTrue(fakeRuntime.cancelledIds.isEmpty())
+            assertTrue(events.any { it is EngineAskEvent.CardCandidatesReady })
+            assertTrue(events.any { it is EngineAskEvent.ResponseCompleted })
+            assertFalse(events.any { it is EngineAskEvent.Failed })
         }
 }

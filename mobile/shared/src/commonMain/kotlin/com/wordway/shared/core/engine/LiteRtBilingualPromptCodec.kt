@@ -73,37 +73,39 @@ object LiteRtBilingualPromptCodec {
             }
 
         val lines = mutableListOf<String>()
+        val personaGuide = personaInstruction(req.persona)
         lines.add(
-            "You are Wordway, an offline $nativeName ($nativeIso) tutor teaching $targetName ($targetIso) at $levelPhrase.",
+            "Wordway offline $nativeName ($nativeIso) tutor for $targetName ($targetIso) at $levelPhrase.",
         )
-        lines.add(personaInstruction(req.persona))
-        lines.add(brevityLine)
-        lines.add("Reply ONLY with these tagged lines (no markdown, no JSON, no extra lines):")
-        lines.add("OBJ: <$targetIso term> | <$nativeIso meaning> | <$phoneticGuide>")
-        lines.add("$nativeTag: <1-2 concise $nativeIso sentences>")
+        lines.add("$personaGuide $brevityLine")
+        lines.add("Reply ONLY with these lines (no markdown/JSON):")
+        lines.add("OBJ: <$targetIso word> | <$nativeIso meaning> | <$phoneticGuide>")
+        lines.add("$nativeTag: <1 concise $nativeIso sentence>")
         lines.add("$targetTag: <$targetIso phrase — 1 short example>")
         lines.add(
-            "CARD: <noun|verb|adjective|adverb|phrase|other> | <$nativeIso topic> | <CEFR A1|A2|B1|B2|C1|C2> | <$targetIso example> | <$nativeIso translation>",
+            "CARD: <noun|verb|adjective|adverb|phrase|other> | <$nativeIso topic> | " +
+                "<CEFR A1..C2> | <$targetIso ex> | <$nativeIso trans>",
         )
         lines.add("Example:")
         lines.addAll(fewShotExampleLines(req.targetLanguage, nativeTag))
         lines.add(
-            "Rules: Identify the main object/text directly. Never repeat the question. Emit CEFR A1..C2 in CARD. If unreadable, output LOW_CONFIDENCE: true and $nativeTag: <short apology> without OBJ/CARD. Return strictly at most ONE single most accurate word (1 OBJ + 1 CARD only; never emit CARD2 or multiple words).",
+            "Rules: 1 word only (1 OBJ + 1 CARD). Never repeat Q. " +
+                "Unreadable -> LOW_CONFIDENCE: true & $nativeTag: <short apology>.",
         )
 
         val effectivePhotoUri = input.effectivePhotoUri?.trim()
         if (!effectivePhotoUri.isNullOrEmpty() &&
             !effectivePhotoUri.startsWith("demo://", ignoreCase = true)
         ) {
-            lines.add("Photo attached: identify the main object or text in the photo.")
+            lines.add("Photo attached: identify the main object or text.")
         }
 
         val boundedHistory = input.followUpHistory.takeLast(MAX_FOLLOW_UP_HISTORY)
         if (boundedHistory.isNotEmpty()) {
-            lines.add("Recent history (${boundedHistory.size} turns):")
+            lines.add("History (${boundedHistory.size}):")
             boundedHistory.forEachIndexed { idx, turn ->
                 val q = turn.questionText.trim().ifEmpty { "(audio)" }
-                val a = turn.responseSummary.trim().take(160)
+                val a = turn.responseSummary.trim().take(120)
                 lines.add("T${idx + 1}: Q: $q | A: $a")
             }
         }
@@ -111,11 +113,11 @@ object LiteRtBilingualPromptCodec {
         val question =
             req.questionText?.trim()?.takeIf { it.isNotEmpty() }
                 ?: if (!req.audioUri.isNullOrBlank()) {
-                    "(listen to the attached learner spoken audio question and answer it directly)"
+                    "(listen to attached audio question and answer directly)"
                 } else {
                     "(spoken audio question)"
                 }
-        lines.add("Learner question: $question")
+        lines.add("Q: $question")
         return lines.joinToString("\n")
     }
 
@@ -135,38 +137,38 @@ object LiteRtBilingualPromptCodec {
         when (targetLanguage) {
             TargetLanguage.EN ->
                 listOf(
-                    "OBJ: mug | cốc sứ có quai | /mʌɡ/",
-                    "$nativeTag: Trong tiếng Anh, cốc sứ có quai gọi là 'mug' (còn 'cup' là cốc nói chung).",
-                    "EN: coffee mug — I drink hot tea from a ceramic mug every morning.",
-                    "CARD: noun | Đồ dùng | A1 | I drink coffee from a ceramic mug. | Tôi uống cà phê bằng cốc sứ có quai.",
+                    "OBJ: mug | cốc sứ | /mʌɡ/",
+                    "$nativeTag: Cốc sứ có quai trong tiếng Anh là mug.",
+                    "EN: ceramic mug — I drink hot tea from a mug.",
+                    "CARD: noun | Đồ dùng | A1 | I drink coffee from a mug. | Tôi uống cà phê bằng cốc sứ.",
                 )
             TargetLanguage.JA ->
                 listOf(
-                    "OBJ: マグカップ | cốc sứ có quai | まぐかっぷ / magukappu",
-                    "$nativeTag: Trong tiếng Nhật, cốc sứ có quai gọi là 'マグカップ' (まぐかっぷ / magukappu).",
-                    "JA: マグカップ — 毎朝マグカップで温かいお茶を飲みます。",
-                    "CARD: noun | Đồ dùng | A1 | 毎朝マグカップで温かいお茶を飲みます。 | Mỗi sáng tôi uống trà nóng bằng cốc sứ có quai.",
+                    "OBJ: マグカップ | cốc sứ | まぐかっぷ / magukappu",
+                    "$nativeTag: Cốc sứ có quai trong tiếng Nhật là マグカップ (まぐかっぷ / magukappu).",
+                    "JA: マグカップ — 毎朝マグカップでお茶を飲みます。",
+                    "CARD: noun | Đồ dùng | A1 | 毎朝マグカップでお茶を飲みます。 | Mỗi sáng tôi uống trà bằng cốc sứ.",
                 )
             TargetLanguage.KO ->
                 listOf(
-                    "OBJ: 머그컵 | cốc sứ có quai | meo-geu-keop",
-                    "$nativeTag: Trong tiếng Hàn, cốc sứ có quai gọi là '머그컵' (meo-geu-keop).",
-                    "KO: 머그컵 — 매일 아침 머그컵에 따뜻한 커피를 마셔요.",
-                    "CARD: noun | Đồ dùng | A1 | 매일 아침 머그컵에 따뜻한 커피를 마셔요. | Mỗi sáng tôi uống cà phê ấm bằng cốc sứ có quai.",
+                    "OBJ: 머그컵 | cốc sứ | meo-geu-keop",
+                    "$nativeTag: Cốc sứ có quai trong tiếng Hàn là 머그컵 (meo-geu-keop).",
+                    "KO: 머그컵 — 매일 머그컵에 커피를 마셔요.",
+                    "CARD: noun | Đồ dùng | A1 | 매일 머그컵에 커피를 마셔요. | Mỗi ngày tôi uống cà phê bằng cốc sứ.",
                 )
             TargetLanguage.FR ->
                 listOf(
-                    "OBJ: tasse | tách sứ có quai | /tas/",
-                    "$nativeTag: Trong tiếng Pháp, tách sứ có quai gọi là 'tasse' (giống cái: une tasse).",
-                    "FR: une tasse — Je bois du café chaud dans une tasse chaque matin.",
-                    "CARD: noun | Đồ dùng | A1 | Je bois du café chaud dans une tasse chaque matin. | Mỗi sáng tôi uống cà phê nóng bằng tách sứ.",
+                    "OBJ: tasse | tách sứ | /tas/",
+                    "$nativeTag: Tách sứ có quai trong tiếng Pháp là tasse (une tasse).",
+                    "FR: une tasse — Je bois du café dans une tasse.",
+                    "CARD: noun | Đồ dùng | A1 | Je bois du café dans une tasse. | Tôi uống cà phê bằng tách sứ.",
                 )
             TargetLanguage.ZH ->
                 listOf(
-                    "OBJ: 马克杯 | cốc sứ có quai | mǎkèbēi",
-                    "$nativeTag: Trong tiếng Trung, cốc sứ có quai gọi là '马克杯' (mǎkèbēi).",
-                    "ZH: 马克杯 — 我每天早上用马克杯喝热茶。",
-                    "CARD: noun | Đồ dùng | A1 | 我每天早上用马克杯喝热茶。 | Mỗi sáng tôi uống trà nóng bằng cốc sứ có quai.",
+                    "OBJ: 马克杯 | cốc sứ | mǎkèbēi",
+                    "$nativeTag: Cốc sứ có quai trong tiếng Trung là 马克杯 (mǎkèbēi).",
+                    "ZH: 马克杯 — 我每天用马克杯喝茶。",
+                    "CARD: noun | Đồ dùng | A1 | 我每天用马克杯喝茶。 | Mỗi ngày tôi uống trà bằng cốc sứ.",
                 )
         }
 
@@ -951,6 +953,9 @@ class LiteRtIncrementalStreamParser internal constructor(
     private var explicitLowConfidence: Boolean? = null
     private var parsedConfidence: Double? = null
     private var finished: Boolean = false
+
+    val isPrimaryPayloadComplete: Boolean
+        get() = lastEmittedCandidates != null && finalizedSegments.isNotEmpty() && explicitLowConfidence != true
 
     fun pushChunk(chunk: String): List<EngineAskEvent> {
         if (finished || chunk.isEmpty()) return emptyList()

@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -1603,6 +1604,167 @@ class AndroidArchiveStorageAndSpeechTest {
         assertEquals(0, cache.entryCount())
         assertEquals(0L, cache.totalBytesUsed())
     }
+
+    @Test
+    fun `AndroidOnnxTtsRunner keeps bilingual prefetch alive during speak and coalesces overlapping synthesis`(): Unit =
+        runBlocking {
+            val packDir = Files.createTempDirectory("wordway-supertonic3-bilingual-prefetch-test").toFile()
+            try {
+                createFakeSupertonic3PackDir(packDir)
+                val pack =
+                    ResolvedSpeechPack(
+                        packId = ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                        directoryPath = packDir.absolutePath,
+                    )
+                val viStartedPlayback = CountDownLatch(1)
+                val releaseViPlayback = CountDownLatch(1)
+                val enPrefetchEntered = CountDownLatch(1)
+                val releaseEnPrefetch = CountDownLatch(1)
+                val vocoderCalls = AtomicInteger(0)
+
+                val fakeEngine =
+                    ScriptedOnnxSessionEngine { modelFile ->
+                        when (modelFile.name) {
+                            "duration_predictor.onnx" ->
+                                ScriptedSessionConfig(
+                                    inputNames = setOf("text_ids", "style_dp", "text_mask"),
+                                    outputNames = setOf("duration"),
+                                    onRun = { _, _, _ ->
+                                        OnnxRunResult(
+                                            floatOutputs =
+                                                mapOf(
+                                                    "duration" to
+                                                        OnnxFloatTensor(
+                                                            data = floatArrayOf(0.08f),
+                                                            shape = longArrayOf(1L),
+                                                        ),
+                                                ),
+                                        )
+                                    },
+                                )
+                            "text_encoder.onnx" ->
+                                ScriptedSessionConfig(
+                                    inputNames = setOf("text_ids", "style_ttl", "text_mask"),
+                                    outputNames = setOf("text_emb"),
+                                    onRun = { _, int64Inputs, _ ->
+                                        val seqLen = requireNotNull(int64Inputs["text_ids"]).shape[1]
+                                        OnnxRunResult(
+                                            floatOutputs =
+                                                mapOf(
+                                                    "text_emb" to
+                                                        OnnxFloatTensor(
+                                                            data = FloatArray((4 * seqLen).toInt()) { 0.2f },
+                                                            shape = longArrayOf(1L, 4L, seqLen),
+                                                        ),
+                                                ),
+                                        )
+                                    },
+                                )
+                            "vector_estimator.onnx" ->
+                                ScriptedSessionConfig(
+                                    inputNames =
+                                        setOf(
+                                            "noisy_latent",
+                                            "text_emb",
+                                            "style_ttl",
+                                            "latent_mask",
+                                            "text_mask",
+                                            "current_step",
+                                            "total_step",
+                                        ),
+                                    outputNames = setOf("denoised_latent"),
+                                    onRun = { floatInputs, _, _ ->
+                                        val count = vocoderCalls.get()
+                                        if (count == 1) {
+                                            enPrefetchEntered.countDown()
+                                            releaseEnPrefetch.await(5, TimeUnit.SECONDS)
+                                        }
+                                        val latent = requireNotNull(floatInputs["noisy_latent"])
+                                        OnnxRunResult(floatOutputs = mapOf("denoised_latent" to latent))
+                                    },
+                                )
+                            "vocoder.onnx" ->
+                                ScriptedSessionConfig(
+                                    inputNames = setOf("latent"),
+                                    outputNames = setOf("wav_tts"),
+                                    onRun = { _, _, _ ->
+                                        vocoderCalls.incrementAndGet()
+                                        val wav = FloatArray(4_000) { 0.15f }
+                                        OnnxRunResult(
+                                            floatOutputs =
+                                                mapOf(
+                                                    "wav_tts" to
+                                                        OnnxFloatTensor(
+                                                            data = wav,
+                                                            shape = longArrayOf(1L, wav.size.toLong()),
+                                                        ),
+                                                ),
+                                        )
+                                    },
+                                )
+                            else -> error("Unexpected model ${modelFile.name}")
+                        }
+                    }
+
+                val fakePlayer =
+                    object : PcmAudioPlayer {
+                        val playedCount = AtomicInteger(0)
+
+                        override fun play(
+                            samples: FloatArray,
+                            sampleRateHz: Int,
+                        ): Boolean {
+                            val idx = playedCount.incrementAndGet()
+                            if (idx == 1) {
+                                viStartedPlayback.countDown()
+                                releaseViPlayback.await(5, TimeUnit.SECONDS)
+                            }
+                            return true
+                        }
+
+                        override fun stop() = Unit
+                    }
+
+                val runner =
+                    AndroidOnnxTtsRunner(
+                        sessionEngine = fakeEngine,
+                        audioPlayer = fakePlayer,
+                    )
+
+                // 1. Start speaking VI; once audio playback begins, prefetch EN in parallel without cancelling it.
+                val viSpeakJob =
+                    async(Dispatchers.Default) { runner.speak(pack, "Day la", LanguageCode.VI, 1.0f, null) }
+                assertTrue(viStartedPlayback.await(5, TimeUnit.SECONDS))
+
+                val enPrefetchJob =
+                    async(Dispatchers.Default) { runner.prefetch(pack, "mouse", LanguageCode.EN, 1.0f, null) }
+                assertTrue(enPrefetchEntered.await(5, TimeUnit.SECONDS))
+
+                // 2. Finish VI playback and immediately request speak(EN) while EN prefetch is mid-synthesis.
+                releaseViPlayback.countDown()
+                viSpeakJob.await()
+
+                val enSpeakJob = async(Dispatchers.Default) { runner.speak(pack, "mouse", LanguageCode.EN, 1.0f, null) }
+                delay(40)
+                releaseEnPrefetch.countDown()
+
+                withTimeout(5_000L) {
+                    enPrefetchJob.await()
+                    enSpeakJob.await()
+                }
+
+                // Coalesced speak(EN) must reuse the in-flight prefetch synthesis with zero duplicate ONNX runs.
+                assertEquals(2, vocoderCalls.get())
+                assertEquals(2, fakePlayer.playedCount.get())
+
+                // 3. Repeat speak(EN) hits PCM cache with zero additional ONNX calls.
+                runner.speak(pack, "mouse", LanguageCode.EN, 1.0f, null)
+                assertEquals(2, vocoderCalls.get())
+                assertEquals(3, fakePlayer.playedCount.get())
+            } finally {
+                packDir.deleteRecursively()
+            }
+        }
 }
 
 private fun createFakeSupertonic3PackDir(packDir: File) {

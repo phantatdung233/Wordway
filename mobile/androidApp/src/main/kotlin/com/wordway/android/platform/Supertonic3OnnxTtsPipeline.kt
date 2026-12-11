@@ -538,6 +538,9 @@ internal class Supertonic3OnnxTtsPipeline(
             if (isCancelled()) {
                 return FloatArray(0) to assets.config.sampleRate
             }
+            if (chunk.none { it.isLetterOrDigit() }) {
+                continue
+            }
             val encoded =
                 Supertonic3TextProcessor.encodeText(
                     rawChunk = chunk,

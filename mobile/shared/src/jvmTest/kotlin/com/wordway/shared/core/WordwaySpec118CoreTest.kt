@@ -4,12 +4,19 @@ import com.wordway.shared.contracts.ProcessingMode
 import com.wordway.shared.contracts.Response
 import com.wordway.shared.contracts.ResponseSegment
 import com.wordway.shared.core.ask.SessionLock
+import com.wordway.shared.core.packs.ModelPackCatalog
+import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
+import com.wordway.shared.core.speech.NeuralTtsRunner
+import com.wordway.shared.core.speech.ResolvedSpeechPack
+import com.wordway.shared.core.speech.SpeechMemoryGate
 import com.wordway.shared.core.speech.TextToSpeechPort
 import com.wordway.shared.core.speech.TtsOrchestrator
 import com.wordway.shared.db.createInMemorySqlDriver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -330,5 +337,254 @@ class WordwaySpec118CoreTest {
                 ),
                 spokenCalls,
             )
+        }
+
+    @Test
+    fun `TtsOrchestrator replayResponse keeps bilingual prefetch alive across segment transitions`() =
+        runTest(StandardTestDispatcher()) {
+            val firstSpeakStarted = CompletableDeferred<Unit>()
+            val releaseFirstSpeak = CompletableDeferred<Unit>()
+            val enPrefetchStarted = CompletableDeferred<Unit>()
+            val releaseEnPrefetch = CompletableDeferred<Unit>()
+            val secondSpeakStarted = CompletableDeferred<Unit>()
+            val releaseSecondSpeak = CompletableDeferred<Unit>()
+            val allPrefetchesDone = CompletableDeferred<Unit>()
+            val completedPrefetches = mutableListOf<Pair<LanguageCode, String>>()
+            val cancelledPrefetches = mutableListOf<Pair<LanguageCode, String>>()
+            val spokenCalls = mutableListOf<Pair<LanguageCode, String>>()
+
+            val port =
+                object : TextToSpeechPort {
+                    override fun hasVoiceFor(language: LanguageCode): Boolean = true
+
+                    override suspend fun speak(
+                        text: String,
+                        language: LanguageCode,
+                        speechRate: Float,
+                        voiceId: String?,
+                    ) {
+                        spokenCalls += language to text
+                        when (text) {
+                            "Đây là" -> {
+                                firstSpeakStarted.complete(Unit)
+                                releaseFirstSpeak.await()
+                            }
+                            "a mouse" -> {
+                                secondSpeakStarted.complete(Unit)
+                                releaseSecondSpeak.await()
+                            }
+                        }
+                    }
+
+                    override suspend fun prefetch(
+                        text: String,
+                        language: LanguageCode,
+                        speechRate: Float,
+                        voiceId: String?,
+                    ) {
+                        try {
+                            if (language == LanguageCode.EN && text == "a mouse") {
+                                enPrefetchStarted.complete(Unit)
+                                releaseEnPrefetch.await()
+                            }
+                            completedPrefetches += language to text
+                            if (completedPrefetches.size == 3) {
+                                allPrefetchesDone.complete(Unit)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            cancelledPrefetches += language to text
+                            throw cancelled
+                        }
+                    }
+
+                    override fun stop() = Unit
+                }
+
+            val orchestrator = TtsOrchestrator(port = port)
+            val response =
+                Response(
+                    responseId = "resp-multi-prefetch",
+                    askId = "ask-multi-prefetch",
+                    nativeLanguage = LanguageCode.VI,
+                    targetLanguage = TargetLanguage.EN,
+                    processingMode = ProcessingMode.OFFLINE,
+                    confidence = 0.96,
+                    isLowConfidence = false,
+                    modelVersion = "test-v1",
+                    segments =
+                        listOf(
+                            ResponseSegment(0, LanguageCode.VI, "Đây là"),
+                            ResponseSegment(1, LanguageCode.EN, "a mouse"),
+                            ResponseSegment(2, LanguageCode.VI, "màu trắng"),
+                            ResponseSegment(3, LanguageCode.EN, "white mouse"),
+                        ),
+                )
+
+            val replayJob = async { orchestrator.replayResponse(response) }
+            firstSpeakStarted.await()
+            enPrefetchStarted.await()
+
+            // Finishing segment 0 and entering segment 1 must NOT cancel the running prefetch pipeline.
+            releaseFirstSpeak.complete(Unit)
+            secondSpeakStarted.await()
+            assertTrue(
+                cancelledPrefetches.isEmpty(),
+                "Transitioning across bilingual segments must never cancel active prefetch: $cancelledPrefetches",
+            )
+
+            releaseEnPrefetch.complete(Unit)
+            allPrefetchesDone.await()
+            releaseSecondSpeak.complete(Unit)
+            replayJob.await()
+
+            assertTrue(cancelledPrefetches.isEmpty())
+            assertEquals(
+                listOf(
+                    LanguageCode.EN to "a mouse",
+                    LanguageCode.VI to "màu trắng",
+                    LanguageCode.EN to "white mouse",
+                ),
+                completedPrefetches,
+            )
+            assertEquals(
+                listOf(
+                    LanguageCode.VI to "Đây là",
+                    LanguageCode.EN to "a mouse",
+                    LanguageCode.VI to "màu trắng",
+                    LanguageCode.EN to "white mouse",
+                ),
+                spokenCalls,
+            )
+        }
+
+    @Test
+    fun `TtsOrchestrator strips punctuation before speech synthesis and skips punctuation-only segments`() =
+        runTest(StandardTestDispatcher()) {
+            assertEquals("", TtsOrchestrator.sanitizeTextForSpeech("..."))
+            assertEquals("", TtsOrchestrator.sanitizeTextForSpeech(" ! ? , : ; "))
+            assertEquals(
+                "Đây là chuột máy tính ví dụ",
+                TtsOrchestrator.sanitizeTextForSpeech("Đây là **chuột máy tính**! (ví dụ:)"),
+            )
+            assertEquals(
+                "It's a high-speed 1.5 mouse",
+                TtsOrchestrator.sanitizeTextForSpeech("It's a high-speed 1.5 \"mouse\"!"),
+            )
+            assertEquals("お茶", TtsOrchestrator.sanitizeTextForSpeech("「お茶。」"))
+
+            val spoken = mutableListOf<Pair<LanguageCode, String>>()
+            val prefetched = mutableListOf<Pair<LanguageCode, String>>()
+            val port =
+                object : TextToSpeechPort {
+                    override fun hasVoiceFor(language: LanguageCode): Boolean = true
+
+                    override suspend fun speak(
+                        text: String,
+                        language: LanguageCode,
+                        speechRate: Float,
+                        voiceId: String?,
+                    ) {
+                        spoken += language to text
+                        delay(1)
+                    }
+
+                    override suspend fun prefetch(
+                        text: String,
+                        language: LanguageCode,
+                        speechRate: Float,
+                        voiceId: String?,
+                    ) {
+                        prefetched += language to text
+                    }
+
+                    override fun stop() = Unit
+                }
+
+            val orchestrator = TtsOrchestrator(port = port)
+            orchestrator.replayResponse(
+                Response(
+                    responseId = "resp-punct",
+                    askId = "ask-punct",
+                    nativeLanguage = LanguageCode.VI,
+                    targetLanguage = TargetLanguage.EN,
+                    processingMode = ProcessingMode.OFFLINE,
+                    confidence = 0.96,
+                    isLowConfidence = false,
+                    modelVersion = "test-v1",
+                    segments =
+                        listOf(
+                            ResponseSegment(0, LanguageCode.VI, "Đây là **chuột**:"),
+                            ResponseSegment(1, LanguageCode.EN, "\"a mouse\"!"),
+                            ResponseSegment(2, LanguageCode.VI, "."),
+                            ResponseSegment(3, LanguageCode.EN, "It's ready."),
+                        ),
+                ),
+            )
+            orchestrator.speakText("...!", LanguageCode.EN)
+            orchestrator.speakText("e.g.,", LanguageCode.EN)
+
+            assertEquals(
+                listOf(
+                    LanguageCode.VI to "Đây là chuột",
+                    LanguageCode.EN to "a mouse",
+                    LanguageCode.EN to "It's ready",
+                    LanguageCode.EN to "e g",
+                ),
+                spoken,
+            )
+            assertEquals(
+                listOf(
+                    LanguageCode.EN to "a mouse",
+                    LanguageCode.EN to "It's ready",
+                ),
+                prefetched,
+            )
+        }
+
+    @Test
+    fun `CompositeNeuralTextToSpeechPort without fallbackPort never falls back to system TTS`() =
+        runTest(StandardTestDispatcher()) {
+            var neuralSpeakCalls = 0
+            val diagnostics = mutableListOf<String>()
+            val runner =
+                object : NeuralTtsRunner {
+                    override suspend fun speak(
+                        pack: ResolvedSpeechPack,
+                        text: String,
+                        language: LanguageCode,
+                        speechRate: Float,
+                        voiceId: String?,
+                    ) {
+                        neuralSpeakCalls += 1
+                        error("Simulated ONNX failure")
+                    }
+
+                    override fun stop() = Unit
+
+                    override fun evictSessions() = Unit
+                }
+            val gate = SpeechMemoryGate(isLowRamConstrained = { false })
+            val port =
+                CompositeNeuralTextToSpeechPort(
+                    neuralRunner = runner,
+                    fallbackPort = null,
+                    directoryLookup = { packId ->
+                        if (packId == ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID) "/tmp/fake-supertonic" else null
+                    },
+                    speechMemoryGate = gate,
+                    onFallbackDiagnostic = { msg -> diagnostics += msg },
+                )
+
+            assertTrue(port.hasVoiceFor(LanguageCode.EN))
+            assertFalse(port.hasVoiceFor(LanguageCode.ZH))
+
+            port.speak("hello", LanguageCode.EN, 1.0f, null)
+            assertEquals(1, neuralSpeakCalls)
+            assertNull(port.lastTtsEngineUsed.value)
+            assertTrue(diagnostics.single().contains("Simulated ONNX failure"))
+
+            // ZH (uninstalled / unsupported) returns silently without setting ENGINE_SYSTEM_TTS
+            port.speak("你好", LanguageCode.ZH, 1.0f, null)
+            assertNull(port.lastTtsEngineUsed.value)
         }
 }

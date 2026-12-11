@@ -6,11 +6,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Looper
 import android.util.Log
+import android.util.Size
 import android.view.ViewGroup
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
@@ -113,10 +116,20 @@ class AndroidCameraController(
             Preview.Builder().build().also { preview ->
                 preview.surfaceProvider = previewView.surfaceProvider
             }
+        val captureResolutionSelector =
+            ResolutionSelector
+                .Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(CAPTURE_TARGET_WIDTH, CAPTURE_TARGET_HEIGHT),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    ),
+                ).build()
         val captureUseCase =
             ImageCapture
                 .Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setResolutionSelector(captureResolutionSelector)
                 .build()
 
         provider.unbindAll()
@@ -378,6 +391,8 @@ class AndroidCameraController(
         private const val CAMERA_CAPTURE_PREFIX = "capture-"
         private const val MAX_CAMERA_CAPTURE_FILES = 8
         private const val CAMERA_CAPTURE_TTL_MS = 60L * 60L * 1000L
+        private const val CAPTURE_TARGET_WIDTH = 1280
+        private const val CAPTURE_TARGET_HEIGHT = 960
     }
 }
 

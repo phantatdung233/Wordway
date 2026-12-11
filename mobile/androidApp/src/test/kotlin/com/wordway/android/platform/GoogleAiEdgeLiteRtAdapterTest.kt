@@ -516,4 +516,192 @@ class GoogleAiEdgeLiteRtAdapterTest {
                 )
             }
         }
+
+    @Test
+    fun deviceProfileResolverCalibratesLowEndMidRangeAndFlagshipTiers() {
+        val lowRam = LiteRtDeviceProfileResolver.resolve(totalRamMb = 4096, availableCores = 4)
+        assertEquals(LiteRtDeviceTier.LOW_END, lowRam.tier)
+        assertEquals(768, lowRam.maxNumTokens)
+        assertEquals(336, lowRam.visionMaxLongEdgePx)
+        assertFalse(lowRam.preloadAudioBackend)
+        assertTrue(lowRam.lowOverheadThinkingUi)
+
+        val constrainedCores = LiteRtDeviceProfileResolver.resolve(totalRamMb = 8192, availableCores = 4)
+        assertEquals(LiteRtDeviceTier.LOW_END, constrainedCores.tier)
+
+        val midRange = LiteRtDeviceProfileResolver.resolve(totalRamMb = 8192, availableCores = 8)
+        assertEquals(LiteRtDeviceTier.MID_RANGE, midRange.tier)
+        assertEquals(1024, midRange.maxNumTokens)
+        assertEquals(384, midRange.visionMaxLongEdgePx)
+        assertTrue(midRange.preloadAudioBackend)
+        assertTrue(midRange.lowOverheadThinkingUi)
+
+        val flagship = LiteRtDeviceProfileResolver.resolve(totalRamMb = 12288, availableCores = 8)
+        assertEquals(LiteRtDeviceTier.FLAGSHIP, flagship.tier)
+        assertEquals(1280, flagship.maxNumTokens)
+        assertEquals(448, flagship.visionMaxLongEdgePx)
+        assertTrue(flagship.preloadAudioBackend)
+        assertFalse(flagship.lowOverheadThinkingUi)
+    }
+
+    @Test
+    fun requestEarlyStopReturnsStreamedPrefixWithoutEvictingEngineSlot() =
+        withTempModelFile { modelFile ->
+            runBlocking<Unit> {
+                val initCount = AtomicInteger(0)
+                val cancelCalled = CountDownLatch(1)
+                val turnIndex = AtomicInteger(0)
+                val adapter =
+                    GoogleAiEdgeLiteRtAdapter(
+                        closeDispatcher = Dispatchers.IO,
+                        engineInitializer = { _, _ ->
+                            initCount.incrementAndGet()
+                            object : LiteRtNativeEngine {
+                                override fun isInitialized(): Boolean = true
+
+                                override fun createConversation(): LiteRtNativeConversation =
+                                    object : LiteRtNativeConversation {
+                                        override fun sendMessageAsync(
+                                            prompt: String,
+                                            photoBytes: ByteArray?,
+                                            audioBytes: ByteArray?,
+                                            onChunk: (String) -> Unit,
+                                            onDone: () -> Unit,
+                                            onError: (Throwable) -> Unit,
+                                        ) {
+                                            if (turnIndex.incrementAndGet() == 1) {
+                                                onChunk(
+                                                    "OBJ: cup | cốc | /kʌp/\nCARD: noun | Đồ dùng | A1 | A cup | Cái cốc\n",
+                                                )
+                                                assertTrue(cancelCalled.await(5, TimeUnit.SECONDS))
+                                                onError(IllegalStateException("Native stop after CARD"))
+                                            } else {
+                                                onChunk("OK")
+                                                onDone()
+                                            }
+                                        }
+
+                                        override fun cancelProcess() {
+                                            cancelCalled.countDown()
+                                        }
+
+                                        override fun close() = Unit
+                                    }
+
+                                override fun close() = Unit
+                            }
+                        },
+                    )
+
+                val firstOutput =
+                    withTimeout(5_000L) {
+                        adapter.generateStreaming(
+                            modelPath = modelFile.absolutePath,
+                            prompt = "prompt-1",
+                            photoBytes = null,
+                            audioBytes = null,
+                            askId = "ask-early",
+                            onChunk = { chunk ->
+                                if (chunk.contains("CARD:")) {
+                                    adapter.requestEarlyStop("ask-early")
+                                }
+                            },
+                        )
+                    }
+                assertTrue(firstOutput.contains("CARD: noun"))
+                assertEquals(1, initCount.get())
+
+                // Engine slot must remain warm (NOT evicted) for the follow-up turn.
+                val secondOutput =
+                    adapter.generateStreaming(
+                        modelPath = modelFile.absolutePath,
+                        prompt = "prompt-2",
+                        photoBytes = null,
+                        audioBytes = null,
+                        askId = "ask-follow",
+                        onChunk = {},
+                    )
+                assertEquals("OK", secondOutput)
+                assertEquals(1, initCount.get())
+                adapter.close()
+            }
+        }
+
+    @Test
+    fun releaseIdleEngineFreesWhenIdleRefusesWhenBusyAndReinitializesOnNextPrewarm() =
+        withTempModelFile { modelFile ->
+            runBlocking<Unit> {
+                val initCount = AtomicInteger(0)
+                val closedCount = AtomicInteger(0)
+                val firstEngineClosed = CountDownLatch(1)
+                val busyEntered = CountDownLatch(1)
+                val releaseBusy = CountDownLatch(1)
+
+                val adapter =
+                    GoogleAiEdgeLiteRtAdapter(
+                        closeDispatcher = Dispatchers.IO,
+                        engineInitializer = { _, _ ->
+                            val idx = initCount.incrementAndGet()
+                            object : LiteRtNativeEngine {
+                                override fun isInitialized(): Boolean = true
+
+                                override fun createConversation(): LiteRtNativeConversation =
+                                    object : LiteRtNativeConversation {
+                                        override fun sendMessageAsync(
+                                            prompt: String,
+                                            photoBytes: ByteArray?,
+                                            audioBytes: ByteArray?,
+                                            onChunk: (String) -> Unit,
+                                            onDone: () -> Unit,
+                                            onError: (Throwable) -> Unit,
+                                        ) {
+                                            busyEntered.countDown()
+                                            releaseBusy.await(5, TimeUnit.SECONDS)
+                                            onChunk("done")
+                                            onDone()
+                                        }
+
+                                        override fun cancelProcess() = Unit
+
+                                        override fun close() = Unit
+                                    }
+
+                                override fun close() {
+                                    closedCount.incrementAndGet()
+                                    if (idx == 1) {
+                                        firstEngineClosed.countDown()
+                                    }
+                                }
+                            }
+                        },
+                    )
+
+                assertFalse(adapter.releaseIdleEngine())
+                adapter.prewarm(modelFile.absolutePath)
+                assertEquals(OfflineAiWarmupState.READY, adapter.warmupState.value)
+
+                assertTrue(adapter.releaseIdleEngine())
+                assertTrue(firstEngineClosed.await(5, TimeUnit.SECONDS))
+                assertEquals(OfflineAiWarmupState.IDLE, adapter.warmupState.value)
+
+                val activeJob =
+                    async(Dispatchers.IO) {
+                        adapter.generateStreaming(
+                            modelPath = modelFile.absolutePath,
+                            prompt = "busy",
+                            photoBytes = null,
+                            audioBytes = null,
+                            askId = "ask-busy",
+                            onChunk = {},
+                        )
+                    }
+                assertTrue(busyEntered.await(5, TimeUnit.SECONDS))
+                assertFalse(adapter.releaseIdleEngine(), "Busy engine must NEVER be evicted mid-inference")
+
+                releaseBusy.countDown()
+                assertEquals("done", activeJob.await())
+                assertEquals(2, initCount.get())
+                adapter.close()
+            }
+        }
 }

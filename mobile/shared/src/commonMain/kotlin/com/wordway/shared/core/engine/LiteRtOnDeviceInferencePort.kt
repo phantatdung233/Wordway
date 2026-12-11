@@ -45,6 +45,7 @@ class LiteRtOnDeviceInferencePort(
     private val onRuntimeFallback: (Throwable) -> Unit = {},
     private val onBeforeNativeInference: () -> Unit = {},
     private val onAfterNativeInference: () -> Unit = {},
+    private val visionMaxLongEdgeOverridePx: Int? = null,
 ) : OnDeviceInferencePort,
     AutoCloseable {
     private val stateLock = SessionLock()
@@ -109,6 +110,7 @@ class LiteRtOnDeviceInferencePort(
                     )
                 val parserLock = SessionLock()
                 var streamedAnyChunk = false
+                var earlyStopRequested = false
 
                 val rawOutput =
                     try {
@@ -141,12 +143,21 @@ class LiteRtOnDeviceInferencePort(
                                         if (chunk.isEmpty() || isAskStopped(req.askId)) {
                                             return@generateStreaming
                                         }
-                                        val liveEvents =
+                                        val (liveEvents, triggerEarlyStop) =
                                             parserLock.withLock {
                                                 streamedAnyChunk = true
-                                                parser.pushChunk(chunk)
+                                                val emitted = parser.pushChunk(chunk)
+                                                val shouldStop =
+                                                    !earlyStopRequested && parser.isPrimaryPayloadComplete
+                                                if (shouldStop) {
+                                                    earlyStopRequested = true
+                                                }
+                                                emitted to shouldStop
                                             }
                                         liveEvents.forEach { ev -> trySend(ev) }
+                                        if (triggerEarlyStop) {
+                                            runCatching { nativeRuntime.requestEarlyStop(req.askId) }
+                                        }
                                     },
                                 )
                             }
@@ -160,11 +171,17 @@ class LiteRtOnDeviceInferencePort(
                             childJob.complete()
                         }
                     } catch (cancelled: CancellationException) {
-                        if (isAskStopped(req.askId) && currentCoroutineContext().isActive) {
-                            send(EngineAskEvent.Failed(req.askId, req.idempotencyKey, EngineFailure.Cancelled()))
-                            return@channelFlow
+                        val wasEarlyStopped =
+                            parserLock.withLock { earlyStopRequested } && !isAskStopped(req.askId)
+                        if (wasEarlyStopped && currentCoroutineContext().isActive) {
+                            ""
+                        } else {
+                            if (isAskStopped(req.askId) && currentCoroutineContext().isActive) {
+                                send(EngineAskEvent.Failed(req.askId, req.idempotencyKey, EngineFailure.Cancelled()))
+                                return@channelFlow
+                            }
+                            throw cancelled
                         }
-                        throw cancelled
                     } catch (err: Throwable) {
                         if (isAskStopped(req.askId) && currentCoroutineContext().isActive) {
                             send(EngineAskEvent.Failed(req.askId, req.idempotencyKey, EngineFailure.Cancelled()))
@@ -349,11 +366,13 @@ class LiteRtOnDeviceInferencePort(
                 .getOrNull()
                 ?.takeIf { it.isNotEmpty() }
                 ?: return null
+        val baseLongEdgePx =
+            visionMaxLongEdgeOverridePx?.takeIf { it > 0 } ?: STANDARD_VISION_MAX_LONG_EDGE_PX
         val maxLongEdgePx =
             if (input.request.batterySaver) {
-                BATTERY_SAVER_VISION_MAX_LONG_EDGE_PX
+                minOf(BATTERY_SAVER_VISION_MAX_LONG_EDGE_PX, baseLongEdgePx)
             } else {
-                STANDARD_VISION_MAX_LONG_EDGE_PX
+                baseLongEdgePx
             }
         val normalized =
             runCatching {

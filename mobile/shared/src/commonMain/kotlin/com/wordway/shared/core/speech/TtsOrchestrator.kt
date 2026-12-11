@@ -171,7 +171,7 @@ class TtsOrchestrator(
     }
 
     suspend fun speakSegment(segment: ResponseSegmentContract) {
-        val text = segment.text.trim()
+        val text = sanitizeTextForSpeech(segment.text)
         if (text.isEmpty()) return
         val key = utteranceKey(text = text, language = segment.lang)
         val generation =
@@ -192,7 +192,13 @@ class TtsOrchestrator(
     }
 
     suspend fun replayResponse(response: ResponseContract) {
-        val segments = response.segments.sortedBy { it.seq }.filter { it.text.isNotBlank() }
+        val segments =
+            response.segments
+                .sortedBy { it.seq }
+                .mapNotNull { seg ->
+                    val sanitized = sanitizeTextForSpeech(seg.text)
+                    if (sanitized.isEmpty()) null else seg.copy(text = sanitized)
+                }
         if (segments.isEmpty()) return
         val key = "response|${response.responseId}"
         val first = segments.first()
@@ -205,22 +211,21 @@ class TtsOrchestrator(
             )
         runSingleFlight(generation) {
             coroutineScope {
-                var prefetchJob: Job? = null
-                try {
-                    for (idx in segments.indices) {
-                        if (!isGenerationCurrent(generation)) break
-                        val segment = segments[idx]
-                        val nextSegment = segments.getOrNull(idx + 1)
-                        prefetchJob?.cancel()
-                        prefetchJob =
-                            if (nextSegment != null &&
-                                nextSegment.text.isNotBlank() &&
-                                isGenerationCurrent(generation)
-                            ) {
-                                launchPrefetchForSegment(generation, nextSegment)
-                            } else {
-                                null
+                val upcomingSegments = segments.drop(1)
+                val prefetchJob =
+                    if (upcomingSegments.isNotEmpty()) {
+                        launch {
+                            for (upcoming in upcomingSegments) {
+                                if (!isGenerationCurrent(generation)) break
+                                prefetchSegmentForGeneration(generation, upcoming)
                             }
+                        }
+                    } else {
+                        null
+                    }
+                try {
+                    for (segment in segments) {
+                        if (!isGenerationCurrent(generation)) break
                         speakSegmentForGeneration(
                             generation = generation,
                             segment = segment,
@@ -240,7 +245,8 @@ class TtsOrchestrator(
         language: LanguageCode,
     ) {
         val cleaned = text.trim()
-        if (cleaned.isEmpty()) return
+        val speechText = sanitizeTextForSpeech(cleaned)
+        if (speechText.isEmpty()) return
         val key = utteranceKey(text = cleaned, language = language)
         val shouldCoalesce =
             lock.withLock {
@@ -263,7 +269,7 @@ class TtsOrchestrator(
                     ResponseSegmentContract(
                         seq = 0,
                         lang = language,
-                        text = cleaned,
+                        text = speechText,
                     ),
                 utteranceKey = key,
                 clearOnFinish = false,
@@ -315,6 +321,7 @@ class TtsOrchestrator(
     ): Flow<AskStreamEvent> =
         flow {
             val channel = Channel<ResponseSegmentContract>(capacity = STREAM_CHANNEL_CAPACITY)
+            val prefetchChannel = Channel<ResponseSegmentContract>(capacity = STREAM_CHANNEL_CAPACITY)
             val streamGeneration =
                 claimPlaybackGeneration(
                     utteranceKey = null,
@@ -324,31 +331,17 @@ class TtsOrchestrator(
                 )
             val createdJob =
                 playbackScope.launch(start = CoroutineStart.LAZY) {
-                    var prefetchJob: Job? = null
-                    try {
-                        val buffered = ArrayDeque<ResponseSegmentContract>()
-                        while (isGenerationCurrent(streamGeneration)) {
-                            val segment =
-                                if (buffered.isNotEmpty()) {
-                                    buffered.removeFirst()
-                                } else {
-                                    channel.receiveCatching().getOrNull() ?: break
-                                }
-                            if (!isGenerationCurrent(streamGeneration)) break
-                            if (buffered.isEmpty()) {
-                                channel.tryReceive().getOrNull()?.let { buffered.addLast(it) }
+                    val prefetchJob =
+                        launch {
+                            for (upcoming in prefetchChannel) {
+                                if (!isGenerationCurrent(streamGeneration)) break
+                                prefetchSegmentForGeneration(streamGeneration, upcoming)
                             }
-                            val upcoming = buffered.firstOrNull()
-                            prefetchJob?.cancel()
-                            prefetchJob =
-                                if (upcoming != null &&
-                                    upcoming.text.isNotBlank() &&
-                                    isGenerationCurrent(streamGeneration)
-                                ) {
-                                    launchPrefetchForSegment(streamGeneration, upcoming)
-                                } else {
-                                    null
-                                }
+                        }
+                    try {
+                        while (isGenerationCurrent(streamGeneration)) {
+                            val segment = channel.receiveCatching().getOrNull() ?: break
+                            if (!isGenerationCurrent(streamGeneration)) break
                             speakSegmentForGeneration(
                                 generation = streamGeneration,
                                 segment = segment,
@@ -357,7 +350,8 @@ class TtsOrchestrator(
                             )
                         }
                     } finally {
-                        prefetchJob?.cancel()
+                        prefetchChannel.close()
+                        prefetchJob.cancel()
                         lock.withLock {
                             if (activeSegmentChannel === channel) {
                                 activeSegmentChannel = null
@@ -387,19 +381,30 @@ class TtsOrchestrator(
                 createdJob.start()
             } else {
                 channel.close()
+                prefetchChannel.close()
                 createdJob.cancel()
             }
+            var emittedSegmentCount = 0
             try {
                 events.collect { event ->
                     if (event is AskStreamEvent.Segment &&
                         lock.withLock { _preferences.value.autoPlay && playbackGeneration == streamGeneration }
                     ) {
-                        channel.trySend(event.segment)
+                        val sanitizedText = sanitizeTextForSpeech(event.segment.text)
+                        if (sanitizedText.isNotEmpty()) {
+                            val speechSegment = event.segment.copy(text = sanitizedText)
+                            if (emittedSegmentCount > 0) {
+                                prefetchChannel.trySend(speechSegment)
+                            }
+                            emittedSegmentCount += 1
+                            channel.trySend(speechSegment)
+                        }
                     }
                     emit(event)
                 }
             } finally {
                 channel.close()
+                prefetchChannel.close()
             }
         }
 
@@ -562,7 +567,7 @@ class TtsOrchestrator(
         utteranceKey: String,
         clearOnFinish: Boolean,
     ) {
-        val text = segment.text.trim()
+        val text = sanitizeTextForSpeech(segment.text)
         if (text.isEmpty() || !isGenerationCurrent(generation)) return
 
         val hasVoice = port.hasVoiceFor(segment.lang)
@@ -626,12 +631,12 @@ class TtsOrchestrator(
         }
     }
 
-    private fun CoroutineScope.launchPrefetchForSegment(
+    private suspend fun prefetchSegmentForGeneration(
         generation: Long,
         segment: ResponseSegmentContract,
-    ): Job? {
-        val text = segment.text.trim()
-        if (text.isEmpty() || !isGenerationCurrent(generation)) return null
+    ) {
+        val text = sanitizeTextForSpeech(segment.text)
+        if (text.isEmpty() || !isGenerationCurrent(generation)) return
         val (rate, voiceId) =
             lock.withLock {
                 if (playbackGeneration != generation) {
@@ -639,21 +644,19 @@ class TtsOrchestrator(
                 } else {
                     TtsPreferences.DEFAULT_SPEECH_RATE to _preferences.value.preferredVoices[segment.lang]
                 }
-            } ?: return null
-        return launch {
-            try {
-                if (!isGenerationCurrent(generation)) return@launch
-                port.prefetch(
-                    text = text,
-                    language = segment.lang,
-                    speechRate = rate,
-                    voiceId = voiceId,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // Best-effort prefetch; playback handles fallback cleanly on speak().
-            }
+            } ?: return
+        try {
+            if (!isGenerationCurrent(generation)) return
+            port.prefetch(
+                text = text,
+                language = segment.lang,
+                speechRate = rate,
+                voiceId = voiceId,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // Best-effort prefetch; playback handles fallback cleanly on speak().
         }
     }
 
@@ -714,6 +717,69 @@ class TtsOrchestrator(
             text: String,
             language: LanguageCode,
         ): String = "${language.isoCode}|${text.trim()}"
+
+        /**
+         * Strips punctuation, markdown markers, brackets, quotes, and standalone symbols before
+         * passing text to TTS synthesis so engines never vocalize punctuation tokens or fail on
+         * punctuation-only segments while preserving apostrophes (`it's`), word-joining hyphens
+         * (`e-book`), and decimal points (`1.5`).
+         */
+        internal fun sanitizeTextForSpeech(rawText: String): String {
+            val trimmed = rawText.trim()
+            if (trimmed.isEmpty() || trimmed.none { it.isLetterOrDigit() }) {
+                return ""
+            }
+            val out = StringBuilder(trimmed.length)
+            var lastWasSpace = true
+            var hasContentChar = false
+
+            fun appendSpace() {
+                if (!lastWasSpace) {
+                    out.append(' ')
+                    lastWasSpace = true
+                }
+            }
+
+            for (i in trimmed.indices) {
+                val ch = trimmed[i]
+                val prev = trimmed.getOrNull(i - 1)
+                val next = trimmed.getOrNull(i + 1)
+                when {
+                    ch.isLetterOrDigit() -> {
+                        out.append(ch)
+                        lastWasSpace = false
+                        hasContentChar = true
+                    }
+                    ch.category == CharCategory.NON_SPACING_MARK ||
+                        ch.category == CharCategory.COMBINING_SPACING_MARK -> {
+                        if (!lastWasSpace) {
+                            out.append(ch)
+                        }
+                    }
+                    (ch == '\'' || ch == '\u2019') &&
+                        prev?.isLetter() == true &&
+                        next?.isLetter() == true -> {
+                        out.append('\'')
+                        lastWasSpace = false
+                    }
+                    ch == '-' &&
+                        prev?.isLetterOrDigit() == true &&
+                        next?.isLetterOrDigit() == true -> {
+                        out.append('-')
+                        lastWasSpace = false
+                    }
+                    ch == '.' &&
+                        prev?.isDigit() == true &&
+                        next?.isDigit() == true -> {
+                        out.append('.')
+                        lastWasSpace = false
+                    }
+                    else -> appendSpace()
+                }
+            }
+            if (!hasContentChar) return ""
+            return out.toString().trim()
+        }
 
         private val CJK_PUNCTUATION =
             setOf(

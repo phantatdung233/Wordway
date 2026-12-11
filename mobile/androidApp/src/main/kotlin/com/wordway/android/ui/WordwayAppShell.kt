@@ -142,6 +142,7 @@ fun WordwayAppShell(
     externalNoticeMessage: String? = null,
     onDismissExternalNotice: () -> Unit = {},
     offlineAiWarmupState: OfflineAiWarmupState = OfflineAiWarmupState.IDLE,
+    lowOverheadThinkingUi: Boolean = false,
     onPrewarmTtsTerm: suspend (text: String, language: LanguageCode) -> Unit = { _, _ -> },
 ) {
     val cardsState by core.cards.state.collectAsState()
@@ -480,6 +481,7 @@ fun WordwayAppShell(
                                             onShowError = { msg -> toastController.show(msg, WordwayToastKind.ERROR) },
                                             onHideBottomBarChanged = { isCameraBottomBarHidden = it },
                                             offlineAiWarmupState = offlineAiWarmupState,
+                                            lowOverheadThinkingUi = lowOverheadThinkingUi,
                                             onPrewarmTtsTerm = onPrewarmTtsTerm,
                                         )
                                     WordwayNavTab.MOMENTS ->

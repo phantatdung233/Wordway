@@ -58,7 +58,7 @@ interface NeuralAsrRunner {
  */
 class CompositeNeuralTextToSpeechPort(
     private val neuralRunner: NeuralTtsRunner,
-    private val fallbackPort: TextToSpeechPort,
+    private val fallbackPort: TextToSpeechPort? = null,
     private val directoryLookup: (packId: String) -> String?,
     private val speechMemoryGate: SpeechMemoryGate,
     private val preferredPackIdProvider: () -> String? = { null },
@@ -78,7 +78,7 @@ class CompositeNeuralTextToSpeechPort(
 
     override fun hasVoiceFor(language: LanguageCode): Boolean {
         val resolved = resolveIfAllowed(language)
-        return resolved != null || fallbackPort.hasVoiceFor(language)
+        return resolved != null || (fallbackPort?.hasVoiceFor(language) == true)
     }
 
     override suspend fun speak(
@@ -87,9 +87,9 @@ class CompositeNeuralTextToSpeechPort(
         speechRate: Float,
         voiceId: String?,
     ) {
+        var failureDiagnostic: String? = null
         if (speechMemoryGate.tryAcquireSpeechExecution()) {
             var spokenByNeural = false
-            var failureDiagnostic: String? = null
             try {
                 val resolved =
                     OnnxSpeechPackRouter.resolveTtsPack(
@@ -120,12 +120,22 @@ class CompositeNeuralTextToSpeechPort(
                 speechMemoryGate.releaseSpeechExecution()
             }
             if (spokenByNeural) return
-            recordFallback(failureDiagnostic)
         } else {
-            recordFallback(LOW_RAM_TTS_FALLBACK_REASON_VI)
+            failureDiagnostic =
+                if (fallbackPort != null) {
+                    LOW_RAM_TTS_FALLBACK_REASON_VI
+                } else {
+                    LOW_RAM_TTS_BLOCKED_REASON_VI
+                }
         }
+        val fallback = fallbackPort
+        if (fallback == null) {
+            recordFallback(failureDiagnostic)
+            return
+        }
+        recordFallback(failureDiagnostic)
         _lastTtsEngineUsed.value = ENGINE_SYSTEM_TTS
-        fallbackPort.speak(
+        fallback.speak(
             text = text,
             language = language,
             speechRate = speechRate,
@@ -170,7 +180,7 @@ class CompositeNeuralTextToSpeechPort(
             }
             if (handled) return
         }
-        fallbackPort.prefetch(
+        fallbackPort?.prefetch(
             text = text,
             language = language,
             speechRate = speechRate,
@@ -180,7 +190,7 @@ class CompositeNeuralTextToSpeechPort(
 
     override fun stop() {
         runCatching { neuralRunner.stop() }
-        runCatching { fallbackPort.stop() }
+        fallbackPort?.let { port -> runCatching { port.stop() } }
     }
 
     private fun recordFallback(reason: String?) {
@@ -203,6 +213,8 @@ class CompositeNeuralTextToSpeechPort(
         const val ENGINE_SYSTEM_TTS = "system"
         const val LOW_RAM_TTS_FALLBACK_REASON_VI =
             "RAM đang ưu tiên AI trên máy — tạm dùng giọng hệ thống."
+        const val LOW_RAM_TTS_BLOCKED_REASON_VI =
+            "RAM đang ưu tiên AI trên máy — tạm dừng giọng đọc."
     }
 }
 

@@ -57,6 +57,7 @@ enum class WordwayIconGlyph {
     COPY,
     DOWNLOAD,
     PAUSE,
+    PLAY,
 }
 
 @Composable
@@ -553,6 +554,16 @@ fun WordwayIcon(
             WordwayIconGlyph.PAUSE -> {
                 drawLine(tint, Offset(w * 0.36f, h * 0.22f), Offset(w * 0.36f, h * 0.78f), sw * 1.25f, StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.64f, h * 0.22f), Offset(w * 0.64f, h * 0.78f), sw * 1.25f, StrokeCap.Round)
+            }
+            WordwayIconGlyph.PLAY -> {
+                val triangle =
+                    Path().apply {
+                        moveTo(w * 0.32f, h * 0.20f)
+                        lineTo(w * 0.80f, h * 0.50f)
+                        lineTo(w * 0.32f, h * 0.80f)
+                        close()
+                    }
+                drawPath(triangle, color = tint)
             }
         }
     }

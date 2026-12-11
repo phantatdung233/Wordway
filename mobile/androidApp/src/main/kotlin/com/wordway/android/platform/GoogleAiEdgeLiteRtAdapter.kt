@@ -11,6 +11,8 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
@@ -34,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -92,6 +95,75 @@ internal object LiteRtBackendPolicy {
             cachedBackendName == "CPU_VISION_ONLY" -> listOf("CPU_VISION_ONLY", "CPU_WITH_AUDIO")
             else -> listOf("GPU", "CPU_WITH_AUDIO", "CPU_VISION_ONLY")
         }
+}
+
+enum class LiteRtDeviceTier {
+    LOW_END,
+    MID_RANGE,
+    FLAGSHIP,
+}
+
+data class LiteRtDeviceProfile(
+    val tier: LiteRtDeviceTier,
+    val maxNumTokens: Int,
+    val maxOutputTokens: Int,
+    val visualTokenBudget: Int,
+    val visionMaxLongEdgePx: Int,
+    val preloadAudioBackend: Boolean,
+    val lowOverheadThinkingUi: Boolean,
+)
+
+object LiteRtDeviceProfileResolver {
+    private const val LOW_END_RAM_MAX_MB = 6144
+    private const val MID_RANGE_RAM_MAX_MB = 9216
+    private const val LOW_END_CORE_MAX = 4
+
+    val LOW_END =
+        LiteRtDeviceProfile(
+            tier = LiteRtDeviceTier.LOW_END,
+            maxNumTokens = 768,
+            maxOutputTokens = 200,
+            visualTokenBudget = 70,
+            visionMaxLongEdgePx = 336,
+            preloadAudioBackend = false,
+            lowOverheadThinkingUi = true,
+        )
+
+    val MID_RANGE =
+        LiteRtDeviceProfile(
+            tier = LiteRtDeviceTier.MID_RANGE,
+            maxNumTokens = 1024,
+            maxOutputTokens = 240,
+            visualTokenBudget = 140,
+            visionMaxLongEdgePx = 384,
+            preloadAudioBackend = true,
+            lowOverheadThinkingUi = true,
+        )
+
+    val FLAGSHIP =
+        LiteRtDeviceProfile(
+            tier = LiteRtDeviceTier.FLAGSHIP,
+            maxNumTokens = 1280,
+            maxOutputTokens = 280,
+            visualTokenBudget = 280,
+            visionMaxLongEdgePx = 448,
+            preloadAudioBackend = true,
+            lowOverheadThinkingUi = false,
+        )
+
+    val DEFAULT: LiteRtDeviceProfile = MID_RANGE
+
+    fun resolve(
+        totalRamMb: Int?,
+        availableCores: Int = Runtime.getRuntime().availableProcessors(),
+    ): LiteRtDeviceProfile {
+        val safeRam = totalRamMb ?: 0
+        return when {
+            safeRam <= LOW_END_RAM_MAX_MB || availableCores <= LOW_END_CORE_MAX -> LOW_END
+            safeRam <= MID_RANGE_RAM_MAX_MB -> MID_RANGE
+            else -> FLAGSHIP
+        }
+    }
 }
 
 enum class OfflineAiWarmupState {
@@ -197,22 +269,54 @@ private class RealLiteRtNativeEngine(
     private val topK: Int,
     private val topP: Double,
     private val temperature: Double,
+    private val maxOutputTokens: Int,
 ) : LiteRtNativeEngine {
+    @Volatile
+    private var speculativeUnsupported: Boolean = false
+
     override fun isInitialized(): Boolean = delegate.isInitialized()
 
-    override fun createConversation(): LiteRtNativeConversation =
-        RealLiteRtNativeConversation(
-            delegate.createConversation(
-                ConversationConfig(
-                    samplerConfig =
-                        SamplerConfig(
-                            topK = topK,
-                            topP = topP,
-                            temperature = temperature,
+    override fun createConversation(): LiteRtNativeConversation {
+        val sampler =
+            SamplerConfig(
+                topK = topK,
+                topP = topP,
+                temperature = temperature,
+            )
+        val thinking = ThinkingConfig(enableThinking = false)
+        val conversation =
+            if (!speculativeUnsupported) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    delegate.createConversation(
+                        ConversationConfig(
+                            samplerConfig = sampler,
+                            maxOutputToken = maxOutputTokens,
+                            thinkingConfig = thinking,
+                            enableSpeculativeDecoding = true,
                         ),
-                ),
-            ),
-        )
+                    )
+                }.getOrElse {
+                    speculativeUnsupported = true
+                    delegate.createConversation(
+                        ConversationConfig(
+                            samplerConfig = sampler,
+                            maxOutputToken = maxOutputTokens,
+                            thinkingConfig = thinking,
+                        ),
+                    )
+                }
+            } else {
+                delegate.createConversation(
+                    ConversationConfig(
+                        samplerConfig = sampler,
+                        maxOutputToken = maxOutputTokens,
+                        thinkingConfig = thinking,
+                    ),
+                )
+            }
+        return RealLiteRtNativeConversation(conversation)
+    }
 
     override fun close() = delegate.close()
 }
@@ -250,7 +354,9 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
     private val topK: Int = DEFAULT_TOP_K,
     private val topP: Double = DEFAULT_TOP_P,
     private val temperature: Double = DEFAULT_TEMPERATURE,
-    private val maxNumTokens: Int = DEFAULT_MAX_NUM_TOKENS,
+    private val deviceProfile: LiteRtDeviceProfile = LiteRtDeviceProfileResolver.DEFAULT,
+    private val maxNumTokens: Int = deviceProfile.maxNumTokens,
+    private val maxOutputTokens: Int = deviceProfile.maxOutputTokens,
     private val closeDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val diagnosticLogger: (String, Throwable?) -> Unit = DEFAULT_DIAGNOSTIC_LOGGER,
     private val engineInitializer: ((modelPath: String, cacheDir: String?) -> LiteRtNativeEngine)? = null,
@@ -262,7 +368,9 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         topK: Int = DEFAULT_TOP_K,
         topP: Double = DEFAULT_TOP_P,
         temperature: Double = DEFAULT_TEMPERATURE,
-        maxNumTokens: Int = DEFAULT_MAX_NUM_TOKENS,
+        deviceProfile: LiteRtDeviceProfile = LiteRtDeviceProfileResolver.DEFAULT,
+        maxNumTokens: Int = deviceProfile.maxNumTokens,
+        maxOutputTokens: Int = deviceProfile.maxOutputTokens,
         diagnosticLogger: (String, Throwable?) -> Unit = DEFAULT_DIAGNOSTIC_LOGGER,
         backendPreferenceLoad: () -> String? = { null },
         backendPreferenceSave: (String?) -> Unit = {},
@@ -271,7 +379,9 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         topK = topK,
         topP = topP,
         temperature = temperature,
+        deviceProfile = deviceProfile,
         maxNumTokens = maxNumTokens,
+        maxOutputTokens = maxOutputTokens,
         closeDispatcher = Dispatchers.IO,
         diagnosticLogger = diagnosticLogger,
         engineInitializer = null,
@@ -292,6 +402,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
     private var currentSlot: EngineSlot? = null
     private val activeConversations = mutableMapOf<String, LiteRtNativeConversation>()
     private val cancelledAskIds = LinkedHashSet<String>()
+    private val earlyStoppedAskIds = LinkedHashSet<String>()
     private val closeScope = CoroutineScope(SupervisorJob() + closeDispatcher)
     private val _warmupState = MutableStateFlow(OfflineAiWarmupState.IDLE)
     val warmupState: StateFlow<OfflineAiWarmupState> = _warmupState.asStateFlow()
@@ -309,11 +420,14 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
 
     internal fun isCloseScopeActive(): Boolean = closeScope.isActive
 
-    private fun markAskCancelledLocked(askId: String) {
-        cancelledAskIds.remove(askId)
-        cancelledAskIds.add(askId)
-        while (cancelledAskIds.size > MAX_CANCELLED_ASK_IDS) {
-            val iterator = cancelledAskIds.iterator()
+    private fun markBoundedAskIdLocked(
+        set: LinkedHashSet<String>,
+        askId: String,
+    ) {
+        set.remove(askId)
+        set.add(askId)
+        while (set.size > MAX_CANCELLED_ASK_IDS) {
+            val iterator = set.iterator()
             if (iterator.hasNext()) {
                 iterator.next()
                 iterator.remove()
@@ -323,9 +437,16 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         }
     }
 
+    private fun markAskCancelledLocked(askId: String) = markBoundedAskIdLocked(cancelledAskIds, askId)
+
     private fun isAskCancelled(askId: String): Boolean = synchronized(stateLock) { askId in cancelledAskIds }
 
+    private fun isAskEarlyStopped(askId: String): Boolean = synchronized(stateLock) { askId in earlyStoppedAskIds }
+
     private fun consumeCancelledAsk(askId: String): Boolean = synchronized(stateLock) { cancelledAskIds.remove(askId) }
+
+    private fun consumeEarlyStoppedAsk(askId: String): Boolean =
+        synchronized(stateLock) { earlyStoppedAskIds.remove(askId) }
 
     private fun claimCloseScopeForCancelLocked(): Boolean {
         if (!scopeCancelled && closed && !initializing && activeLeaseCount == 0 && pendingCloseTasks == 0) {
@@ -379,14 +500,30 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         onChunk: (String) -> Unit,
     ): String =
         withConversation(modelPath = modelPath, askId = askId) { conversation ->
-            collectConversationResponse(
-                conversation = conversation,
-                prompt = prompt,
-                photoBytes = photoBytes,
-                audioBytes = audioBytes,
-                askId = askId,
-                onChunk = onChunk,
-            )
+            val wallStartMs = System.currentTimeMillis()
+            val output =
+                collectConversationResponse(
+                    conversation = conversation,
+                    prompt = prompt,
+                    photoBytes = photoBytes,
+                    audioBytes = audioBytes,
+                    askId = askId,
+                    onChunk = onChunk,
+                )
+            val snap = conversation.benchmarkSnapshot()
+            if (snap != null) {
+                val wallMs = (System.currentTimeMillis() - wallStartMs).coerceAtLeast(1L)
+                val ttftMs = (snap.ttftSec * 1000.0).toLong().coerceAtLeast(0L)
+                val prefillStr = String.format(Locale.US, "%.1f", snap.prefillTokensPerSec)
+                val decodeStr = String.format(Locale.US, "%.1f", snap.decodeTokensPerSec)
+                diagnosticLogger(
+                    "LiteRT ask[$askId] tier=${deviceProfile.tier} backend=$preferredBackend " +
+                        "wall=${wallMs}ms ttft=${ttftMs}ms prefill=${prefillStr}t/s " +
+                        "decode=${decodeStr}t/s earlyStop=${isAskEarlyStopped(askId)} rss=${readProcessRssMb()}MB",
+                    null,
+                )
+            }
+            output
         }
 
     override suspend fun runBenchmark(
@@ -446,6 +583,55 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                 runCatching { target.cancelProcess() }
             }
         }
+    }
+
+    override fun requestEarlyStop(askId: String) {
+        var conversation: LiteRtNativeConversation? = null
+        var reservedTask = false
+        synchronized(stateLock) {
+            if (askId in cancelledAskIds) return
+            markBoundedAskIdLocked(earlyStoppedAskIds, askId)
+            val active = activeConversations[askId]
+            if (active != null && reserveCloseTaskLocked()) {
+                conversation = active
+                reservedTask = true
+            }
+        }
+        val target = conversation
+        if (target != null && reservedTask) {
+            dispatchReservedCloseTask {
+                runCatching { target.cancelProcess() }
+            }
+        }
+    }
+
+    /**
+     * Releases the cached native [LiteRtEngine] when idle under OS memory pressure without closing
+     * this adapter, so subsequent Asks or foreground re-entry can re-initialize cleanly.
+     */
+    fun releaseIdleEngine(): Boolean {
+        val engineToClose: LiteRtNativeEngine
+        val reservedTask: Boolean
+        synchronized(stateLock) {
+            val slot = currentSlot
+            if (closed || pendingClose || initializing || slot == null || slot.inFlightCount > 0) {
+                return false
+            }
+            currentSlot = null
+            slot.pendingClose = true
+            _warmupState.value = OfflineAiWarmupState.IDLE
+            engineToClose = slot.engine
+            reservedTask = reserveCloseTaskLocked()
+        }
+        if (reservedTask) {
+            dispatchReservedCloseTask {
+                runCatching { engineToClose.close() }
+            }
+        } else {
+            runCatching { engineToClose.close() }
+        }
+        diagnosticLogger("Released idle LiteRT engine under memory pressure.", null)
+        return true
     }
 
     override fun close() {
@@ -531,7 +717,10 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            shouldEvictOnError = synchronized(stateLock) { askId !in cancelledAskIds && !closed }
+            shouldEvictOnError =
+                synchronized(stateLock) {
+                    askId !in cancelledAskIds && askId !in earlyStoppedAskIds && !closed
+                }
             throw err
         } finally {
             if (conversation != null) {
@@ -543,6 +732,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                 runCatching { conversation.close() }
             }
             consumeCancelledAsk(askId)
+            consumeEarlyStoppedAsk(askId)
             if (shouldEvictOnError) {
                 evictEngineSlot(slot)
             }
@@ -781,6 +971,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
             topK = topK,
             topP = topP,
             temperature = temperature,
+            maxOutputTokens = maxOutputTokens,
         )
     }
 
@@ -822,7 +1013,12 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                                 modelPath = modelPath,
                                 backend = Backend.GPU(),
                                 visionBackend = Backend.GPU(),
-                                audioBackend = Backend.CPU(threadCount = cpuThreads),
+                                audioBackend =
+                                    if (deviceProfile.preloadAudioBackend) {
+                                        Backend.CPU(threadCount = cpuThreads)
+                                    } else {
+                                        null
+                                    },
                                 cacheDir = cacheDir,
                             )
                         BackendStrategy.CPU_WITH_AUDIO ->
@@ -861,6 +1057,16 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         throw lastError ?: IllegalStateException("No LiteRT backend could be initialized")
     }
 
+    @OptIn(ExperimentalApi::class)
+    private fun configureNativeEngineDefaults() {
+        if (nativeLogConfigured.compareAndSet(false, true)) {
+            runCatching { LiteRtEngine.setNativeMinLogSeverity(LogSeverity.ERROR) }
+        }
+        runCatching {
+            ExperimentalFlags.visualTokenBudget = deviceProfile.visualTokenBudget
+        }
+    }
+
     private fun createAndInitializeEngine(
         modelPath: String,
         backend: Backend,
@@ -868,6 +1074,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         audioBackend: Backend?,
         cacheDir: String?,
     ): LiteRtEngine {
+        configureNativeEngineDefaults()
         val config =
             EngineConfig(
                 modelPath = modelPath,
@@ -875,6 +1082,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                 visionBackend = visionBackend,
                 audioBackend = audioBackend,
                 maxNumTokens = maxNumTokens,
+                maxNumImages = 1,
                 cacheDir = cacheDir,
             )
         val engine = LiteRtEngine(config)
@@ -921,7 +1129,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                         synchronized(buffer) {
                             buffer.append(chunk)
                         }
-                        if (!finished.get() && !isAskCancelled(askId)) {
+                        if (!finished.get() && !isAskCancelled(askId) && !isAskEarlyStopped(askId)) {
                             runCatching { onChunk(chunk) }
                         }
                     },
@@ -933,7 +1141,12 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
                     },
                     onError = { throwable ->
                         if (finished.compareAndSet(false, true) && cont.isActive) {
-                            cont.resumeWithException(throwable)
+                            if (isAskEarlyStopped(askId) && !isAskCancelled(askId)) {
+                                val text = synchronized(buffer) { buffer.toString() }
+                                cont.resume(text)
+                            } else {
+                                cont.resumeWithException(throwable)
+                            }
                         }
                     },
                 )
@@ -957,6 +1170,7 @@ class GoogleAiEdgeLiteRtAdapter internal constructor(
         const val DEFAULT_TEMPERATURE = 0.3
         const val DEFAULT_MAX_NUM_TOKENS = 1280
         internal const val MAX_CANCELLED_ASK_IDS = 128
+        private val nativeLogConfigured = AtomicBoolean(false)
 
         private fun readProcessRssMb(): Int {
             val procRssKb =

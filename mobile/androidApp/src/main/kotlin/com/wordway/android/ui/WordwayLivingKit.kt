@@ -1001,7 +1001,20 @@ private fun sampleThinkingSphereColor(fraction: Float): Color {
 }
 
 internal const val DEFAULT_THINKING_SPHERE_DOT_COUNT = 144
+internal const val LOW_OVERHEAD_THINKING_SPHERE_DOT_COUNT = 96
 internal const val DEFAULT_SPHERE_FOCAL_LENGTH = 2.85f
+private const val THINKING_SPHERE_LUT_SIZE = 32
+private const val LOW_OVERHEAD_ANGLE_QUANTUM_RAD = 0.10472f
+
+private fun quantizeSphereAngle(
+    rad: Float,
+    lowOverheadMode: Boolean,
+): Float =
+    if (lowOverheadMode) {
+        (rad / LOW_OVERHEAD_ANGLE_QUANTUM_RAD).toInt() * LOW_OVERHEAD_ANGLE_QUANTUM_RAD
+    } else {
+        rad
+    }
 
 internal data class UnitSpherePoint(
     val x: Float,
@@ -1228,9 +1241,17 @@ private fun rememberSystemReduceMotion(): Boolean {
 fun WordwayDottedSphereCanvas(
     reduceMotion: Boolean,
     modifier: Modifier = Modifier.size(276.dp),
+    lowOverheadMode: Boolean = false,
 ) {
-    val unitPoints = remember { generateFibonacciUnitSpherePoints(DEFAULT_THINKING_SPHERE_DOT_COUNT) }
+    val dotCount = if (lowOverheadMode) LOW_OVERHEAD_THINKING_SPHERE_DOT_COUNT else DEFAULT_THINKING_SPHERE_DOT_COUNT
+    val unitPoints = remember(dotCount) { generateFibonacciUnitSpherePoints(dotCount) }
     val projectionBuffer = remember(unitPoints.size) { SphereProjectionBuffer(unitPoints.size) }
+    val colorLut =
+        remember {
+            Array(THINKING_SPHERE_LUT_SIZE) { idx ->
+                sampleThinkingSphereColor(idx.toFloat() / THINKING_SPHERE_LUT_SIZE.toFloat())
+            }
+        }
 
     val yawState: State<Float>
     val wobbleState: State<Float>
@@ -1296,10 +1317,21 @@ fun WordwayDottedSphereCanvas(
                     )
 
                 onDrawBehind {
-                    val yawRad = yawState.value
-                    val pitchRad = if (reduceMotion) 0.22f else 0.24f * sin(wobbleState.value) + 0.16f
-                    val breathingScale = if (reduceMotion) 1f else 1.0f + 0.05f * sin(breathState.value)
-                    val wavePhaseRad = waveState.value
+                    val yawRad = quantizeSphereAngle(yawState.value, lowOverheadMode)
+                    val pitchRad =
+                        if (reduceMotion) {
+                            0.22f
+                        } else {
+                            quantizeSphereAngle(0.24f * sin(wobbleState.value) + 0.16f, lowOverheadMode)
+                        }
+                    val breathingScale =
+                        if (reduceMotion) {
+                            1f
+                        } else {
+                            val rawScale = 1.0f + 0.05f * sin(breathState.value)
+                            if (lowOverheadMode) ((rawScale * 100f).toInt() / 100f) else rawScale
+                        }
+                    val wavePhaseRad = quantizeSphereAngle(waveState.value, lowOverheadMode)
 
                     drawCircle(
                         brush = auraBrush,
@@ -1324,12 +1356,21 @@ fun WordwayDottedSphereCanvas(
                     val order = projectionBuffer.sortedOrder
                     for (orderPos in 0 until count) {
                         val i = order[orderPos]
-                        val color = sampleThinkingSphereColor(projectionBuffer.colorFraction[i])
+                        val lutIdx =
+                            (
+                                (
+                                    (projectionBuffer.colorFraction[i] * THINKING_SPHERE_LUT_SIZE).toInt() %
+                                        THINKING_SPHERE_LUT_SIZE
+                                ) +
+                                    THINKING_SPHERE_LUT_SIZE
+                            ) % THINKING_SPHERE_LUT_SIZE
+                        val color = colorLut[lutIdx]
                         val center = Offset(projectionBuffer.screenX[i], projectionBuffer.screenY[i])
                         val radius = projectionBuffer.radiusPx[i]
                         val dotAlpha = projectionBuffer.alpha[i]
                         val haloAlpha = projectionBuffer.haloAlpha[i]
-                        if (haloAlpha > 0.01f) {
+                        val isFront = projectionBuffer.isFront[i]
+                        if (isFront && haloAlpha > 0.04f) {
                             drawCircle(
                                 color = color.copy(alpha = haloAlpha),
                                 radius = radius * 2.0f,
@@ -1341,7 +1382,7 @@ fun WordwayDottedSphereCanvas(
                             radius = radius,
                             center = center,
                         )
-                        if (projectionBuffer.isFront[i]) {
+                        if (isFront) {
                             drawCircle(
                                 color = Color.White.copy(alpha = dotAlpha * 0.54f),
                                 radius = radius * 0.40f,
@@ -1366,6 +1407,7 @@ fun WordwayThinkingSphereOverlay(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     reduceMotion: Boolean = rememberSystemReduceMotion(),
+    lowOverheadMode: Boolean = false,
 ) {
     val statusLine =
         WordwayDisplayLabels.thinkingStageLabelVi(
@@ -1392,6 +1434,7 @@ fun WordwayThinkingSphereOverlay(
         ) {
             WordwayDottedSphereCanvas(
                 reduceMotion = reduceMotion,
+                lowOverheadMode = lowOverheadMode,
                 modifier = Modifier.size(276.dp),
             )
 

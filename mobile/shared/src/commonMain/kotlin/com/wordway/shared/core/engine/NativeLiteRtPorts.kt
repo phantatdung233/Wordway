@@ -41,6 +41,12 @@ interface NativeLiteRtRuntimePort : AutoCloseable {
 
     fun cancel(askId: String)
 
+    /**
+     * Best-effort early stop after the structured payload (`CARD:`) completes so the native engine
+     * stops decoding trailing tokens without flagging the turn as a user cancellation.
+     */
+    fun requestEarlyStop(askId: String) = Unit
+
     override fun close()
 }
 
