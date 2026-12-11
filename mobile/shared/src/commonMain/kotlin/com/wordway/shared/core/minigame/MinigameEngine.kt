@@ -10,6 +10,7 @@ import com.wordway.shared.core.cards.LocalDateCodec
 import com.wordway.shared.core.demo.StarterCardCatalog
 import com.wordway.shared.core.review.RecallOutcome
 import kotlinx.serialization.Serializable
+import kotlin.random.Random
 
 @Serializable
 enum class MinigameKind(
@@ -137,10 +138,250 @@ data class LetterScrambleEvaluation(
     val isCorrect: Boolean,
 )
 
+@Serializable
+data class PairMatchBoard(
+    val leftItems: List<MinigameChoice>,
+    val rightItems: List<MinigameChoice>,
+)
+
+@Serializable
+enum class MemoryTileSide {
+    PHOTO_SENSE,
+    TERM,
+}
+
+@Serializable
+data class MemoryFlipTile(
+    val tileId: String,
+    val cardId: String,
+    val side: MemoryTileSide,
+    val term: String,
+    val sense: String,
+    val photoUri: String?,
+)
+
 /**
  * Pure, SKIE-friendly KMP minigame rules shared across Android and iOS (ADR-0001).
  */
 object MinigameRules {
+    private fun isCjkOrNonSpacedChar(ch: Char): Boolean {
+        val code = ch.code
+        return (code in 0x3040..0x30FF) ||
+            (code in 0x4E00..0x9FFF) ||
+            (code in 0x3400..0x4DBF) ||
+            (code in 0xAC00..0xD7AF) ||
+            (code in 0x1100..0x11FF)
+    }
+
+    private fun replaceWholeTermIgnoreCase(
+        sentence: String,
+        candidate: String,
+    ): String? {
+        if (candidate.isBlank()) return null
+        val sb = StringBuilder()
+        var index = 0
+        var replaced = false
+        while (index < sentence.length) {
+            val hit = sentence.indexOf(candidate, startIndex = index, ignoreCase = true)
+            if (hit < 0) {
+                sb.append(sentence, index, sentence.length)
+                break
+            }
+            val end = hit + candidate.length
+            val boundaryBefore = hit == 0 || !sentence[hit - 1].isLetterOrDigit()
+            val boundaryAfter = end >= sentence.length || !sentence[end].isLetterOrDigit()
+            if (boundaryBefore && boundaryAfter) {
+                sb.append(sentence, index, hit)
+                sb.append("____")
+                index = end
+                replaced = true
+            } else {
+                sb.append(sentence, index, hit + 1)
+                index = hit + 1
+            }
+        }
+        return if (replaced) sb.toString() else null
+    }
+
+    private fun replaceSubstringIgnoreCase(
+        sentence: String,
+        candidate: String,
+    ): String? {
+        if (candidate.isBlank()) return null
+        val sb = StringBuilder()
+        var index = 0
+        var replaced = false
+        while (index < sentence.length) {
+            val hit = sentence.indexOf(candidate, startIndex = index, ignoreCase = true)
+            if (hit < 0) {
+                sb.append(sentence, index, sentence.length)
+                break
+            }
+            sb.append(sentence, index, hit)
+            sb.append("____")
+            index = hit + candidate.length
+            replaced = true
+        }
+        return if (replaced) sb.toString() else null
+    }
+
+    fun maskTermInSentence(
+        sentence: String,
+        targetTerm: String,
+        targetSense: String,
+    ): String {
+        val cleanSentence = sentence.trim()
+        val cleanTerm = targetTerm.trim()
+        val fallback =
+            if (targetSense.isNotBlank()) "____ ($targetSense)" else "____"
+        if (cleanSentence.isBlank() || cleanTerm.isBlank()) return fallback
+
+        if (cleanTerm.any(::isCjkOrNonSpacedChar)) {
+            return replaceSubstringIgnoreCase(cleanSentence, cleanTerm) ?: fallback
+        }
+
+        val inflections =
+            buildList {
+                add(cleanTerm)
+                add("${cleanTerm}s")
+                add("${cleanTerm}es")
+                add("${cleanTerm}ed")
+                add("${cleanTerm}ing")
+                if (cleanTerm.length > 2 && cleanTerm.endsWith("y", ignoreCase = true)) {
+                    val stem = cleanTerm.dropLast(1)
+                    add("${stem}ies")
+                    add("${stem}ied")
+                }
+                if (cleanTerm.length > 2 && cleanTerm.endsWith("e", ignoreCase = true)) {
+                    val stem = cleanTerm.dropLast(1)
+                    add("${stem}d")
+                    add("${stem}ing")
+                }
+            }
+        for (variant in inflections) {
+            val masked = replaceWholeTermIgnoreCase(cleanSentence, variant)
+            if (masked != null) return masked
+        }
+
+        val words = cleanTerm.split(' ').filter { it.isNotBlank() }
+        if (words.size >= 2) {
+            val firstLower = words.first().lowercase()
+            if (firstLower in setOf("a", "an", "the", "le", "la", "un", "une")) {
+                val stripped = words.drop(1).joinToString(" ")
+                if (stripped.length >= 3) {
+                    val masked = replaceWholeTermIgnoreCase(cleanSentence, stripped)
+                    if (masked != null) return masked
+                }
+            }
+        }
+        return fallback
+    }
+
+    fun scrambleTermLetters(
+        term: String,
+        seed: Int,
+    ): List<String> {
+        val letters = term.filter { !it.isWhitespace() }.map { it.toString() }
+        if (letters.size <= 1) return letters
+        if (letters.distinctBy { it.lowercase() }.size <= 1) return letters
+
+        val rng = Random(seed * 7919 + term.hashCode())
+        val shuffled = letters.toMutableList()
+        for (i in shuffled.lastIndex downTo 1) {
+            val j = rng.nextInt(i + 1)
+            val tmp = shuffled[i]
+            shuffled[i] = shuffled[j]
+            shuffled[j] = tmp
+        }
+        if (shuffled.joinToString("").equals(letters.joinToString(""), ignoreCase = true)) {
+            val pivot = shuffled.indices.firstOrNull { idx -> !shuffled[idx].equals(shuffled[0], ignoreCase = true) }
+            if (pivot != null) {
+                val tmp = shuffled[0]
+                shuffled[0] = shuffled[pivot]
+                shuffled[pivot] = tmp
+            } else {
+                shuffled.reverse()
+            }
+        }
+        return shuffled
+    }
+
+    fun letterScrambleWordLengths(targetTerm: String): List<Int> =
+        targetTerm
+            .trim()
+            .split(' ', '\t', '\n')
+            .mapNotNull { part -> part.filter { !it.isWhitespace() }.length.takeIf { it > 0 } }
+
+    fun buildPairMatchBoard(
+        questions: List<MinigameQuestion>,
+        seed: Int = 0,
+    ): PairMatchBoard {
+        val unique = questions.distinctBy { it.targetCardId }.take(5)
+        val leftItems =
+            unique.map { q ->
+                MinigameChoice(
+                    cardId = q.targetCardId,
+                    term = q.targetTerm,
+                    sense = q.targetSense,
+                    photoUri = q.photoUri,
+                )
+            }
+        if (leftItems.size <= 1) {
+            return PairMatchBoard(leftItems = leftItems, rightItems = leftItems)
+        }
+        val rng = Random(seed * 104729 + leftItems.size)
+        val rightItems = leftItems.toMutableList()
+        for (i in rightItems.lastIndex downTo 1) {
+            val j = rng.nextInt(i + 1)
+            val tmp = rightItems[i]
+            rightItems[i] = rightItems[j]
+            rightItems[j] = tmp
+        }
+        if (rightItems.map { it.cardId } == leftItems.map { it.cardId }) {
+            val first = rightItems.removeAt(0)
+            rightItems.add(first)
+        }
+        return PairMatchBoard(leftItems = leftItems, rightItems = rightItems)
+    }
+
+    fun buildMemoryFlipBoard(
+        questions: List<MinigameQuestion>,
+        seed: Int = 0,
+    ): List<MemoryFlipTile> {
+        val unique = questions.distinctBy { it.targetCardId }.take(4)
+        val tiles =
+            unique
+                .flatMap { q ->
+                    listOf(
+                        MemoryFlipTile(
+                            tileId = "${q.targetCardId}:sense",
+                            cardId = q.targetCardId,
+                            side = MemoryTileSide.PHOTO_SENSE,
+                            term = q.targetTerm,
+                            sense = q.targetSense,
+                            photoUri = q.photoUri,
+                        ),
+                        MemoryFlipTile(
+                            tileId = "${q.targetCardId}:term",
+                            cardId = q.targetCardId,
+                            side = MemoryTileSide.TERM,
+                            term = q.targetTerm,
+                            sense = q.targetSense,
+                            photoUri = q.photoUri,
+                        ),
+                    )
+                }.toMutableList()
+        if (tiles.size <= 2) return tiles
+        val rng = Random(seed * 65537 + unique.size)
+        for (i in tiles.lastIndex downTo 1) {
+            val j = rng.nextInt(i + 1)
+            val tmp = tiles[i]
+            tiles[i] = tiles[j]
+            tiles[j] = tmp
+        }
+        return tiles
+    }
+
     fun arcadeBlitzMultiplier(streak: Int): Int =
         (1 + (streak.coerceAtLeast(0) / ArcadeBlitzState.STREAK_STEP_PER_MULTIPLIER))
             .coerceAtMost(ArcadeBlitzState.MAX_MULTIPLIER)
@@ -359,6 +600,8 @@ internal class MinigameEngine(
         kind: MinigameKind,
         eligibleCards: List<Card>,
         maxQuestions: Int = 5,
+        targetLanguage: TargetLanguage = TargetLanguage.EN,
+        roundSeed: Int = 0,
     ): MinigameRound? {
         if (eligibleCards.size < kind.minRequiredCards) {
             return null
@@ -383,8 +626,33 @@ internal class MinigameEngine(
         if (candidates.isEmpty()) return null
 
         val chosen = candidates.take(maxQuestions.coerceIn(1, 6))
+        val starterDistractors =
+            StarterCardCatalog.cardsFor(targetLanguage).mapIndexed { sIdx, starter ->
+                MinigameChoice(
+                    cardId = "starter-${targetLanguage.isoCode}-$sIdx",
+                    term = starter.term,
+                    sense = starter.sense,
+                    photoUri = null,
+                )
+            }
         val questions =
             chosen.mapIndexed { idx, target ->
+                val rawPool =
+                    prioritized
+                        .filter {
+                            it.id != target.id && !it.term.trim().equals(target.term.trim(), ignoreCase = true)
+                        }.map {
+                            MinigameChoice(
+                                cardId = it.id,
+                                term = it.term,
+                                sense = it.sense.orEmpty(),
+                                photoUri = it.coverPhoto?.uri,
+                            )
+                        } +
+                        starterDistractors.filter { starter ->
+                            !starter.term.trim().equals(target.term.trim(), ignoreCase = true)
+                        }
+                val uniquePool = rawPool.distinctBy { it.term.trim().lowercase() }
                 buildQuestion(
                     kind = kind,
                     targetId = target.id,
@@ -392,18 +660,8 @@ internal class MinigameEngine(
                     targetSense = target.sense.orEmpty(),
                     photoUri = target.coverPhoto?.uri,
                     exampleTarget = target.example?.target,
-                    distractorPool =
-                        prioritized
-                            .filter { it.id != target.id }
-                            .map {
-                                MinigameChoice(
-                                    cardId = it.id,
-                                    term = it.term,
-                                    sense = it.sense.orEmpty(),
-                                    photoUri = it.coverPhoto?.uri,
-                                )
-                            },
-                    seedIndex = idx,
+                    distractorPool = rotateList(uniquePool, idx + roundSeed),
+                    seedIndex = idx + roundSeed,
                     isDemoRound = false,
                 )
             }
@@ -421,6 +679,7 @@ internal class MinigameEngine(
         eligibleCards: List<Card>,
         targetLanguage: TargetLanguage = TargetLanguage.EN,
         maxQuestions: Int = 16,
+        roundSeed: Int = 0,
     ): MinigameRound {
         val today = LocalDateCodec.localDateString(clock)
         val starterCards = StarterCardCatalog.cardsFor(targetLanguage)
@@ -457,7 +716,7 @@ internal class MinigameEngine(
 
         // Queue real cards first, then fill remaining slots with language-matched starter cards (if < 4 real).
         var idx = 0
-        for (card in prioritizedReal) {
+        for (card in rotateList(prioritizedReal, roundSeed)) {
             if (questions.size >= targetCount) break
             val distractors =
                 combinedPool
@@ -470,8 +729,8 @@ internal class MinigameEngine(
                     targetSense = card.sense.orEmpty(),
                     photoUri = card.coverPhoto?.uri,
                     exampleTarget = card.example?.target,
-                    distractorPool = rotateList(distractors, idx),
-                    seedIndex = idx,
+                    distractorPool = rotateList(distractors, idx + roundSeed),
+                    seedIndex = idx + roundSeed,
                     isDemoRound = false,
                 ),
             )
@@ -484,7 +743,7 @@ internal class MinigameEngine(
                 starterCards.mapIndexedNotNull { starterIdx, c ->
                     if (c.term.trim().lowercase() in realTermsLower) null else starterIdx to c
                 }
-            for ((starterIdx, c) in unusedStarter) {
+            for ((starterIdx, c) in rotateList(unusedStarter, roundSeed)) {
                 if (questions.size >= targetCount) break
                 val selfId = "starter-${targetLanguage.isoCode}-$starterIdx"
                 val distractors =
@@ -497,8 +756,8 @@ internal class MinigameEngine(
                         targetSense = c.sense,
                         photoUri = null,
                         exampleTarget = c.example.target,
-                        distractorPool = rotateList(distractors, idx),
-                        seedIndex = idx,
+                        distractorPool = rotateList(distractors, idx + roundSeed),
+                        seedIndex = idx + roundSeed,
                         isDemoRound = true,
                     ),
                 )
@@ -506,11 +765,17 @@ internal class MinigameEngine(
             }
         }
 
-        // Top up to targetCount for rapid 60-second play by cycling existing real/starter prompts cleanly.
+        // Top up to targetCount for rapid 60-second play while avoiding consecutive duplicate cards.
         val baseQuestions = questions.toList()
+        var cycleCursor = 0
         while (questions.size < targetCount && baseQuestions.isNotEmpty()) {
-            val source = baseQuestions[questions.size % baseQuestions.size]
-            questions.add(source.copy(choices = rotateList(source.choices, questions.size)))
+            var candidate = baseQuestions[cycleCursor % baseQuestions.size]
+            if (baseQuestions.size > 1 && questions.lastOrNull()?.targetCardId == candidate.targetCardId) {
+                cycleCursor += 1
+                candidate = baseQuestions[cycleCursor % baseQuestions.size]
+            }
+            questions.add(candidate.copy(choices = rotateList(candidate.choices, questions.size + roundSeed)))
+            cycleCursor += 1
         }
 
         return MinigameRound(
@@ -528,6 +793,7 @@ internal class MinigameEngine(
         kind: MinigameKind,
         targetLanguage: TargetLanguage = TargetLanguage.EN,
         maxQuestions: Int = 4,
+        roundSeed: Int = 0,
     ): MinigameRound {
         val starterCards = StarterCardCatalog.cardsFor(targetLanguage)
         val demoChoices =
@@ -539,9 +805,17 @@ internal class MinigameEngine(
                     photoUri = null,
                 )
             }
+        val selectedStarterIndices =
+            rotateList(starterCards.indices.toList(), roundSeed)
+                .take(maxQuestions.coerceIn(1, demoChoices.size))
         val questions =
-            starterCards.take(maxQuestions.coerceIn(1, demoChoices.size)).mapIndexed { idx, c ->
-                val selfId = "starter-${targetLanguage.isoCode}-$idx"
+            selectedStarterIndices.mapIndexed { stepIdx, origIdx ->
+                val c = starterCards[origIdx]
+                val selfId = "starter-${targetLanguage.isoCode}-$origIdx"
+                val distractors =
+                    demoChoices
+                        .filter { it.cardId != selfId }
+                        .let { pool -> rotateList(pool, stepIdx + roundSeed) }
                 buildQuestion(
                     kind = kind,
                     targetId = selfId,
@@ -549,8 +823,8 @@ internal class MinigameEngine(
                     targetSense = c.sense,
                     photoUri = null,
                     exampleTarget = c.example.target,
-                    distractorPool = demoChoices.filter { it.cardId != selfId },
-                    seedIndex = idx,
+                    distractorPool = distractors,
+                    seedIndex = stepIdx + roundSeed,
                     isDemoRound = true,
                 )
             }
@@ -614,10 +888,10 @@ internal class MinigameEngine(
                     targetSense = targetSense,
                     promptText =
                         when (kind) {
-                            MinigameKind.ARCADE_BLITZ -> "Chọn nhanh từ đúng cho ảnh này!"
-                            MinigameKind.LISTEN_AND_PICK -> "Nghe từ '$targetTerm' và chọn đúng thẻ:"
-                            MinigameKind.MEMORY_FLIP -> "Tìm cặp trùng với '$targetTerm':"
-                            else -> "Ghép từ '$targetTerm' với nghĩa / ảnh đúng:"
+                            MinigameKind.ARCADE_BLITZ -> "Chọn nhanh từ đúng!"
+                            MinigameKind.LISTEN_AND_PICK -> "Nghe phát âm và chọn đúng thẻ"
+                            MinigameKind.MEMORY_FLIP -> "Lật thẻ để ghép cặp đúng"
+                            else -> "Ghép từ và ảnh tương ứng"
                         },
                     photoUri = photoUri,
                     choices = fourChoices,
@@ -631,14 +905,14 @@ internal class MinigameEngine(
                     targetSense = targetSense,
                     promptText = "Xếp chữ cho nghĩa '$targetSense':",
                     photoUri = photoUri,
-                    scrambledLetters = scrambleCharacters(targetTerm, seedIndex),
+                    scrambledLetters = MinigameRules.scrambleTermLetters(targetTerm, seedIndex),
                     isDemoRound = isDemoRound,
                 )
             MinigameKind.FILL_IN_THE_BLANK -> {
                 val sentence = exampleTarget?.takeIf { it.isNotBlank() }
                 val masked =
                     if (sentence != null) {
-                        sentence.replace(targetTerm, "____", ignoreCase = true)
+                        MinigameRules.maskTermInSentence(sentence, targetTerm, targetSense)
                     } else {
                         "____ ($targetSense)"
                     }
@@ -693,15 +967,5 @@ internal class MinigameEngine(
         val n = items.size
         val k = ((shift % n) + n) % n
         return items.drop(k) + items.take(k)
-    }
-
-    private fun scrambleCharacters(
-        term: String,
-        seed: Int,
-    ): List<String> {
-        val letters = term.filter { !it.isWhitespace() }.map { it.toString() }
-        if (letters.size <= 1) return letters
-        val rotated = rotateList(letters, (seed % (letters.size - 1)) + 1)
-        return if (rotated == letters) letters.reversed() else rotated
     }
 }

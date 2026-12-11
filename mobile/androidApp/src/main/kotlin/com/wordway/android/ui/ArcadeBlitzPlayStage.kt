@@ -1,8 +1,10 @@
 package com.wordway.android.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,48 +54,34 @@ fun ArcadeBlitzHeroCard(
 ) {
     WordwayCard(
         cornerRadius = 22.dp,
-        containerColor = WordwayColors.SurfaceElevated,
-        borderColor = WordwayColors.ActionOrangePrimary.copy(alpha = 0.45f),
+        containerColor = WordwayColors.HeroPeachBg,
+        borderColor = WordwayColors.ActionOrangePrimary.copy(alpha = 0.55f),
+        lipColor = WordwayColors.BrandTangerineLip,
         contentPadding = PaddingValues(18.dp),
-        showBottomLip = false,
+        showBottomLip = true,
+        lipDepth = 4.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                WordwayIcon(
-                    glyph = WordwayIconGlyph.HEART,
-                    tint = WordwayColors.DangerInk,
-                    filled = true,
-                    modifier = Modifier.size(14.dp),
-                )
-                WordwayText(
-                    text = "60s, 3 tim",
-                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                    color = WordwayColors.DangerInk,
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                WordwayIcon(
-                    glyph = WordwayIconGlyph.STAR,
-                    tint = WordwayColors.ActionOrangeInk,
-                    filled = true,
-                    modifier = Modifier.size(14.dp),
-                )
-                WordwayText(
-                    text = "Kỷ lục: $bestScore",
-                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                    color = WordwayColors.InkWarmBrown,
-                )
-            }
+            WordwayPillTag(
+                text = "60s · 3 tim",
+                icon = WordwayIconGlyph.HEART,
+                background = WordwayColors.DangerSoft,
+                contentColor = WordwayColors.DangerInk,
+                borderColor = WordwayColors.DangerPrimary.copy(alpha = 0.28f),
+                tabularNums = true,
+            )
+            WordwayPillTag(
+                text = "Kỷ lục: $bestScore",
+                icon = WordwayIconGlyph.STAR,
+                background = WordwayColors.SunGoldSoft,
+                contentColor = WordwayColors.InkWarmBrown,
+                borderColor = WordwayColors.SunGold,
+                tabularNums = true,
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -113,6 +101,7 @@ fun ArcadeBlitzHeroCard(
                 WordwayText(
                     text = "Phản xạ 60s",
                     style = WordwayDesign.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
                 )
                 WordwayText(
                     text = "Chọn nhanh từ đúng trong 60 giây.",
@@ -134,16 +123,17 @@ fun ArcadeBlitzHeroCard(
 
 /**
  * Immersive 60-second Arcade Blitz gameplay stage:
- * - Top HUD: close `✕`, live `0:59` countdown, 3 heart lives, sound toggle.
- * - Scoreboard: Score / Unique / Best / Streak multiplier.
- * - Center spotlight: Bé Cam + circular cropped object Photo + Vietnamese sense cue.
- * - 2x2 tactile answer grid with instant green/red feedback & auto-advancing questions.
+ * - Top HUD: close `✕`, live `0:59` countdown, 3 heart lives, sound toggle, and countdown bar.
+ * - Scoreboard: Live score, floating step bonus, multiplier streak pill, and personal best.
+ * - Center spotlight: Real object photo + sense, or crisp sense card (never ugly placeholder monograms).
+ * - 2x2 tactile Duolingo answer grid with clear 380ms/780ms feedback cadence.
  */
 @Composable
 fun ArcadeBlitzPlayStage(
     initialRound: MinigameRound,
     initialBestScore: Int,
     isAudioMuted: Boolean,
+    isPaused: Boolean = false,
     onToggleAudioMute: () -> Unit,
     onLoadNextBatch: () -> MinigameRound,
     onStepArcadeBlitz: (ArcadeBlitzState, String, Boolean) -> ArcadeBlitzStepResult,
@@ -152,7 +142,13 @@ fun ArcadeBlitzPlayStage(
     onRecordFinalScore: (Int) -> Unit,
     onCelebration: () -> Unit,
     onAnswerFeedback: (isCorrect: Boolean, nextStreak: Int) -> Unit = { _, _ -> },
-    onArcadeFinished: (totalAnswered: Int, correctCount: Int, elapsedSeconds: Int) -> Unit = { _, _, _ -> },
+    onArcadeFinished: (
+        totalAnswered: Int,
+        correctCount: Int,
+        elapsedSeconds: Int,
+        finalScore: Int,
+        beatRecord: Boolean,
+    ) -> Unit = { _, _, _, _, _ -> },
     onRequestExit: (isFinished: Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -161,6 +157,7 @@ fun ArcadeBlitzPlayStage(
     var remainingSeconds by remember(initialRound) { mutableIntStateOf(ArcadeBlitzState.DEFAULT_DURATION_SECONDS) }
     var blitzState by remember(initialRound) { mutableStateOf(ArcadeBlitzState()) }
     var selectedChoiceId by remember { mutableStateOf<String?>(null) }
+    var lastPointsDelta by remember { mutableIntStateOf(0) }
     var isLocked by remember { mutableStateOf(false) }
     var hasRecordedFinal by remember(initialRound) { mutableStateOf(false) }
     var advanceJob by remember { mutableStateOf<Job?>(null) }
@@ -177,17 +174,17 @@ fun ArcadeBlitzPlayStage(
         }
     }
 
-    // 1-second live countdown while game is active (do not depend on `round` so batch reloads keep smooth cadence)
-    LaunchedEffect(isFinished) {
-        while (!isFinished && remainingSeconds > 0 && !blitzState.isGameOver) {
+    // 1-second live countdown paused cleanly while exit confirm dialog is visible
+    LaunchedEffect(isFinished, isPaused) {
+        while (!isFinished && !isPaused && remainingSeconds > 0 && !blitzState.isGameOver) {
             delay(1000L)
-            if (remainingSeconds > 0 && !blitzState.isGameOver) {
+            if (!isPaused && remainingSeconds > 0 && !blitzState.isGameOver) {
                 remainingSeconds -= 1
             }
         }
     }
 
-    // Cancel any pending auto-advance and persist best score once as soon as the round ends
+    // Persist score and notify celebration screen once as soon as countdown or hearts finish
     LaunchedEffect(isFinished) {
         if (isFinished) {
             advanceJob?.cancel()
@@ -198,28 +195,23 @@ fun ArcadeBlitzPlayStage(
                 hasRecordedFinal = true
                 onRecordFinalScore(blitzState.score)
                 val elapsed = (ArcadeBlitzState.DEFAULT_DURATION_SECONDS - remainingSeconds).coerceAtLeast(1)
-                onArcadeFinished(blitzState.totalAnswered, blitzState.correctCount, elapsed)
+                val beatRecord = blitzState.score > initialBestScore && blitzState.score > 0
+                onArcadeFinished(
+                    blitzState.totalAnswered,
+                    blitzState.correctCount,
+                    elapsed,
+                    blitzState.score,
+                    beatRecord,
+                )
             }
         }
-    }
-
-    fun restartArcade() {
-        advanceJob?.cancel()
-        advanceJob = null
-        round = onLoadNextBatch()
-        questionIndex = 0
-        remainingSeconds = ArcadeBlitzState.DEFAULT_DURATION_SECONDS
-        blitzState = ArcadeBlitzState()
-        selectedChoiceId = null
-        isLocked = false
-        hasRecordedFinal = false
     }
 
     fun handleChoiceTap(
         question: MinigameQuestion,
         choiceCardId: String,
     ) {
-        if (isLocked || isFinished) return
+        if (isLocked || isFinished || isPaused) return
         isLocked = true
         selectedChoiceId = choiceCardId
         val isCorrect = choiceCardId == question.targetCardId
@@ -227,6 +219,7 @@ fun ArcadeBlitzPlayStage(
 
         val stepResult = onStepArcadeBlitz(blitzState, question.targetCardId, isCorrect)
         blitzState = stepResult.state
+        lastPointsDelta = stepResult.pointsAwarded
         onAnswerFeedback(isCorrect, blitzState.streak)
         if (isCorrect) {
             onCelebration()
@@ -235,11 +228,13 @@ fun ArcadeBlitzPlayStage(
             }
         }
 
+        val feedbackPauseMs = if (isCorrect) 380L else 780L
         advanceJob?.cancel()
         advanceJob =
             scope.launch {
-                delay(360L)
+                delay(feedbackPauseMs)
                 selectedChoiceId = null
+                lastPointsDelta = 0
                 isLocked = false
                 if (!blitzState.isGameOver && remainingSeconds > 0) {
                     if (questionIndex + 1 < round.questions.size) {
@@ -253,10 +248,13 @@ fun ArcadeBlitzPlayStage(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. Arcade Top HUD: Exit | Timer | 3 Hearts | Audio Toggle
+        // 1. Arcade Top HUD: Exit | Countdown Pill | 3 Hearts | Audio Toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -265,15 +263,14 @@ fun ArcadeBlitzPlayStage(
             WordwayIconButton(
                 glyph = WordwayIconGlyph.CLOSE,
                 onClick = { onRequestExit(isFinished) },
-                size = 44.dp,
-                cornerRadius = 22.dp,
+                size = 42.dp,
+                cornerRadius = 21.dp,
                 faceColor = WordwayColors.SurfaceTonal,
                 borderColor = WordwayColors.BorderTonal,
                 lipColor = WordwayColors.BlobPeach,
                 contentDescription = "Thoát",
             )
 
-            // Live countdown pill formatted as m:ss (1:00 -> 0:59) via KMP MinigameRules
             val urgent = remainingSeconds <= 10 && !isFinished
             val formattedClock = MinigameRules.formatCountdown(remainingSeconds)
             Box(
@@ -283,9 +280,9 @@ fun ArcadeBlitzPlayStage(
                         .background(if (urgent) WordwayColors.DangerSoft else WordwayColors.SurfaceElevated)
                         .border(
                             2.dp,
-                            if (urgent) WordwayColors.DangerInk else WordwayColors.ActionOrangePrimary,
+                            if (urgent) WordwayColors.DangerPrimary else WordwayColors.ActionOrangePrimary,
                             RoundedCornerShape(20.dp),
-                        ).padding(horizontal = 16.dp, vertical = 8.dp),
+                        ).padding(horizontal = 16.dp, vertical = 7.dp),
             ) {
                 WordwayText(
                     text = formattedClock,
@@ -299,7 +296,6 @@ fun ArcadeBlitzPlayStage(
                 )
             }
 
-            // 3 Hearts
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -316,12 +312,11 @@ fun ArcadeBlitzPlayStage(
                 }
             }
 
-            // Mute / Unmute Audio Toggle (persists SFX + BGM via WordwayCore)
             WordwayIconButton(
                 glyph = WordwayIconGlyph.SPEAKER,
                 onClick = onToggleAudioMute,
-                size = 44.dp,
-                cornerRadius = 22.dp,
+                size = 42.dp,
+                cornerRadius = 21.dp,
                 faceColor = if (isAudioMuted) WordwayColors.SurfaceMuted else WordwayColors.ActionGreenSoft,
                 borderColor = if (isAudioMuted) WordwayColors.BorderCrisp else WordwayColors.ActionGreenPrimary,
                 lipColor = if (isAudioMuted) WordwayColors.LipNeutral else WordwayColors.BlobSage,
@@ -330,20 +325,53 @@ fun ArcadeBlitzPlayStage(
             )
         }
 
-        // 2. Single lightweight score line (eliminates 4 boxed ArcadeStatTiles)
+        // Countdown timer bar
+        val timerProgress =
+            remainingSeconds.toFloat() / ArcadeBlitzState.DEFAULT_DURATION_SECONDS.toFloat()
+        WordwayProgressBar(
+            progress = timerProgress,
+            fillColor =
+                if (remainingSeconds <= 10) {
+                    WordwayColors.DangerPrimary
+                } else {
+                    WordwayColors.BrandTangerine
+                },
+            height = 9.dp,
+        )
+
+        // 2. Score & Multiplier Streak Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            WordwayText(
-                text = "Điểm ${blitzState.score}",
-                style = WordwayDesign.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.ExtraBold,
-                color = WordwayColors.ActionOrangePrimary,
-            )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WordwayText(
+                    text = "Điểm ${blitzState.score}",
+                    style = WordwayDesign.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = WordwayColors.ActionOrangePrimary,
+                )
+                AnimatedVisibility(
+                    visible = isLocked && lastPointsDelta > 0,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    WordwayPillTag(
+                        text = "+$lastPointsDelta",
+                        background = WordwayColors.ActionGreenSoft,
+                        contentColor = WordwayColors.PamGoodInk,
+                        borderColor = WordwayColors.ActionGreenPrimary.copy(alpha = 0.3f),
+                        tabularNums = true,
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (multiplier >= 2) {
@@ -351,7 +379,7 @@ fun ArcadeBlitzPlayStage(
                         text = "${multiplier}x chuỗi",
                         background = WordwayColors.SunGoldSoft,
                         contentColor = WordwayColors.InkWarmBrown,
-                        borderColor = null,
+                        borderColor = WordwayColors.SunGold,
                         tabularNums = true,
                     )
                 }
@@ -363,118 +391,71 @@ fun ArcadeBlitzPlayStage(
             }
         }
 
-        if (isFinished) {
-            // 3A. End-of-Round Summary Card
-            val beatRecord = blitzState.score > initialBestScore && blitzState.score > 0
-            WordwayCard(
-                cornerRadius = 24.dp,
-                containerColor = WordwayColors.SurfaceElevated,
-                borderColor = WordwayColors.BorderCrisp,
-                contentPadding = PaddingValues(22.dp),
-                showBottomLip = false,
+        if (currentQuestion != null) {
+            // 3. Center Question Spotlight (flex fills middle area cleanly without cramming choices)
+            val hasQuestionPhoto = hasRealMinigamePhoto(currentQuestion.photoUri)
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                WordwayCard(
+                    cornerRadius = 24.dp,
+                    containerColor = WordwayColors.SurfaceElevated,
+                    borderColor = WordwayColors.BorderCrisp,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
+                    showBottomLip = false,
                 ) {
-                    WordwayMascotView(
-                        pose = if (blitzState.score > 0) WordwayMascotPose.CELEBRATE else WordwayMascotPose.WAVE_BYE,
-                        height = 136.dp,
-                        animated = true,
-                        showShadow = true,
-                        showSparkles = false,
-                    )
-                    if (beatRecord) {
-                        WordwayPillTag(
-                            text = "Kỷ lục mới!",
-                            icon = WordwayIconGlyph.STAR,
-                            background = WordwayColors.SunGoldSoft,
-                            contentColor = WordwayColors.InkWarmBrown,
-                            borderColor = WordwayColors.SunGold,
-                        )
-                    }
-                    WordwayText(
-                        text = if (blitzState.heartsRemaining == 0) "Hết 3 tim rồi!" else "Hết giờ 60 giây!",
-                        style = WordwayDesign.typography.headlineSmall,
-                        textAlign = TextAlign.Center,
-                    )
-                    WordwayText(
-                        text =
-                            "Bạn đạt ${blitzState.score} điểm, " +
-                                "${blitzState.uniqueCorrectCardIds.size} từ chính xác, " +
-                                "chuỗi dài nhất ${blitzState.maxStreak}.",
-                        style = WordwayDesign.typography.bodyMedium,
-                        color = WordwayColors.InkSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                    WordwayPrimaryButton(
-                        text = "Chơi lại 60s",
-                        icon = WordwayIconGlyph.REFRESH,
-                        onClick = { restartArcade() },
-                        tone = WordwayButtonTone.BURNT_ORANGE,
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    WordwayGhostButton(
-                        text = "Về danh sách trò chơi",
-                        onClick = { onRequestExit(true) },
-                    )
-                }
-            }
-        } else if (currentQuestion != null) {
-            // 3B. Flat Question Spotlight (Photo or Prominent Meaning Prompt, zero nested 3D lip)
-            val hasQuestionPhoto = !currentQuestion.photoUri.isNullOrBlank()
-            WordwayCard(
-                cornerRadius = 24.dp,
-                containerColor = WordwayColors.SurfaceElevated,
-                borderColor = WordwayColors.BorderCrisp,
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
-                showBottomLip = false,
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    WordwayText(
-                        text = "Vật này gọi là gì?",
-                        style = WordwayDesign.typography.labelChip,
-                        color = WordwayColors.InkTertiary,
-                    )
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        WordwayText(
+                            text = if (hasQuestionPhoto) "VẬT NÀY GỌI LÀ GÌ?" else "CHỌN TỪ ĐÚNG CHO NGHĨA",
+                            style = WordwayDesign.typography.labelNav.copy(letterSpacing = 0.6.sp),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = WordwayColors.InkTertiary,
+                        )
 
-                    if (hasQuestionPhoto) {
-                        WordwayPhotoVisual(
-                            photoUri = currentQuestion.photoUri,
-                            label = currentQuestion.targetSense,
-                            cornerRadius = 78.dp,
-                            containerColor = WordwayColors.HeroPeachBg,
-                            modifier =
-                                Modifier
-                                    .size(152.dp)
-                                    .clip(CircleShape)
-                                    .border(3.dp, WordwayColors.BrandTangerine, CircleShape),
-                        )
-                        WordwayText(
-                            text = currentQuestion.targetSense,
-                            style = WordwayDesign.typography.titleMedium,
-                            color = WordwayColors.InkWarmBrown,
-                            textAlign = TextAlign.Center,
-                        )
-                    } else {
-                        WordwayText(
-                            text = currentQuestion.targetSense,
-                            style = WordwayDesign.typography.headlineLarge,
-                            color = WordwayColors.InkPrimary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 18.dp, horizontal = 8.dp),
-                        )
+                        if (hasQuestionPhoto) {
+                            WordwayPhotoVisual(
+                                photoUri = currentQuestion.photoUri,
+                                label = currentQuestion.targetSense,
+                                cornerRadius = 78.dp,
+                                containerColor = WordwayColors.HeroPeachBg,
+                                modifier =
+                                    Modifier
+                                        .size(152.dp)
+                                        .clip(CircleShape)
+                                        .border(3.dp, WordwayColors.BrandTangerine, CircleShape),
+                            )
+                            WordwayText(
+                                text = currentQuestion.targetSense,
+                                style = WordwayDesign.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = WordwayColors.InkPrimary,
+                                textAlign = TextAlign.Center,
+                            )
+                        } else {
+                            WordwayText(
+                                text = currentQuestion.targetSense,
+                                style = WordwayDesign.typography.headlineLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = WordwayColors.InkPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 22.dp, horizontal = 8.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            // 4. 2x2 Tactile Choice Grid
+            // 4. 2x2 Ergonomic Bottom Tactile Choice Grid
             val rows = currentQuestion.choices.take(4).chunked(2)
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 rows.forEach { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -483,75 +464,30 @@ fun ArcadeBlitzPlayStage(
                         pair.forEach { choice ->
                             val isSelected = selectedChoiceId == choice.cardId
                             val isCorrectChoice = choice.cardId == currentQuestion.targetCardId
-                            val showCorrectHighlight =
-                                selectedChoiceId != null && isCorrectChoice
-                            val showWrongHighlight =
-                                isSelected && !isCorrectChoice
-
-                            val faceColor =
+                            val visualState =
                                 when {
-                                    showCorrectHighlight -> WordwayColors.ActionGreenPrimary
-                                    showWrongHighlight -> WordwayColors.DangerInk
-                                    else -> WordwayColors.SurfaceElevated
+                                    selectedChoiceId != null && isCorrectChoice -> MinigameTileVisualState.CORRECT
+                                    isSelected && !isCorrectChoice -> MinigameTileVisualState.WRONG
+                                    else -> MinigameTileVisualState.IDLE
                                 }
-                            val lipColor =
-                                when {
-                                    showCorrectHighlight -> WordwayColors.ActionGreenLip
-                                    showWrongHighlight -> WordwayColors.PamRetryInk
-                                    else -> WordwayColors.BlobPeach
-                                }
-                            val borderColor =
-                                when {
-                                    showCorrectHighlight -> WordwayColors.ActionGreenPrimary
-                                    showWrongHighlight -> WordwayColors.DangerInk
-                                    else -> WordwayColors.BorderTonal
-                                }
-                            val textColor =
-                                if (showCorrectHighlight || showWrongHighlight) {
-                                    WordwayColors.InkOnDark
-                                } else {
-                                    WordwayColors.InkPrimary
-                                }
-
-                            val shape = RoundedCornerShape(20.dp)
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .weight(1f)
-                                        .height(82.dp)
-                                        .clickable(enabled = !isLocked) {
-                                            handleChoiceTap(currentQuestion, choice.cardId)
-                                        },
-                            ) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .matchParentSize()
-                                            .padding(top = 4.dp)
-                                            .clip(shape)
-                                            .background(lipColor),
+                            MinigameChoiceTile(
+                                visualState = visualState,
+                                enabled = !isLocked && !isPaused && !isFinished,
+                                shakeTrigger = isSelected && !isCorrectChoice,
+                                minHeight = 76.dp,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                onClick = { handleChoiceTap(currentQuestion, choice.cardId) },
+                                modifier = Modifier.weight(1f),
+                            ) { inkColor ->
+                                WordwayText(
+                                    text = choice.term,
+                                    style = WordwayDesign.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = inkColor,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxSize()
-                                            .padding(bottom = 4.dp)
-                                            .clip(shape)
-                                            .background(faceColor)
-                                            .border(2.dp, borderColor, shape)
-                                            .padding(horizontal = 10.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    WordwayText(
-                                        text = choice.term,
-                                        style = WordwayDesign.typography.titleMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = textColor,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
                             }
                         }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))

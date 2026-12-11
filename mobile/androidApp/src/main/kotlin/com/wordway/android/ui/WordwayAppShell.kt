@@ -78,7 +78,7 @@ enum class LearnSubSection(
     val labelVi: String,
 ) {
     COLLECTION("Bộ thẻ"),
-    PLAY("Trò chơi"),
+    PLAY("Ôn tập"),
 }
 
 object WordwayNavigationPolicy {
@@ -113,8 +113,8 @@ object WordwayNavigationPolicy {
         isReviewCelebrating: Boolean,
         isPlayImmersive: Boolean,
     ): Boolean =
-        (subSection == LearnSubSection.COLLECTION && (isReviewOverlayOpen || isReviewCelebrating)) ||
-            (subSection == LearnSubSection.PLAY && isPlayImmersive)
+        subSection == LearnSubSection.PLAY &&
+            (isReviewOverlayOpen || isReviewCelebrating || isPlayImmersive)
 }
 
 @Composable
@@ -234,8 +234,8 @@ fun WordwayAppShell(
         activeTab = WordwayNavTab.LEARN
     }
 
-    val openReviewInCollection: () -> Unit = {
-        learnSubSection = LearnSubSection.COLLECTION
+    val openReviewSession: () -> Unit = {
+        learnSubSection = LearnSubSection.PLAY
         isReviewCelebrating = false
         isReviewOverlayOpen = true
         isPlayImmersive = false
@@ -335,7 +335,7 @@ fun WordwayAppShell(
                     BackHandler(
                         enabled =
                             activeTab == WordwayNavTab.LEARN &&
-                                learnSubSection == LearnSubSection.COLLECTION &&
+                                learnSubSection == LearnSubSection.PLAY &&
                                 (isReviewOverlayOpen || isReviewCelebrating),
                     ) {
                         closeReviewOverlay()
@@ -383,7 +383,7 @@ fun WordwayAppShell(
                                     WordwayNavTab.HOME ->
                                         HomeScreen(
                                             core = core,
-                                            onOpenReview = openReviewInCollection,
+                                            onOpenReview = openReviewSession,
                                             onOpenCollection = { openLearnSection(LearnSubSection.COLLECTION) },
                                             onOpenCamera = { activeTab = WordwayNavTab.CAMERA },
                                             onOpenStreak = { showStreakSheet = true },
@@ -399,10 +399,8 @@ fun WordwayAppShell(
                                                     todayLearned = todayLearned,
                                                     onOpenStreak = { showStreakSheet = true },
                                                     onSelect = { nextSection ->
-                                                        if (nextSection != LearnSubSection.COLLECTION) {
-                                                            closeReviewOverlay()
-                                                        }
                                                         if (nextSection != LearnSubSection.PLAY) {
+                                                            closeReviewOverlay()
                                                             isPlayImmersive = false
                                                         }
                                                         learnSubSection = nextSection
@@ -412,7 +410,29 @@ fun WordwayAppShell(
                                             }
                                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                                 when (learnSubSection) {
-                                                    LearnSubSection.COLLECTION ->
+                                                    LearnSubSection.COLLECTION -> {
+                                                        val consumeCreate = { pendingCreateCard = false }
+                                                        val shareHandler: ((String) -> Unit)? =
+                                                            if (enableMoments) {
+                                                                { id ->
+                                                                    pendingShareCardId = id
+                                                                    activeTab = WordwayNavTab.MOMENTS
+                                                                }
+                                                            } else {
+                                                                null
+                                                            }
+                                                        CollectionScreen(
+                                                            core = core,
+                                                            ttsOrchestrator = ttsOrchestrator,
+                                                            photoCompressor = photoCompressor,
+                                                            stickerProcessor = stickerProcessor,
+                                                            pendingCreateCard = pendingCreateCard,
+                                                            onConsumePendingCreateCard = consumeCreate,
+                                                            onShareCardToFriends = shareHandler,
+                                                            onOpenCamera = { activeTab = WordwayNavTab.CAMERA },
+                                                        )
+                                                    }
+                                                    LearnSubSection.PLAY ->
                                                         if (isReviewOverlayOpen) {
                                                             ReviewScreen(
                                                                 core = core,
@@ -424,44 +444,24 @@ fun WordwayAppShell(
                                                                 },
                                                                 onOpenCreateCard = {
                                                                     closeReviewOverlay()
+                                                                    openLearnSection(LearnSubSection.COLLECTION)
                                                                     pendingCreateCard = true
                                                                 },
-                                                                onOpenPlay = { openLearnSection(LearnSubSection.PLAY) },
+                                                                onOpenPlay = closeReviewOverlay,
                                                                 onCelebrationChanged = { isReviewCelebrating = it },
                                                                 onActiveReviewSessionChanged = {},
                                                                 onExitReviewSession = closeReviewOverlay,
                                                             )
                                                         } else {
-                                                            val consumeCreate = { pendingCreateCard = false }
-                                                            val shareHandler: ((String) -> Unit)? =
-                                                                if (enableMoments) {
-                                                                    { id ->
-                                                                        pendingShareCardId = id
-                                                                        activeTab = WordwayNavTab.MOMENTS
-                                                                    }
-                                                                } else {
-                                                                    null
-                                                                }
-                                                            CollectionScreen(
+                                                            ProgressAndPlayScreen(
                                                                 core = core,
                                                                 ttsOrchestrator = ttsOrchestrator,
-                                                                photoCompressor = photoCompressor,
-                                                                stickerProcessor = stickerProcessor,
-                                                                pendingCreateCard = pendingCreateCard,
-                                                                onConsumePendingCreateCard = consumeCreate,
-                                                                onShareCardToFriends = shareHandler,
-                                                                onStartReview = openReviewInCollection,
-                                                                onOpenCamera = { activeTab = WordwayNavTab.CAMERA },
+                                                                audioRecorder = audioRecorder,
+                                                                onImmersiveChanged = { isPlayImmersive = it },
+                                                                onStartReview = openReviewSession,
+                                                                onOpenSettings = openSettings,
                                                             )
                                                         }
-                                                    LearnSubSection.PLAY ->
-                                                        ProgressAndPlayScreen(
-                                                            core = core,
-                                                            ttsOrchestrator = ttsOrchestrator,
-                                                            audioRecorder = audioRecorder,
-                                                            onImmersiveChanged = { isPlayImmersive = it },
-                                                            onOpenSettings = openSettings,
-                                                        )
                                                 }
                                             }
                                         }
@@ -597,7 +597,7 @@ fun WordwayAppShell(
                                 onStartPractice = {
                                     showStreakSheet = false
                                     if (cardsState.savedCardCount > 0) {
-                                        openReviewInCollection()
+                                        openReviewSession()
                                     } else {
                                         activeTab = WordwayNavTab.CAMERA
                                     }

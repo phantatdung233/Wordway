@@ -50,46 +50,44 @@ class WordwayNavigationPolicyTest {
     }
 
     @Test
-    fun `Learn hub hosts 2 canonical subsections and hides chrome during Review overlay or immersive Play`() {
+    fun `Learn hub hosts 2 canonical subsections and hides chrome during Review or immersive Play`() {
         assertEquals(
-            listOf("Bộ thẻ", "Trò chơi"),
+            listOf("Bộ thẻ", "Ôn tập"),
             LearnSubSection.entries.map { it.labelVi },
         )
 
-        // Idle Collection shows Learn header & bottom bar
+        // Bộ thẻ always keeps Learn header & bottom bar visible
         assertFalse(
             WordwayNavigationPolicy.shouldHideLearnChrome(
                 subSection = LearnSubSection.COLLECTION,
-                isReviewOverlayOpen = false,
-                isReviewCelebrating = false,
+                isReviewOverlayOpen = true,
+                isReviewCelebrating = true,
                 isPlayImmersive = true,
             ),
         )
 
-        // Review launched inside Bộ thẻ (or celebration) hides chrome
-        assertTrue(
+        // Idle Ôn tập shows chrome; active Review session, Celebration, or Minigame hides chrome
+        assertFalse(
             WordwayNavigationPolicy.shouldHideLearnChrome(
-                subSection = LearnSubSection.COLLECTION,
-                isReviewOverlayOpen = true,
+                subSection = LearnSubSection.PLAY,
+                isReviewOverlayOpen = false,
                 isReviewCelebrating = false,
                 isPlayImmersive = false,
             ),
         )
         assertTrue(
-            WordwayNavigationPolicy.shouldHideLearnChrome(
-                subSection = LearnSubSection.COLLECTION,
-                isReviewOverlayOpen = false,
-                isReviewCelebrating = true,
-                isPlayImmersive = false,
-            ),
-        )
-
-        // Play hub shows chrome; active minigame round / celebration hides chrome
-        assertFalse(
             WordwayNavigationPolicy.shouldHideLearnChrome(
                 subSection = LearnSubSection.PLAY,
                 isReviewOverlayOpen = true,
                 isReviewCelebrating = false,
+                isPlayImmersive = false,
+            ),
+        )
+        assertTrue(
+            WordwayNavigationPolicy.shouldHideLearnChrome(
+                subSection = LearnSubSection.PLAY,
+                isReviewOverlayOpen = false,
+                isReviewCelebrating = true,
                 isPlayImmersive = false,
             ),
         )

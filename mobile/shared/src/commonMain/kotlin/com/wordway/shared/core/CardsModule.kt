@@ -74,6 +74,7 @@ class CardsModule internal constructor(
     private val _state: MutableStateFlow<CardsSlice>
     val state: StateFlow<CardsSlice>
         get() = _state.asStateFlow()
+    private var minigameRoundSeed: Int = 0
 
     init {
         _state = MutableStateFlow(loadInitialSlice())
@@ -668,6 +669,8 @@ class CardsModule internal constructor(
                 kind = kind,
                 eligibleCards = minigameEligibleCards(),
                 maxQuestions = maxQuestions,
+                targetLanguage = activeTrack()?.targetLanguage ?: TargetLanguage.EN,
+                roundSeed = ++minigameRoundSeed,
             )
         }
 
@@ -676,6 +679,7 @@ class CardsModule internal constructor(
             eligibleCards = minigameEligibleCards(),
             targetLanguage = activeTrack()?.targetLanguage ?: TargetLanguage.EN,
             maxQuestions = maxQuestions,
+            roundSeed = ++minigameRoundSeed,
         )
 
     fun startDemoMinigameRound(
@@ -686,6 +690,7 @@ class CardsModule internal constructor(
             kind = kind,
             targetLanguage = activeTrack()?.targetLanguage ?: TargetLanguage.EN,
             maxQuestions = maxQuestions,
+            roundSeed = ++minigameRoundSeed,
         )
 
     fun submitMinigameAnswer(

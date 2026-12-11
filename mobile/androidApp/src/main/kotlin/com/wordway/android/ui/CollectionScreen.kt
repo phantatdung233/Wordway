@@ -16,8 +16,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,11 +28,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -58,10 +56,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
@@ -145,7 +147,6 @@ fun CollectionScreen(
     pendingCreateCard: Boolean = false,
     onConsumePendingCreateCard: () -> Unit = {},
     onShareCardToFriends: ((String) -> Unit)? = null,
-    onStartReview: () -> Unit = {},
     onOpenCamera: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -391,18 +392,9 @@ fun CollectionScreen(
                     }
                 }
             } else {
-                // Dedicated Ôn tập CTA, full-width Search, and unified segmented mastery filter tray
+                // Full-width Search and unified segmented mastery filter tray
                 item {
-                    val hasDueCards = cardsState.dueReviewCount > 0
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        WordwayPrimaryButton(
-                            text = "Ôn tập",
-                            icon = WordwayIconGlyph.REFRESH,
-                            tone = if (hasDueCards) WordwayButtonTone.SUCCESS else WordwayButtonTone.TANGERINE,
-                            compact = true,
-                            onClick = onStartReview,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                         WordwayTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
@@ -1039,7 +1031,6 @@ private fun VocabularyFlashcardTile(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardDetailSheet(
     card: Card,
@@ -1047,6 +1038,8 @@ private fun CardDetailSheet(
     canShareToFriends: Boolean,
     isSpeaking: Boolean,
     onSpeak: () -> Unit,
+    isSpeakingExample: Boolean = false,
+    onSpeakExample: (() -> Unit)? = null,
     onEditPhoto: () -> Unit,
     onShare: () -> Unit,
     onRequestDelete: () -> Unit,
@@ -1054,7 +1047,7 @@ private fun CardDetailSheet(
 ) {
     val (masteryLabel, masteryBg, masteryInk) = cardMasteryBadge(card)
     val coverPhotoUri = card.coverPhoto?.uri?.takeIf { it.isNotBlank() }
-    val canZoomPhoto = coverPhotoUri != null && !coverPhotoUri.startsWith("demo://", ignoreCase = true)
+    val hasRealPhoto = coverPhotoUri != null && !coverPhotoUri.startsWith("demo://", ignoreCase = true)
     var showPhotoZoom by remember(card.id) { mutableStateOf(false) }
 
     WordwayBottomSheet(
@@ -1098,130 +1091,33 @@ private fun CardDetailSheet(
             }
         },
     ) {
-        // 1. Balanced Hero Row: 96dp photo/monogram with corner 44dp edit badge + Term/IPA/Nghe
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Box(modifier = Modifier.size(96.dp)) {
-                if (coverPhotoUri != null) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(20.dp))
-                                .then(
-                                    if (canZoomPhoto) {
-                                        Modifier
-                                            .semantics { contentDescription = "Phóng to ảnh của thẻ ${card.term}" }
-                                            .clickable { showPhotoZoom = true }
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                    ) {
-                        WordwayPhotoVisual(
-                            photoUri = coverPhotoUri,
-                            label = card.term,
-                            modifier = Modifier.fillMaxSize(),
-                            cornerRadius = 20.dp,
-                        )
-                    }
-                } else {
-                    val initial =
-                        card.term
-                            .trim()
-                            .firstOrNull()
-                            ?.uppercaseChar()
-                            ?.toString() ?: "W"
-                    val tileBg =
-                        if (card.mastery == Mastery.MASTERED) {
-                            WordwayColors.ActionGreenSoft
-                        } else {
-                            WordwayColors.HeroPeachBg
-                        }
-                    val tileInk =
-                        if (card.mastery == Mastery.MASTERED) {
-                            WordwayColors.PamGoodInk
-                        } else {
-                            WordwayColors.ActionOrangeInk
-                        }
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(tileBg)
-                                .border(1.5.dp, WordwayColors.BorderTonal, RoundedCornerShape(20.dp))
-                                .semantics { contentDescription = "Thêm ảnh cho thẻ ${card.term}" }
-                                .clickable(onClick = onEditPhoto),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WordwayText(
-                            text = initial,
-                            style = WordwayDesign.typography.displayMetric,
-                            color = tileInk,
-                        )
-                    }
-                }
+        // 1. Visual Hero Photo Stage (or clean badge strip + add-photo chip when text-only)
+        if (hasRealPhoto && coverPhotoUri != null) {
+            val heroShape = RoundedCornerShape(22.dp)
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(192.dp)
+                        .clip(heroShape)
+                        .background(WordwayColors.SurfaceTonal)
+                        .border(1.5.dp, WordwayColors.BorderCrisp, heroShape)
+                        .semantics { contentDescription = "Phóng to ảnh của thẻ ${card.term}" }
+                        .clickable { showPhotoZoom = true },
+            ) {
+                WordwayPhotoVisual(
+                    photoUri = coverPhotoUri,
+                    label = card.term,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 22.dp,
+                    containerColor = WordwayColors.SurfaceTonal,
+                )
                 Box(
                     modifier =
                         Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(44.dp)
-                            .semantics { contentDescription = "Đổi ảnh" }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onEditPhoto,
-                            ).padding(4.dp),
-                    contentAlignment = Alignment.BottomEnd,
+                            .align(Alignment.TopStart)
+                            .padding(12.dp),
                 ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(WordwayColors.SurfaceElevated)
-                                .border(1.5.dp, WordwayColors.ActionOrangePrimary, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WordwayIcon(
-                            glyph = WordwayIconGlyph.EDIT,
-                            tint = WordwayColors.ActionOrangePrimary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                WordwayText(
-                    text = card.term,
-                    style = WordwayDesign.typography.headlineSmall,
-                    color = WordwayColors.InkPrimary,
-                )
-                card.phonetic?.takeIf { it.isNotBlank() }?.let { phonetic ->
-                    WordwayText(
-                        text = phonetic,
-                        style = WordwayDesign.typography.bodySmall,
-                        color = WordwayColors.InkSecondary,
-                    )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    WordwayPillTag(
-                        text = WordwayDisplayLabels.partOfSpeechVi(card.partOfSpeech),
-                        background = WordwayColors.SurfaceTonal,
-                        contentColor = WordwayColors.InkSecondary,
-                        borderColor = WordwayColors.BorderTonal,
-                    )
                     WordwayPillTag(
                         text = masteryLabel,
                         background = masteryBg,
@@ -1229,138 +1125,290 @@ private fun CardDetailSheet(
                         borderColor = null,
                     )
                 }
-                Row(
+                Box(
                     modifier =
                         Modifier
-                            .padding(top = 2.dp)
-                            .width(106.dp)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(WordwayColors.SurfaceElevated)
+                            .border(1.5.dp, WordwayColors.ActionOrangePrimary, CircleShape)
+                            .semantics { contentDescription = "Đổi ảnh" }
+                            .clickable(onClick = onEditPhoto),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WordwayIcon(
+                        glyph = WordwayIconGlyph.EDIT,
+                        tint = WordwayColors.ActionOrangePrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else {
+            val bannerShape = RoundedCornerShape(18.dp)
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(bannerShape)
+                        .background(
+                            if (card.mastery == Mastery.MASTERED) {
+                                WordwayColors.ActionGreenSoft
+                            } else {
+                                WordwayColors.HeroPeachBg
+                            },
+                        ).border(1.5.dp, WordwayColors.BorderTonal, bannerShape)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WordwayPillTag(
+                    text = masteryLabel,
+                    background = WordwayColors.SurfaceElevated,
+                    contentColor = masteryInk,
+                    borderColor = null,
+                )
+                WordwayTonalChip(
+                    text = "Đổi ảnh",
+                    icon = WordwayIconGlyph.PHOTO,
+                    unselectedBg = WordwayColors.SurfaceElevated,
+                    unselectedInk = WordwayColors.ActionOrangeInk,
+                    onClick = onEditPhoto,
+                )
+            }
+        }
+
+        // 2. Term + Phonetic + Pos + Tactile Icon-Only Speaker Button (zero "Nghe" label)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                WordwayText(
+                    text = card.term,
+                    style = WordwayDesign.typography.headlineLarge.copy(fontSize = 26.sp),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = WordwayColors.InkPrimary,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    card.phonetic?.takeIf { it.isNotBlank() }?.let { phonetic ->
+                        WordwayText(
+                            text = phonetic,
+                            style = WordwayDesign.typography.bodyMedium,
+                            color = WordwayColors.InkSecondary,
+                        )
+                    }
+                    WordwayPillTag(
+                        text = WordwayDisplayLabels.partOfSpeechVi(card.partOfSpeech),
+                        background = WordwayColors.SurfaceTonal,
+                        contentColor = WordwayColors.InkSecondary,
+                        borderColor = WordwayColors.BorderTonal,
+                    )
+                }
+            }
+
+            // Icon-only 3D tactile circular speaker CTA (48dp face + 3dp lip)
+            Box(
+                modifier =
+                    Modifier
+                        .size(width = 52.dp, height = 55.dp)
+                        .semantics { contentDescription = "Nghe phát âm ${card.term}" }
+                        .clickable(onClick = onSpeak),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(52.dp)
+                            .align(Alignment.BottomCenter)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSpeaking) {
+                                    WordwayColors.ActionOrangePrimary
+                                } else {
+                                    WordwayColors.BrandTangerineLip
+                                },
+                            ),
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .size(52.dp)
+                            .align(Alignment.TopCenter)
+                            .clip(CircleShape)
                             .background(
                                 if (isSpeaking) {
                                     WordwayColors.SurfaceWarmActive
                                 } else {
-                                    WordwayColors.SurfaceTonal
+                                    WordwayColors.HeroPeachBg
                                 },
                             ).border(
-                                width = if (isSpeaking) 2.dp else 1.5.dp,
+                                width = 2.dp,
                                 color =
                                     if (isSpeaking) {
                                         WordwayColors.ActionOrangePrimary
                                     } else {
-                                        WordwayColors.BorderTonal
+                                        WordwayColors.BrandTangerineBorder
                                     },
-                                shape = RoundedCornerShape(999.dp),
-                            ).semantics { contentDescription = "Nghe phát âm ${card.term}" }
-                            .clickable(onClick = onSpeak)
-                            .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
+                                shape = CircleShape,
+                            ),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier.size(26.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WordwaySpeakerGlyph(
-                            isActive = isSpeaking,
-                            tint = WordwayColors.ActionOrangeInk,
-                            iconSize = 17.dp,
-                        )
-                    }
-                    WordwayText(
-                        text = "Nghe",
-                        style = WordwayDesign.typography.labelChip,
-                        fontWeight = FontWeight.Bold,
-                        color = WordwayColors.ActionOrangeInk,
-                        maxLines = 1,
+                    WordwaySpeakerGlyph(
+                        isActive = isSpeaking,
+                        tint = WordwayColors.ActionOrangePrimary,
+                        iconSize = 22.dp,
                     )
                 }
             }
         }
 
-        // 2. Meaning block directly on sheet surface (zero nested box)
-        WordwayDivider()
+        // 3. Elevated Meaning Card
+        val meaningShape = RoundedCornerShape(18.dp)
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(meaningShape)
+                    .background(WordwayColors.SurfaceTonal)
+                    .border(1.5.dp, WordwayColors.BorderTonal, meaningShape)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             WordwayText(
-                text = "Nghĩa tiếng Việt",
-                style = WordwayDesign.typography.labelNav,
+                text = "NGHĨA TIẾNG VIỆT",
+                style = WordwayDesign.typography.labelNav.copy(letterSpacing = 0.6.sp),
+                fontWeight = FontWeight.ExtraBold,
                 color = WordwayColors.InkTertiary,
             )
             WordwayText(
                 text = card.sense?.takeIf { it.isNotBlank() } ?: "Chưa có nghĩa",
                 style = WordwayDesign.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
                 color = WordwayColors.InkPrimary,
             )
         }
 
-        // 3. Bilingual Example directly on sheet surface (zero nested box, zero left stripe)
+        // 4. Elevated Bilingual Example Card with icon-only Speaker replay & term highlight
         card.example?.let { example ->
-            WordwayDivider()
+            val exampleShape = RoundedCornerShape(18.dp)
+            val highlightedExample =
+                remember(example.target, card.term) {
+                    buildAnnotatedString {
+                        val hit = example.target.indexOf(card.term, ignoreCase = true)
+                        if (hit < 0 || card.term.isBlank()) {
+                            append(example.target)
+                        } else {
+                            append(example.target, 0, hit)
+                            withStyle(
+                                SpanStyle(
+                                    color = WordwayColors.ActionOrangePrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                ),
+                            ) {
+                                append(example.target, hit, hit + card.term.length)
+                            }
+                            append(example.target, hit + card.term.length, example.target.length)
+                        }
+                    }
+                }
+
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(exampleShape)
+                        .background(WordwayColors.SurfaceElevated)
+                        .border(1.5.dp, WordwayColors.BorderCrisp, exampleShape)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                WordwayText(
-                    text = "Ví dụ",
-                    style = WordwayDesign.typography.labelNav,
-                    color = WordwayColors.InkTertiary,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WordwayText(
+                        text = "VÍ DỤ",
+                        style = WordwayDesign.typography.labelNav.copy(letterSpacing = 0.6.sp),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = WordwayColors.InkTertiary,
+                    )
+                    if (onSpeakExample != null) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSpeakingExample) {
+                                            WordwayColors.SurfaceWarmActive
+                                        } else {
+                                            WordwayColors.SurfaceTonal
+                                        },
+                                    ).border(
+                                        width = 1.5.dp,
+                                        color =
+                                            if (isSpeakingExample) {
+                                                WordwayColors.ActionOrangePrimary
+                                            } else {
+                                                WordwayColors.BorderTonal
+                                            },
+                                        shape = CircleShape,
+                                    ).semantics { contentDescription = "Nghe câu ví dụ" }
+                                    .clickable(onClick = onSpeakExample),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WordwaySpeakerGlyph(
+                                isActive = isSpeakingExample,
+                                tint = WordwayColors.ActionOrangePrimary,
+                                iconSize = 16.dp,
+                            )
+                        }
+                    }
+                }
+                BasicText(
+                    text = highlightedExample,
+                    style =
+                        WordwayDesign.typography.bodyLarge.copy(
+                            color = WordwayColors.InkPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                 )
-                WordwayText(
-                    text = example.target,
-                    style = WordwayDesign.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = WordwayColors.InkPrimary,
-                )
-                WordwayText(
-                    text = example.native,
-                    style = WordwayDesign.typography.bodyMedium,
-                    color = WordwayColors.InkSecondary,
-                )
+                if (example.native.isNotBlank()) {
+                    WordwayText(
+                        text = example.native,
+                        style = WordwayDesign.typography.bodyMedium,
+                        color = WordwayColors.InkSecondary,
+                    )
+                }
             }
         }
 
-        // 4. Clean lightweight FSRS Recall Progress Row (zero pill borders / sparkles)
-        WordwayDivider()
+        // 5. Two Compact Memory Metrics Tiles
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                WordwayIcon(
-                    glyph = WordwayIconGlyph.REFRESH,
-                    tint = WordwayColors.InkTertiary,
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 1.8.dp,
-                )
-                WordwayText(
-                    text = "Đã ôn ${card.schedule.totalRecalls} lượt",
-                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                    color = WordwayColors.InkSecondary,
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                WordwayIcon(
-                    glyph = WordwayIconGlyph.CLOCK,
-                    tint = WordwayColors.InkTertiary,
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 1.8.dp,
-                )
-                WordwayText(
-                    text = "Chu kỳ ${card.schedule.intervalDays} ngày",
-                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                    color = WordwayColors.InkSecondary,
-                )
-            }
+            CardDetailMetricTile(
+                icon = WordwayIconGlyph.REFRESH,
+                label = "Đã ôn tập",
+                value = "${card.schedule.totalRecalls} lượt",
+                modifier = Modifier.weight(1f),
+            )
+            CardDetailMetricTile(
+                icon = WordwayIconGlyph.CLOCK,
+                label = "Chu kỳ nhắc",
+                value = "${card.schedule.intervalDays} ngày",
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 
@@ -1371,6 +1419,55 @@ private fun CardDetailSheet(
             sense = card.sense,
             onDismiss = { showPhotoZoom = false },
         )
+    }
+}
+
+@Composable
+private fun CardDetailMetricTile(
+    icon: WordwayIconGlyph,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier =
+            modifier
+                .clip(shape)
+                .background(WordwayColors.SurfaceMuted)
+                .border(1.dp, WordwayColors.BorderCrisp, shape)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(WordwayColors.SurfaceElevated),
+            contentAlignment = Alignment.Center,
+        ) {
+            WordwayIcon(
+                glyph = icon,
+                tint = WordwayColors.ActionOrangeInk,
+                modifier = Modifier.size(15.dp),
+                strokeWidth = 2.dp,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            WordwayText(
+                text = label,
+                style = WordwayDesign.typography.labelNav,
+                color = WordwayColors.InkTertiary,
+            )
+            WordwayText(
+                text = value,
+                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold,
+                color = WordwayColors.InkPrimary,
+            )
+        }
     }
 }
 
@@ -1639,6 +1736,7 @@ internal fun CardDetailHost(
         }
 
     activeDetailCard?.let { card ->
+        val exampleTargetText = card.example?.target.orEmpty()
         CardDetailSheet(
             card = card,
             targetLanguage = activeTargetLang,
@@ -1657,6 +1755,24 @@ internal fun CardDetailHost(
                     term = card.term,
                 )
             },
+            isSpeakingExample =
+                exampleTargetText.isNotBlank() &&
+                    isTtsUtteranceActive(
+                        ttsState = ttsState,
+                        text = exampleTargetText,
+                        language = activeTargetLang.languageCode,
+                    ),
+            onSpeakExample =
+                exampleTargetText.takeIf { it.isNotBlank() }?.let { exampleText ->
+                    {
+                        launchSpeakTerm(
+                            scope = scope,
+                            ttsOrchestrator = ttsOrchestrator,
+                            activeTrack = learnerState.activeTrack,
+                            term = exampleText,
+                        )
+                    }
+                },
             onEditPhoto = { photoSourceSheetCard = card },
             onShare = {
                 onDismiss()

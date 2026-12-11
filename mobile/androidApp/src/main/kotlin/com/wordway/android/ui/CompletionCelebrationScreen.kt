@@ -55,6 +55,7 @@ fun CompletionCelebrationScreen(
     primaryButtonText: String = "Tiếp tục",
     secondaryButtonText: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
+    highlightBadgeText: String? = null,
 ) {
     val view = LocalView.current
     var fireworkNonce by remember { mutableIntStateOf(0) }
@@ -115,6 +116,17 @@ fun CompletionCelebrationScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
+
+                if (!highlightBadgeText.isNullOrBlank()) {
+                    WordwayPillTag(
+                        text = highlightBadgeText,
+                        icon = WordwayIconGlyph.STAR,
+                        background = WordwayColors.HeroPeachBg,
+                        contentColor = WordwayColors.ActionOrangePrimary,
+                        borderColor = WordwayColors.BrandTangerine,
+                        tabularNums = true,
+                    )
+                }
 
                 if (summary.streakDays > 0) {
                     WordwayPillTag(

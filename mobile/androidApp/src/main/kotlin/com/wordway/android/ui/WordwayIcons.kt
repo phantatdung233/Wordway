@@ -58,6 +58,7 @@ enum class WordwayIconGlyph {
     DOWNLOAD,
     PAUSE,
     PLAY,
+    BOOKMARK,
 }
 
 @Composable
@@ -564,6 +565,22 @@ fun WordwayIcon(
                         close()
                     }
                 drawPath(triangle, color = tint)
+            }
+            WordwayIconGlyph.BOOKMARK -> {
+                val ribbon =
+                    Path().apply {
+                        moveTo(w * 0.24f, h * 0.16f)
+                        lineTo(w * 0.76f, h * 0.16f)
+                        lineTo(w * 0.76f, h * 0.84f)
+                        lineTo(w * 0.50f, h * 0.66f)
+                        lineTo(w * 0.24f, h * 0.84f)
+                        close()
+                    }
+                if (filled) {
+                    drawPath(ribbon, color = tint)
+                } else {
+                    drawPath(ribbon, color = tint, style = stroke)
+                }
             }
         }
     }

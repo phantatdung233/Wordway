@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -45,7 +46,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -203,6 +208,7 @@ fun MomentsScreen(
 
     // Feed filter + composer state
     var filterFriendId by remember { mutableStateOf<String?>(null) }
+    var hasNudgedDiscover by remember { mutableStateOf(false) }
     var inviteCodeInput by remember { mutableStateOf("") }
     var shareVisibility by remember { mutableStateOf(MomentVisibility.DIRECT) }
     var selectedCardId by remember(preselectedCardId) { mutableStateOf(preselectedCardId) }
@@ -752,11 +758,15 @@ fun MomentsScreen(
                         }
                     } else {
                         val topItem = momentsState.discoverFeed.first()
+                        val nextItem = momentsState.discoverFeed.getOrNull(1)
                         item(key = "discover-stack-${topItem.momentId}") {
                             val topLang = LanguageCode.fromIsoCode(topItem.targetLanguage.isoCode)
                             DiscoverCardStack(
                                 item = topItem,
+                                nextItem = nextItem,
                                 remainingCount = momentsState.discoverFeed.size,
+                                shouldPeekNudge = !hasNudgedDiscover,
+                                onPeekNudgeFinished = { hasNudgedDiscover = true },
                                 isSpeaking =
                                     isTtsUtteranceActive(
                                         ttsState = ttsState,
@@ -2607,7 +2617,10 @@ private fun MomentsAuthCanvas(
 @Composable
 private fun DiscoverCardStack(
     item: DiscoverMoment,
+    nextItem: DiscoverMoment? = null,
     remainingCount: Int,
+    shouldPeekNudge: Boolean = false,
+    onPeekNudgeFinished: () -> Unit = {},
     isSpeaking: Boolean = false,
     onSpeak: () -> Unit,
     onSave: () -> Unit,
@@ -2615,72 +2628,237 @@ private fun DiscoverCardStack(
     onRefresh: () -> Unit,
     onReport: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val density = LocalDensity.current
     val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val sourceBadge = if (item.isOfficialSeed) "Từ Wordway" else item.senderDisplayName
     val deckShape = RoundedCornerShape(28.dp)
 
+    val cardHeight = 368.dp
+    val offsetX = remember(item.momentId) { Animatable(0f) }
+    val thresholdPx = with(density) { 108.dp.toPx() }
+    var isCommitting by remember(item.momentId) { mutableStateOf(false) }
+    var crossedThresholdHaptic by remember(item.momentId) { mutableStateOf(false) }
+    var userInteracted by remember(item.momentId) { mutableStateOf(false) }
+
+    val dragProgress = (offsetX.value / thresholdPx).coerceIn(-1f, 1f)
+    val rightProgress = dragProgress.coerceAtLeast(0f)
+    val leftProgress = (-dragProgress).coerceAtLeast(0f)
+    val absProgress = abs(dragProgress)
+
+    // One-time subtle directional peek on opening Discover so swipe behavior is learned purely visually
+    LaunchedEffect(item.momentId, shouldPeekNudge) {
+        if (!shouldPeekNudge || isCommitting) return@LaunchedEffect
+        delay(450L)
+        if (userInteracted || isCommitting) return@LaunchedEffect
+        val rightNudge = with(density) { 30.dp.toPx() }
+        val leftNudge = with(density) { -24.dp.toPx() }
+        offsetX.animateTo(rightNudge, tween(210))
+        if (!userInteracted && !isCommitting) {
+            offsetX.animateTo(leftNudge, tween(260))
+        }
+        if (!userInteracted && !isCommitting) {
+            offsetX.animateTo(
+                0f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+            )
+            onPeekNudgeFinished()
+        }
+    }
+
+    fun triggerFling(save: Boolean) {
+        if (isCommitting) return
+        userInteracted = true
+        onPeekNudgeFinished()
+        isCommitting = true
+        if (save) {
+            WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
+        } else {
+            WordwayAndroidHaptics.performTap(view, hapticsEnabled)
+        }
+        scope.launch {
+            offsetX.animateTo(if (save) 1280f else -1280f, tween(230))
+            if (save) onSave() else onNext()
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
+            // Back layer 3 lifts dynamically when swiping
             if (remainingCount >= 3) {
+                val backScale = 0.89f + 0.05f * absProgress
+                val backOffsetY = with(density) { (22.dp - 11.dp * absProgress).toPx() }
                 Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .padding(top = 22.dp)
-                            .height(372.dp)
-                            .clip(deckShape)
+                            .height(cardHeight)
+                            .graphicsLayer {
+                                scaleX = backScale
+                                scaleY = backScale
+                                translationY = backOffsetY
+                            }.clip(deckShape)
                             .background(WordwayColors.StackPeekBack)
                             .border(1.5.dp, WordwayColors.BorderCrisp, deckShape),
                 )
             }
+
+            // Underlying next card previews real upcoming moment and rises smoothly during drag
             if (remainingCount >= 2) {
+                val midScale = 0.945f + 0.055f * absProgress
+                val midOffsetY = with(density) { (11.dp * (1f - absProgress)).toPx() }
+                val midAlpha = 0.82f + 0.18f * absProgress
                 Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .padding(top = 11.dp)
-                            .height(372.dp)
-                            .clip(deckShape)
+                            .height(cardHeight)
+                            .graphicsLayer {
+                                scaleX = midScale
+                                scaleY = midScale
+                                translationY = midOffsetY
+                                alpha = midAlpha
+                            }.clip(deckShape)
                             .background(WordwayColors.StackPeekMid)
                             .border(1.5.dp, WordwayColors.BorderCrisp, deckShape),
-                )
+                ) {
+                    if (nextItem != null) {
+                        WordwayPhotoVisual(
+                            photoUri = nextItem.photoUrl,
+                            label = nextItem.topic,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 28.dp,
+                            containerColor = WordwayColors.StackPeekMid,
+                            withBottomScrim = true,
+                        )
+                        Column(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            WordwayText(
+                                text = nextItem.term,
+                                style = WordwayDesign.typography.headlineSmall,
+                                color = WordwayColors.InkOnDark.copy(alpha = 0.9f),
+                            )
+                            nextItem.sense.takeIf { it.isNotBlank() }?.let { nextSense ->
+                                WordwayText(
+                                    text = nextSense,
+                                    style = WordwayDesign.typography.bodySmall,
+                                    color = WordwayColors.InkOnDark.copy(alpha = 0.78f),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            SwipeableMomentCard(
-                cardKey = item.momentId,
-                rightStampText = "LƯU THẺ",
-                leftStampText = "BỎ QUA",
-                hapticsEnabled = hapticsEnabled,
-                onSwipeRight = onSave,
-                onSwipeLeft = onNext,
-            ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(372.dp)
-                            .clip(deckShape)
-                            .background(WordwayColors.SurfaceElevated)
-                            .border(2.dp, WordwayColors.BorderCrisp, deckShape),
-                ) {
-                    WordwayPhotoVisual(
-                        photoUri = item.photoUrl,
-                        label = item.topic,
-                        modifier = Modifier.fillMaxSize(),
-                        cornerRadius = 28.dp,
-                        containerColor = WordwayColors.SurfaceTonal,
-                        withBottomScrim = true,
-                    )
+            // Active top Discover swipe card with rich directional glow, arc follow, and center iconic emblem
+            val dynamicBorder =
+                when {
+                    rightProgress > 0.04f ->
+                        lerp(WordwayColors.BorderCrisp, WordwayColors.ActionGreenPrimary, rightProgress)
+                    leftProgress > 0.04f ->
+                        lerp(WordwayColors.BorderCrisp, WordwayColors.DangerPrimary, leftProgress)
+                    else -> WordwayColors.BorderCrisp
+                }
 
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(cardHeight)
+                        .graphicsLayer {
+                            translationX = offsetX.value
+                            translationY = abs(offsetX.value) * 0.045f
+                            rotationZ = (offsetX.value / 21f).coerceIn(-16f, 16f)
+                        }.pointerInput(item.momentId) {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    userInteracted = true
+                                    onPeekNudgeFinished()
+                                    scope.launch { offsetX.stop() }
+                                    crossedThresholdHaptic = abs(offsetX.value) >= thresholdPx
+                                },
+                                onDragCancel = {
+                                    if (!isCommitting) {
+                                        crossedThresholdHaptic = false
+                                        scope.launch {
+                                            offsetX.animateTo(
+                                                0f,
+                                                spring(
+                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (isCommitting) return@detectHorizontalDragGestures
+                                    val currentX = offsetX.value
+                                    when {
+                                        currentX >= thresholdPx -> triggerFling(save = true)
+                                        currentX <= -thresholdPx -> triggerFling(save = false)
+                                        else -> {
+                                            crossedThresholdHaptic = false
+                                            scope.launch {
+                                                offsetX.animateTo(
+                                                    0f,
+                                                    spring(
+                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                            ) { change, dragAmount ->
+                                if (isCommitting) return@detectHorizontalDragGestures
+                                if (abs(dragAmount) > 0f) {
+                                    change.consume()
+                                    val nextX = offsetX.value + dragAmount
+                                    val nowCrossed = abs(nextX) >= thresholdPx
+                                    if (nowCrossed && !crossedThresholdHaptic) {
+                                        crossedThresholdHaptic = true
+                                        WordwayAndroidHaptics.performTap(view, hapticsEnabled)
+                                    } else if (!nowCrossed) {
+                                        crossedThresholdHaptic = false
+                                    }
+                                    scope.launch {
+                                        offsetX.snapTo(nextX)
+                                    }
+                                }
+                            }
+                        }.clip(deckShape)
+                        .background(WordwayColors.SurfaceElevated)
+                        .border(2.dp, dynamicBorder, deckShape),
+            ) {
+                WordwayPhotoVisual(
+                    photoUri = item.photoUrl,
+                    label = item.topic,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 28.dp,
+                    containerColor = WordwayColors.SurfaceTonal,
+                    withBottomScrim = true,
+                )
+
+                // Top glass source + language pills & Refresh/Report icons
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp).align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp).align(Alignment.TopCenter),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -2697,87 +2875,353 @@ private fun DiscoverCardStack(
                                 color = WordwayColors.InkOnDark,
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(WordwayColors.CameraGlass)
-                                        .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
-                                        .semantics { contentDescription = "Làm mới Khám phá" }
-                                        .clickable(onClick = onRefresh),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                WordwayIcon(
-                                    glyph = WordwayIconGlyph.REFRESH,
-                                    tint = WordwayColors.InkOnDark,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(WordwayColors.CameraGlass)
-                                        .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
-                                        .semantics { contentDescription = "Báo cáo thẻ" }
-                                        .clickable(onClick = onReport),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                WordwayIcon(
-                                    glyph = WordwayIconGlyph.FLAG,
-                                    tint = WordwayColors.InkOnDark,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
+                        WordwayPillTag(
+                            text = item.targetLanguage.isoCode.uppercase(),
+                            background = WordwayColors.CameraGlass,
+                            contentColor = WordwayColors.InkOnDark,
+                            borderColor = WordwayColors.CameraGlassStroke,
+                        )
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(18.dp).align(Alignment.BottomCenter),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            WordwayText(
-                                text = item.term,
-                                style = WordwayDesign.typography.headlineLarge,
-                                color = WordwayColors.InkOnDark,
-                            )
-                            WordwayText(
-                                text = formatSenseAndPhonetic(item.sense, item.phonetic),
-                                style = WordwayDesign.typography.bodyMedium,
-                                color = WordwayColors.InkOnDark.copy(alpha = 0.9f),
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier =
                                 Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(WordwayColors.BrandTangerine)
-                                    .border(2.dp, WordwayColors.SurfaceElevated, CircleShape)
-                                    .semantics { contentDescription = "Nghe phát âm từ" }
-                                    .clickable(onClick = onSpeak),
+                                    .background(WordwayColors.CameraGlass)
+                                    .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
+                                    .semantics { contentDescription = "Làm mới Khám phá" }
+                                    .clickable(onClick = onRefresh),
                             contentAlignment = Alignment.Center,
                         ) {
-                            WordwaySpeakerGlyph(
-                                isActive = isSpeaking,
-                                tint = WordwayColors.InkPrimary,
-                                iconSize = 20.dp,
+                            WordwayIcon(
+                                glyph = WordwayIconGlyph.REFRESH,
+                                tint = WordwayColors.InkOnDark,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(WordwayColors.CameraGlass)
+                                    .border(1.dp, WordwayColors.CameraGlassStroke, CircleShape)
+                                    .semantics { contentDescription = "Báo cáo thẻ" }
+                                    .clickable(onClick = onReport),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WordwayIcon(
+                                glyph = WordwayIconGlyph.FLAG,
+                                tint = WordwayColors.InkOnDark,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
+
+                // Bottom vocabulary overlay & Speaker CTA
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(18.dp).align(Alignment.BottomCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (item.topic.isNotBlank()) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(WordwayColors.CameraGlass)
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                            ) {
+                                WordwayText(
+                                    text = item.topic,
+                                    style = WordwayDesign.typography.labelNav,
+                                    color = WordwayColors.InkOnDark.copy(alpha = 0.92f),
+                                )
+                            }
+                        }
+                        WordwayText(
+                            text = item.term,
+                            style = WordwayDesign.typography.headlineLarge,
+                            color = WordwayColors.InkOnDark,
+                        )
+                        WordwayText(
+                            text = formatSenseAndPhonetic(item.sense, item.phonetic),
+                            style = WordwayDesign.typography.bodyMedium,
+                            color = WordwayColors.InkOnDark.copy(alpha = 0.92f),
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(WordwayColors.BrandTangerine)
+                                .border(2.dp, WordwayColors.SurfaceElevated, CircleShape)
+                                .semantics { contentDescription = "Nghe phát âm từ" }
+                                .clickable(onClick = onSpeak),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        WordwaySpeakerGlyph(
+                            isActive = isSpeaking,
+                            tint = WordwayColors.InkPrimary,
+                            iconSize = 20.dp,
+                        )
+                    }
+                }
+
+                // Directional color wash + centered iconic medallion during swipe (zero text stamps)
+                if (rightProgress > 0.02f) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors =
+                                            listOf(
+                                                WordwayColors.ActionGreenPrimary.copy(alpha = 0.44f * rightProgress),
+                                                WordwayColors.ActionGreenPrimary.copy(alpha = 0.14f * rightProgress),
+                                            ),
+                                    ),
+                                ),
+                    )
+                    SwipeDirectionMedallion(
+                        glyph = WordwayIconGlyph.BOOKMARK,
+                        filled = true,
+                        tintColor = WordwayColors.ActionGreenPrimary,
+                        progress = rightProgress,
+                        tiltDegrees = -8f,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+
+                if (leftProgress > 0.02f) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors =
+                                            listOf(
+                                                WordwayColors.DangerPrimary.copy(alpha = 0.14f * leftProgress),
+                                                WordwayColors.DangerPrimary.copy(alpha = 0.42f * leftProgress),
+                                            ),
+                                    ),
+                                ),
+                    )
+                    SwipeDirectionMedallion(
+                        glyph = WordwayIconGlyph.CLOSE,
+                        filled = false,
+                        tintColor = WordwayColors.DangerPrimary,
+                        progress = leftProgress,
+                        tiltDegrees = 8f,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             }
         }
 
-        SwipeHintBar(remainingCount = remainingCount, leftLabel = "bỏ qua")
+        // Purely visual non-text directional action dock: ← (Skip ✕)   1/N   (Bookmark) →
+        DiscoverNonTextActionDock(
+            remainingCount = remainingCount,
+            leftProgress = leftProgress,
+            rightProgress = rightProgress,
+            onSkipTap = { triggerFling(save = false) },
+            onSaveTap = { triggerFling(save = true) },
+        )
+    }
+}
+
+@Composable
+private fun SwipeDirectionMedallion(
+    glyph: WordwayIconGlyph,
+    filled: Boolean,
+    tintColor: Color,
+    progress: Float,
+    tiltDegrees: Float,
+    modifier: Modifier = Modifier,
+) {
+    val scale = 0.58f + 0.54f * progress
+    Box(
+        modifier =
+            modifier
+                .size(92.dp)
+                .scale(scale)
+                .alpha((progress * 1.25f).coerceIn(0f, 1f))
+                .graphicsLayer { rotationZ = tiltDegrees * (1f - progress * 0.35f) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(tintColor.copy(alpha = 0.25f)),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(tintColor)
+                    .border(3.dp, WordwayColors.InkOnDark, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            WordwayIcon(
+                glyph = glyph,
+                tint = WordwayColors.InkOnDark,
+                filled = filled,
+                modifier = Modifier.size(34.dp),
+                strokeWidth = 3.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiscoverNonTextActionDock(
+    remainingCount: Int,
+    leftProgress: Float,
+    rightProgress: Float,
+    onSkipTap: () -> Unit,
+    onSaveTap: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Left cluster: chevron cue + tactile 3D Skip (X) button synced with left swipe
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WordwayIcon(
+                glyph = WordwayIconGlyph.BACK,
+                tint = WordwayColors.DangerPrimary.copy(alpha = 0.45f + 0.55f * leftProgress),
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .scale(1f + 0.18f * leftProgress),
+                strokeWidth = 2.6.dp,
+            )
+            DiscoverCircleSwipeButton(
+                glyph = WordwayIconGlyph.CLOSE,
+                filledOnActive = false,
+                activeColor = WordwayColors.DangerPrimary,
+                lipIdleColor = WordwayColors.DangerPrimary.copy(alpha = 0.28f),
+                progress = leftProgress,
+                contentDescription = "Bỏ qua thẻ",
+                onClick = onSkipTap,
+            )
+        }
+
+        // Pure numeric counter (zero text words)
+        Box(
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(WordwayColors.SurfaceTonal)
+                    .border(1.5.dp, WordwayColors.BorderTonal, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            WordwayText(
+                text = "1/$remainingCount",
+                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold,
+                color = WordwayColors.ActionOrangeInk,
+            )
+        }
+
+        // Right cluster: tactile 3D Save (Bookmark) button + chevron cue synced with right swipe
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DiscoverCircleSwipeButton(
+                glyph = WordwayIconGlyph.BOOKMARK,
+                filledOnActive = true,
+                activeColor = WordwayColors.ActionGreenPrimary,
+                lipIdleColor = WordwayColors.ActionGreenPrimary.copy(alpha = 0.28f),
+                progress = rightProgress,
+                contentDescription = "Lưu thẻ",
+                onClick = onSaveTap,
+            )
+            WordwayIcon(
+                glyph = WordwayIconGlyph.FORWARD,
+                tint = WordwayColors.ActionGreenPrimary.copy(alpha = 0.45f + 0.55f * rightProgress),
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .scale(1f + 0.18f * rightProgress),
+                strokeWidth = 2.6.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiscoverCircleSwipeButton(
+    glyph: WordwayIconGlyph,
+    filledOnActive: Boolean,
+    activeColor: Color,
+    lipIdleColor: Color,
+    progress: Float,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val scale = 1f + 0.20f * progress
+    val faceColor = lerp(WordwayColors.SurfaceElevated, activeColor, progress)
+    val borderColor = lerp(activeColor.copy(alpha = 0.48f), activeColor, progress)
+    val lipColor = lerp(lipIdleColor, activeColor.copy(alpha = 0.72f), progress)
+    val iconColor = lerp(activeColor, WordwayColors.InkOnDark, progress)
+    val lipDepth = 4.dp
+
+    Box(
+        modifier =
+            Modifier
+                .size(width = 60.dp, height = 60.dp + lipDepth)
+                .scale(scale)
+                .semantics { this.contentDescription = contentDescription }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                ),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(60.dp)
+                    .align(Alignment.BottomCenter)
+                    .clip(CircleShape)
+                    .background(lipColor),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .size(60.dp)
+                    .align(Alignment.TopCenter)
+                    .clip(CircleShape)
+                    .background(faceColor)
+                    .border(2.dp, borderColor, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            WordwayIcon(
+                glyph = glyph,
+                tint = iconColor,
+                filled = filledOnActive && progress > 0.18f,
+                modifier = Modifier.size(26.dp),
+                strokeWidth = 2.6.dp,
+            )
+        }
     }
 }

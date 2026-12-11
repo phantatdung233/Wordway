@@ -328,7 +328,7 @@ fun ReviewScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         WordwayGhostButton(
-                            text = "Bộ thẻ",
+                            text = "Ôn tập",
                             icon = WordwayIconGlyph.BACK,
                             onClick = onExitReviewSession,
                         )
