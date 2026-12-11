@@ -48,3 +48,7 @@ __pycache__/
 *.keystore
 *.p8
 *.p12
+
+# Token-saving local MCP indexes
+.code-review-graph/
+.context-mode/
