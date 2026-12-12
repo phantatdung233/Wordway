@@ -3,7 +3,7 @@
 > Ứng dụng học từ vựng theo ngữ cảnh dành cho người Việt — chụp ảnh, nói hoặc nhập chữ để học từ mới bằng AI ngoại tuyến (Gemma 4 trên thiết bị) hoặc AI đám mây, ôn tập theo thuật toán lặp lại ngắt quãng FSRS-5, luyện mini-game và chia sẻ khoảnh khắc học tập cùng nhóm bạn.
 
 [![Wordway CI](https://github.com/phantatdung233/Wordway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/phantatdung233/Wordway/actions/workflows/ci.yml)
-[![Latest Debug APK](https://img.shields.io/github/v/release/phantatdung233/Wordway?include_prereleases&label=Android%20APK)](https://github.com/phantatdung233/Wordway/releases/latest)
+[![Wordway Android APK](https://img.shields.io/github/v/release/phantatdung233/Wordway?label=Android%20APK)](https://github.com/phantatdung233/Wordway/releases/latest)
 
 ---
 
@@ -19,7 +19,11 @@
 
 ## Cài nhanh trên Android (không cần build)
 
-Tải file **`androidApp-debug.apk`** mới nhất tại trang [GitHub Releases](https://github.com/phantatdung233/Wordway/releases/latest) và cài trực tiếp lên điện thoại Android (Android 8.0+ / API 26+).
+Tải file APK mới nhất tại trang [GitHub Releases](https://github.com/phantatdung233/Wordway/releases/latest) và cài trực tiếp lên điện thoại Android (Android 8.0+ / API 26+):
+
+- **`Wordway-v1.0.0-arm64.apk`** *(khuyên dùng)* — gọn nhẹ cho hầu hết điện thoại Android hiện đại (`arm64-v8a`).
+- **`Wordway-v1.0.0-universal.apk`** — tương thích mọi kiến trúc CPU (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
+- Kèm **`SHA256SUMS.txt`** để đối chiếu toàn vẹn file sau khi tải.
 
 ---
 
@@ -76,15 +80,17 @@ pnpm dev:stack
 ### Bước 3: Build và cài ứng dụng Android
 
 ```bash
-# Nạp cấu hình từ .env rồi build Debug APK
+# Nạp cấu hình từ .env rồi build APK (bản universal hoặc gọn cho arm64)
 set -a && source .env && set +a
 (cd mobile && ./gradlew :androidApp:assembleDebug)
+# Hoặc chỉ build cho điện thoại 64-bit (arm64-v8a):
+(cd mobile && ./gradlew :androidApp:assembleDebug -PWORDWAY_ABI_FILTERS=arm64-v8a)
 
 # Cài lên điện thoại Android đang cắm cáp USB (adb)
-adb install -r mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb install -r mobile/androidApp/build/outputs/apk/debug/wordway-v1.0.0-debug.apk
 ```
 
-File APK đầu ra nằm tại `mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk`.
+File APK đầu ra nằm tại `mobile/androidApp/build/outputs/apk/debug/wordway-v1.0.0-debug.apk` (hoặc `wordway-v1.0.0-arm64-debug.apk` khi lọc ABI).
 
 ---
 

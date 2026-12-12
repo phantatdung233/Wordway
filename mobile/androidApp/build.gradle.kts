@@ -84,6 +84,23 @@ val releaseMomentsConfigValid =
     isValidReleaseMomentsUrl(configuredMomentsBaseUrl) &&
         isValidReleaseGoogleClientId(configuredGoogleWebClientId)
 val releaseEnableMoments = releaseMomentsRequested && releaseMomentsConfigValid
+val appVersion = resolveConfigValue("WORDWAY_APP_VERSION", "1.0.0")
+val appVersionCode = resolveConfigValue("WORDWAY_APP_VERSION_CODE", "2").toIntOrNull()?.coerceAtLeast(1) ?: 2
+val requestedAbiFilters =
+    resolveConfigValue("WORDWAY_ABI_FILTERS")
+        .split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+val apkArchiveSuffix =
+    when {
+        requestedAbiFilters.isEmpty() -> ""
+        requestedAbiFilters == listOf("arm64-v8a") -> "-arm64"
+        else -> "-${requestedAbiFilters.joinToString("-")}"
+    }
+
+base {
+    archivesName.set("wordway-v$appVersion$apkArchiveSuffix")
+}
 
 android {
     namespace = "com.wordway.android"
@@ -102,8 +119,13 @@ android {
             libs.versions.android.targetSdk
                 .get()
                 .toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersion
+        if (requestedAbiFilters.isNotEmpty()) {
+            ndk {
+                abiFilters += requestedAbiFilters
+            }
+        }
 
         val cloudBaseUrl = resolveConfigValue("WORDWAY_CLOUD_BASE_URL")
         val momentsBaseUrl = configuredMomentsBaseUrl
@@ -112,7 +134,6 @@ android {
         val playIntegrityCloudProjectNumber = resolveConfigValue("WORDWAY_PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER")
         val privacyPolicyUrl = resolveConfigValue("WORDWAY_PRIVACY_POLICY_URL", "https://wordway.app/privacy")
         val termsUrl = resolveConfigValue("WORDWAY_TERMS_URL", "https://wordway.app/terms")
-        val appVersion = resolveConfigValue("WORDWAY_APP_VERSION", versionName ?: "1.0.0")
 
         buildConfigField("String", "WORDWAY_CLOUD_BASE_URL", quoteForBuildConfig(cloudBaseUrl))
         buildConfigField("String", "WORDWAY_MOMENTS_BASE_URL", quoteForBuildConfig(momentsBaseUrl))
