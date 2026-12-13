@@ -84,8 +84,8 @@ val releaseMomentsConfigValid =
     isValidReleaseMomentsUrl(configuredMomentsBaseUrl) &&
         isValidReleaseGoogleClientId(configuredGoogleWebClientId)
 val releaseEnableMoments = releaseMomentsRequested && releaseMomentsConfigValid
-val appVersion = resolveConfigValue("WORDWAY_APP_VERSION", "1.0.0")
-val appVersionCode = resolveConfigValue("WORDWAY_APP_VERSION_CODE", "2").toIntOrNull()?.coerceAtLeast(1) ?: 2
+val appVersion = resolveConfigValue("WORDWAY_APP_VERSION", "1.0.1")
+val appVersionCode = resolveConfigValue("WORDWAY_APP_VERSION_CODE", "3").toIntOrNull()?.coerceAtLeast(1) ?: 3
 val requestedAbiFilters =
     resolveConfigValue("WORDWAY_ABI_FILTERS")
         .split(',')

@@ -21,8 +21,8 @@
 
 Tải file APK mới nhất tại trang [GitHub Releases](https://github.com/phantatdung233/Wordway/releases/latest) và cài trực tiếp lên điện thoại Android (Android 8.0+ / API 26+):
 
-- **`Wordway-v1.0.0-arm64.apk`** *(khuyên dùng)* — gọn nhẹ cho hầu hết điện thoại Android hiện đại (`arm64-v8a`).
-- **`Wordway-v1.0.0-universal.apk`** — tương thích mọi kiến trúc CPU (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
+- **`Wordway-v1.0.1-arm64.apk`** *(khuyên dùng)* — gọn nhẹ cho hầu hết điện thoại Android hiện đại (`arm64-v8a`).
+- **`Wordway-v1.0.1-universal.apk`** — tương thích mọi kiến trúc CPU (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
 - Kèm **`SHA256SUMS.txt`** để đối chiếu toàn vẹn file sau khi tải.
 
 ---
@@ -87,10 +87,10 @@ set -a && source .env && set +a
 (cd mobile && ./gradlew :androidApp:assembleDebug -PWORDWAY_ABI_FILTERS=arm64-v8a)
 
 # Cài lên điện thoại Android đang cắm cáp USB (adb)
-adb install -r mobile/androidApp/build/outputs/apk/debug/wordway-v1.0.0-debug.apk
+adb install -r mobile/androidApp/build/outputs/apk/debug/wordway-v1.0.1-debug.apk
 ```
 
-File APK đầu ra nằm tại `mobile/androidApp/build/outputs/apk/debug/wordway-v1.0.0-debug.apk` (hoặc `wordway-v1.0.0-arm64-debug.apk` khi lọc ABI).
+File APK đầu ra nằm tại `mobile/androidApp/build/outputs/apk/debug/wordway-v1.0.1-debug.apk` (hoặc `wordway-v1.0.1-arm64-debug.apk` khi lọc ABI).
 
 ---
 
