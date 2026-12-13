@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -58,8 +59,8 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -69,10 +70,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -86,7 +88,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -705,16 +709,23 @@ fun WordwayGhostButton(
     modifier: Modifier = Modifier,
     icon: WordwayIconGlyph? = null,
     isDanger: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val bg =
         when {
+            !enabled -> Color.Transparent
             isPressed && isDanger -> WordwayColors.DangerSoft
             isPressed -> WordwayColors.SurfaceMuted
             else -> Color.Transparent
         }
-    val fg = if (isDanger) WordwayColors.DangerInk else WordwayColors.ActionOrangePrimary
+    val fg =
+        when {
+            !enabled -> WordwayColors.InkTertiary.copy(alpha = 0.55f)
+            isDanger -> WordwayColors.DangerInk
+            else -> WordwayColors.ActionOrangePrimary
+        }
 
     Row(
         modifier =
@@ -725,6 +736,7 @@ fun WordwayGhostButton(
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
+                    enabled = enabled,
                     onClick = onClick,
                 ).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -758,13 +770,14 @@ fun WordwayIconButton(
     tint: Color = WordwayColors.InkPrimary,
     contentDescription: String? = null,
     isPulsing: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val haptic = LocalHapticFeedback.current
     val hapticsEnabled = LocalWordwayHapticsEnabled.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressOffset by animateDpAsState(
-        targetValue = if (isPressed) 2.dp else 0.dp,
+        targetValue = if (isPressed && enabled) 2.dp else 0.dp,
         animationSpec = tween(75),
         label = "iconBtnPress",
     )
@@ -783,6 +796,7 @@ fun WordwayIconButton(
                 ).clickable(
                     interactionSource = interactionSource,
                     indication = null,
+                    enabled = enabled,
                     onClick = {
                         performWordwayHapticIfEnabled(haptic, hapticsEnabled)
                         onClick()
@@ -1101,15 +1115,21 @@ fun WordwayBottomSheet(
     body: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val fallbackSheetHeightPx = remember(density) { with(density) { 640.dp.toPx() } }
     val scrimAlpha = remember { Animatable(0f) }
-    val sheetTranslatePx = remember { Animatable(420f) }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val openProgress = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
+    var measuredHeightPx by remember { mutableFloatStateOf(0f) }
     var isClosing by remember { mutableStateOf(false) }
+    val sheetEnterEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val sheetExitEasing = remember { CubicBezierEasing(0.4f, 0f, 1f, 1f) }
 
     LaunchedEffect(Unit) {
+        withFrameNanos { }
         coroutineScope {
-            launch { scrimAlpha.animateTo(1f, tween(durationMillis = 190, easing = FastOutSlowInEasing)) }
-            launch { sheetTranslatePx.animateTo(0f, tween(durationMillis = 240, easing = FastOutSlowInEasing)) }
+            launch { scrimAlpha.animateTo(1f, tween(durationMillis = 200, easing = FastOutSlowInEasing)) }
+            launch { openProgress.animateTo(1f, tween(durationMillis = 260, easing = sheetEnterEasing)) }
         }
     }
 
@@ -1117,26 +1137,27 @@ fun WordwayBottomSheet(
         if (!isClosing) {
             isClosing = true
             scope.launch {
+                val targetHeight = if (measuredHeightPx > 0f) measuredHeightPx else fallbackSheetHeightPx
+                val visibleFraction = (openProgress.value - dragOffsetY.value / targetHeight).coerceIn(0f, 1f)
+                openProgress.snapTo(visibleFraction)
+                dragOffsetY.snapTo(0f)
+                val durationMs = (190f * visibleFraction).toInt().coerceIn(90, 210)
                 coroutineScope {
-                    launch { scrimAlpha.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing)) }
                     launch {
-                        sheetTranslatePx.animateTo(
-                            420f,
-                            tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        scrimAlpha.animateTo(
+                            0f,
+                            tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
                         )
                     }
+                    launch { openProgress.animateTo(0f, tween(durationMillis = durationMs, easing = sheetExitEasing)) }
                 }
                 onDismissRequest()
             }
         }
     }
 
-    val animatedDragPx by animateFloatAsState(
-        targetValue = dragOffsetPx,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-        label = "sheetDrag",
-    )
     val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    val scrimBaseColor = Color(0xFF1F1610)
 
     Dialog(
         onDismissRequest = dismissSmoothly,
@@ -1147,24 +1168,28 @@ fun WordwayBottomSheet(
             ),
     ) {
         val dialogView = LocalView.current
-        SideEffect {
-            val window = (dialogView.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-            window.setDimAmount(0f)
-            window.setWindowAnimations(0)
-            WindowCompat.setDecorFitsSystemWindows(window, false)
-            @Suppress("DEPRECATION")
-            run {
-                window.statusBarColor = android.graphics.Color.TRANSPARENT
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        DisposableEffect(dialogView) {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                window.setDimAmount(0f)
+                window.setWindowAnimations(0)
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                @Suppress("DEPRECATION")
+                run {
+                    window.statusBarColor = android.graphics.Color.TRANSPARENT
+                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                }
             }
+            onDispose { }
         }
         BackHandler(enabled = true, onBack = dismissSmoothly)
         Box(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF1F1610).copy(alpha = 0.48f * scrimAlpha.value))
-                    .clickable(
+                    .drawBehind {
+                        drawRect(scrimBaseColor.copy(alpha = 0.48f * scrimAlpha.value))
+                    }.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = dismissSmoothly,
@@ -1177,8 +1202,14 @@ fun WordwayBottomSheet(
                         .fillMaxWidth()
                         .padding(top = 56.dp)
                         .imePadding()
-                        .graphicsLayer {
-                            translationY = (sheetTranslatePx.value + animatedDragPx).coerceAtLeast(0f)
+                        .onSizeChanged { size ->
+                            if (size.height > 0) {
+                                measuredHeightPx = size.height.toFloat()
+                            }
+                        }.graphicsLayer {
+                            val heightPx = if (measuredHeightPx > 0f) measuredHeightPx else fallbackSheetHeightPx
+                            alpha = if (measuredHeightPx > 0f) 1f else 0f
+                            translationY = ((1f - openProgress.value) * heightPx + dragOffsetY.value).coerceAtLeast(0f)
                         }.clip(sheetShape)
                         .background(WordwayColors.SurfaceElevated)
                         .border(1.5.dp, WordwayColors.BorderCrisp, sheetShape)
@@ -1198,13 +1229,22 @@ fun WordwayBottomSheet(
                                 orientation = Orientation.Vertical,
                                 state =
                                     rememberDraggableState { delta ->
-                                        dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+                                        if (!isClosing) {
+                                            scope.launch {
+                                                dragOffsetY.snapTo((dragOffsetY.value + delta).coerceAtLeast(0f))
+                                            }
+                                        }
                                     },
                                 onDragStopped = { velocity ->
-                                    if (dragOffsetPx > 140f || velocity > 900f) {
+                                    if (!isClosing && (dragOffsetY.value > 140f || velocity > 900f)) {
                                         dismissSmoothly()
-                                    } else {
-                                        dragOffsetPx = 0f
+                                    } else if (!isClosing) {
+                                        scope.launch {
+                                            dragOffsetY.animateTo(
+                                                0f,
+                                                spring(dampingRatio = 0.85f, stiffness = 540f),
+                                            )
+                                        }
                                     }
                                 },
                             ).padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
@@ -1386,38 +1426,67 @@ fun WordwayDialog(
     badgeTint: Color = WordwayColors.ActionOrangePrimary,
     body: @Composable ColumnScope.() -> Unit,
 ) {
-    var appeared by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { appeared = true }
+    val scope = rememberCoroutineScope()
+    val dialogScale = remember { Animatable(0.92f) }
+    val dialogAlpha = remember { Animatable(0f) }
+    var isClosing by remember { mutableStateOf(false) }
 
-    val scale by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0.90f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-        label = "dialogScale",
-    )
-    val alpha by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(170),
-        label = "dialogAlpha",
-    )
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            launch { dialogAlpha.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing)) }
+            launch { dialogScale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 480f)) }
+        }
+    }
+
+    fun dismissSmoothly(callback: () -> Unit = onDismissRequest) {
+        if (!isClosing) {
+            isClosing = true
+            scope.launch {
+                coroutineScope {
+                    launch { dialogAlpha.animateTo(0f, tween(durationMillis = 130, easing = FastOutSlowInEasing)) }
+                    launch { dialogScale.animateTo(0.94f, tween(durationMillis = 130, easing = FastOutSlowInEasing)) }
+                }
+                callback()
+            }
+        }
+    }
+
     val cardShape = RoundedCornerShape(28.dp)
 
     Dialog(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = { dismissSmoothly(onDismissRequest) },
         properties =
             DialogProperties(
                 usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false,
             ),
     ) {
+        val dialogView = LocalView.current
+        DisposableEffect(dialogView) {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                window.setDimAmount(0f)
+                window.setWindowAnimations(0)
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                @Suppress("DEPRECATION")
+                run {
+                    window.statusBarColor = android.graphics.Color.TRANSPARENT
+                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                }
+            }
+            onDispose { }
+        }
+        BackHandler(enabled = true) { dismissSmoothly(onDismissRequest) }
         Box(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(WordwayColors.CameraDark.copy(alpha = 0.52f * alpha))
-                    .clickable(
+                    .drawBehind {
+                        drawRect(WordwayColors.CameraDark.copy(alpha = 0.52f * dialogAlpha.value))
+                    }.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onDismissRequest,
+                        onClick = { dismissSmoothly(onDismissRequest) },
                     ).padding(horizontal = 22.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -1425,9 +1494,11 @@ fun WordwayDialog(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .scale(scale)
-                        .alpha(alpha)
-                        .clickable(
+                        .graphicsLayer {
+                            scaleX = dialogScale.value
+                            scaleY = dialogScale.value
+                            alpha = dialogAlpha.value
+                        }.clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {},
@@ -1460,7 +1531,7 @@ fun WordwayDialog(
                                 .padding(horizontal = 20.dp, vertical = 18.dp),
                     ) {
                         WordwaySheetCloseButton(
-                            onClick = onDismissRequest,
+                            onClick = { dismissSmoothly(onDismissRequest) },
                             modifier = Modifier.align(Alignment.TopEnd),
                         )
                         Column(
@@ -1529,7 +1600,7 @@ fun WordwayDialog(
                             ) {
                                 WordwaySecondaryButton(
                                     text = dismissLabel,
-                                    onClick = dismissAction,
+                                    onClick = { dismissSmoothly(dismissAction) },
                                     compact = true,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -1553,7 +1624,7 @@ fun WordwayDialog(
                                 if (dismissLabel != null && dismissAction != null) {
                                     WordwaySecondaryButton(
                                         text = dismissLabel,
-                                        onClick = dismissAction,
+                                        onClick = { dismissSmoothly(dismissAction) },
                                         compact = true,
                                         modifier = Modifier.fillMaxWidth(),
                                     )

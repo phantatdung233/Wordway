@@ -103,9 +103,19 @@ class WordwayM3ProgressMinigameAndPamTest {
             assertEquals(3, savedCardsMilestone.currentValue)
             assertEquals(10, savedCardsMilestone.targetValue)
             assertEquals(1, savedCardsMilestone.tierIndex)
-            val masteredMilestone = snap.milestones.first { it.id == PersonalMilestoneId.MASTERED_FOR_LEVEL }
-            assertEquals("Từ đã thuộc (A2)", masteredMilestone.titleVi)
-            assertEquals(100, masteredMilestone.targetValue)
+            assertEquals(
+                listOf(
+                    PersonalMilestoneId.SAVED_CARDS,
+                    PersonalMilestoneId.STREAK_DAYS,
+                    PersonalMilestoneId.COMPLETED_RECALLS,
+                ),
+                snap.milestones.map { it.id },
+            )
+            val recallsMilestone = snap.milestones.first { it.id == PersonalMilestoneId.COMPLETED_RECALLS }
+            assertEquals("Lượt ôn tập hoàn thành", recallsMilestone.titleVi)
+            assertEquals(1, recallsMilestone.currentValue)
+            assertEquals(20, recallsMilestone.targetValue)
+            assertEquals(1, recallsMilestone.tierIndex)
 
             core.close()
         }

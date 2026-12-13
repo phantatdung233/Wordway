@@ -61,7 +61,6 @@ import kotlinx.coroutines.withContext
 fun WordwayPhotoCropSheet(
     sourcePhotoUri: String,
     photoCompressor: AndroidPhotoCompressor,
-    batterySaver: Boolean,
     initialCrop: NormalizedCropRect = NormalizedCropRect.DEFAULT_CENTER_OBJECT,
     stickerProcessor: AndroidMagicTouchStickerProcessor? = null,
     onDismiss: () -> Unit,
@@ -127,7 +126,6 @@ fun WordwayPhotoCropSheet(
                                                     photoCompressor.prepareZoomedStickerSource(
                                                         sourceUriString = sourcePhotoUri,
                                                         rect = targetRect,
-                                                        batterySaver = batterySaver,
                                                     )
                                                 }
                                             } else {
@@ -140,14 +138,12 @@ fun WordwayPhotoCropSheet(
                                                     sourceUriString = source.file.toURI().toString(),
                                                     tapNormalizedX = source.tapNormalizedX,
                                                     tapNormalizedY = source.tapNormalizedY,
-                                                    batterySaver = batterySaver,
                                                 )
                                             } else {
                                                 stickerProcessor.segmentToSticker(
                                                     sourceUriString = sourcePhotoUri,
                                                     tapNormalizedX = targetRect.centerX,
                                                     tapNormalizedY = targetRect.centerY,
-                                                    batterySaver = batterySaver,
                                                 )
                                             }
                                         } finally {
@@ -209,7 +205,6 @@ fun WordwayPhotoCropSheet(
                                             photoCompressor.cropSquareObjectPhoto(
                                                 sourceUriString = sourcePhotoUri,
                                                 rect = targetRect,
-                                                batterySaver = batterySaver,
                                             )
                                         }
                                     } catch (cancelled: CancellationException) {

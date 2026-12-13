@@ -77,24 +77,10 @@ import com.wordway.shared.core.speech.SoundCue
 import com.wordway.shared.core.speech.SpeechRecognitionResult
 import com.wordway.shared.core.speech.SpeechRecognizerPort
 import com.wordway.shared.core.speech.WordCheckEvaluator
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
-
-internal sealed interface SayWordEvalOutcome {
-    data class Passed(
-        val messageVi: String,
-    ) : SayWordEvalOutcome
-
-    data class Retry(
-        val messageVi: String,
-    ) : SayWordEvalOutcome
-
-    data object FallbackToAsr : SayWordEvalOutcome
-}
 
 internal enum class MinigameTileVisualState {
     IDLE,
@@ -327,10 +313,10 @@ internal fun MinigameChoiceTile(
             targetInk = WordwayColors.DangerInk
         }
         MinigameTileVisualState.MATCHED_DIMMED -> {
-            targetFace = WordwayColors.SurfaceMuted
-            targetBorder = WordwayColors.BorderCrisp.copy(alpha = 0.55f)
-            targetLip = WordwayColors.LipNeutral.copy(alpha = 0.45f)
-            targetInk = WordwayColors.InkTertiary
+            targetFace = WordwayColors.ActionGreenSoft.copy(alpha = 0.68f)
+            targetBorder = WordwayColors.ActionGreenPrimary.copy(alpha = 0.32f)
+            targetLip = WordwayColors.BlobSage.copy(alpha = 0.6f)
+            targetInk = WordwayColors.PamGoodInk.copy(alpha = 0.72f)
         }
     }
 
@@ -338,7 +324,7 @@ internal fun MinigameChoiceTile(
     val borderColor by animateColorAsState(targetBorder, tween(140), label = "tileBorder")
     val lipColor by animateColorAsState(targetLip, tween(140), label = "tileLip")
     val shape = RoundedCornerShape(cornerRadius)
-    val tileAlpha = if (visualState == MinigameTileVisualState.MATCHED_DIMMED) 0.36f else 1f
+    val tileAlpha = if (visualState == MinigameTileVisualState.MATCHED_DIMMED) 0.58f else 1f
 
     Box(
         modifier =
@@ -395,9 +381,12 @@ internal fun PairMatchBoardArena(
     onProgressChanged: (matched: Int, total: Int, streak: Int) -> Unit,
     onBoardCompleted: (totalPairs: Int, cleanFirstTryCount: Int) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     val board = remember(roundKey, round) { MinigameRules.buildPairMatchBoard(round.questions, seed = roundKey) }
     val questionByCardId = remember(round) { round.questions.associateBy { it.targetCardId } }
     val totalPairs = board.leftItems.size
+    val boardHasAnyPhoto = remember(board) { board.leftItems.any { hasRealMinigamePhoto(it.photoUri) } }
+    val rowMinHeight = if (boardHasAnyPhoto) 104.dp else 72.dp
 
     var selectedLeftId by remember(roundKey) { mutableStateOf<String?>(null) }
     var selectedRightId by remember(roundKey) { mutableStateOf<String?>(null) }
@@ -456,7 +445,10 @@ internal fun PairMatchBoardArena(
             if (nextMatched.size >= totalPairs && !boardDone) {
                 boardDone = true
                 val cleanCount = board.leftItems.count { it.cardId !in missedCardIds }
-                onBoardCompleted(totalPairs, cleanCount)
+                scope.launch {
+                    delay(360L)
+                    onBoardCompleted(totalPairs, cleanCount)
+                }
             }
         } else {
             missedCardIds = missedCardIds + leftId + rightId
@@ -498,19 +490,68 @@ internal fun PairMatchBoardArena(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             WordwayText(
-                text = "Chạm các cặp tương ứng",
+                text = "Ghép ảnh và từ",
                 style = WordwayDesign.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold,
             )
             WordwayText(
-                text = "Chọn 1 thẻ nghĩa bên trái và 1 từ vựng bên phải (${matchedCardIds.size}/$totalPairs)",
-                style = WordwayDesign.typography.bodySmall,
-                color = WordwayColors.InkSecondary,
+                text = "${matchedCardIds.size}/$totalPairs cặp",
+                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = WordwayColors.ActionOrangeInk,
             )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(WordwayColors.BrandTangerine),
+                )
+                WordwayText(
+                    text = if (boardHasAnyPhoto) "Ảnh & Nghĩa" else "Nghĩa",
+                    style = WordwayDesign.typography.labelNav,
+                    fontWeight = FontWeight.Bold,
+                    color = WordwayColors.InkSecondary,
+                )
+            }
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(WordwayColors.AccentBlueInk),
+                )
+                WordwayText(
+                    text = "Từ vựng",
+                    style = WordwayDesign.typography.labelNav,
+                    fontWeight = FontWeight.Bold,
+                    color = WordwayColors.InkSecondary,
+                )
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -520,28 +561,39 @@ internal fun PairMatchBoardArena(
 
                 val leftMatched = left.cardId in matchedCardIds
                 val leftWrong = wrongPairIds?.first == left.cardId
+                val leftSelected = selectedLeftId == left.cardId
                 val leftState =
                     when {
                         flashMatchId == left.cardId -> MinigameTileVisualState.CORRECT
                         leftMatched -> MinigameTileVisualState.MATCHED_DIMMED
                         leftWrong -> MinigameTileVisualState.WRONG
-                        selectedLeftId == left.cardId -> MinigameTileVisualState.SELECTED
+                        leftSelected -> MinigameTileVisualState.SELECTED
                         else -> MinigameTileVisualState.IDLE
                     }
+                val leftScale by animateFloatAsState(
+                    targetValue = if (leftSelected) 1.025f else 1f,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 480f),
+                    label = "leftMatchScale",
+                )
 
                 val rightMatched = right.cardId in matchedCardIds
                 val rightWrong = wrongPairIds?.second == right.cardId
+                val rightSelected = selectedRightId == right.cardId
                 val rightState =
                     when {
                         flashMatchId == right.cardId -> MinigameTileVisualState.CORRECT
                         rightMatched -> MinigameTileVisualState.MATCHED_DIMMED
                         rightWrong -> MinigameTileVisualState.WRONG
-                        selectedRightId == right.cardId -> MinigameTileVisualState.SELECTED
+                        rightSelected -> MinigameTileVisualState.SELECTED
                         else -> MinigameTileVisualState.IDLE
                     }
+                val rightScale by animateFloatAsState(
+                    targetValue = if (rightSelected) 1.025f else 1f,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 480f),
+                    label = "rightMatchScale",
+                )
 
                 val showLeftPhoto = hasRealMinigamePhoto(left.photoUri)
-                val rowMinHeight = if (showLeftPhoto) 74.dp else 64.dp
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -555,40 +607,69 @@ internal fun PairMatchBoardArena(
                         minHeight = rowMinHeight,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         onClick = { onLeftTap(left.cardId) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).scale(leftScale),
                     ) { inkColor ->
                         if (showLeftPhoto) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
                                 WordwayPhotoVisual(
                                     photoUri = left.photoUri,
                                     label = left.sense,
-                                    modifier = Modifier.size(46.dp),
+                                    modifier = Modifier.fillMaxWidth().height(54.dp),
                                     cornerRadius = 10.dp,
                                 )
-                                WordwayText(
-                                    text = left.sense,
-                                    style = WordwayDesign.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = inkColor,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                if (leftMatched) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(WordwayColors.ActionGreenPrimary),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        WordwayIcon(
+                                            glyph = WordwayIconGlyph.CHECK,
+                                            tint = WordwayColors.InkOnDark,
+                                            modifier = Modifier.size(11.dp),
+                                            strokeWidth = 2.6.dp,
+                                        )
+                                    }
+                                }
                             }
-                        } else {
+                            Spacer(Modifier.height(5.dp))
                             WordwayText(
                                 text = left.sense,
-                                style = WordwayDesign.typography.titleSmall,
+                                style = WordwayDesign.typography.labelChip,
                                 fontWeight = FontWeight.Bold,
                                 color = inkColor,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (leftMatched) {
+                                    WordwayIcon(
+                                        glyph = WordwayIconGlyph.CHECK,
+                                        tint = WordwayColors.PamGoodInk,
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.6.dp,
+                                    )
+                                }
+                                WordwayText(
+                                    text = left.sense,
+                                    style = WordwayDesign.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = inkColor,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
@@ -599,17 +680,38 @@ internal fun PairMatchBoardArena(
                         minHeight = rowMinHeight,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         onClick = { onRightTap(right.cardId) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).scale(rightScale),
                     ) { inkColor ->
-                        WordwayText(
-                            text = right.term,
-                            style = WordwayDesign.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = inkColor,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (rightMatched) {
+                                WordwayIcon(
+                                    glyph = WordwayIconGlyph.CHECK,
+                                    tint = WordwayColors.PamGoodInk,
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.6.dp,
+                                )
+                            } else {
+                                WordwayIcon(
+                                    glyph = WordwayIconGlyph.SPEAKER,
+                                    tint = inkColor.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            WordwayText(
+                                text = right.term,
+                                style = WordwayDesign.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = inkColor,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
                     }
                 }
             }
@@ -1027,6 +1129,18 @@ internal fun LetterScrambleArena(
 ) {
     val wordLengths = remember(question.targetTerm) { MinigameRules.letterScrambleWordLengths(question.targetTerm) }
     val expectedLength = evaluation.expectedAnswer.length
+    val groups = if (wordLengths.isNotEmpty()) wordLengths else listOf(expectedLength)
+    val maxWordLength = groups.maxOfOrNull { it } ?: expectedLength
+    val (slotWidth, slotHeight, slotTextStyle) =
+        when {
+            maxWordLength <= 6 -> Triple(42.dp, 46.dp, WordwayDesign.typography.titleMedium)
+            maxWordLength <= 8 -> Triple(36.dp, 42.dp, WordwayDesign.typography.titleSmall)
+            maxWordLength <= 10 -> Triple(31.dp, 38.dp, WordwayDesign.typography.bodyMedium)
+            else -> Triple(27.dp, 36.dp, WordwayDesign.typography.labelChip)
+        }
+    val slotGap = if (maxWordLength >= 9) 4.dp else 6.dp
+    val trayShape = RoundedCornerShape(20.dp)
+    val hasSelection = selectedIndices.isNotEmpty()
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1051,7 +1165,7 @@ internal fun LetterScrambleArena(
             cornerRadius = 22.dp,
             containerColor = WordwayColors.SurfaceElevated,
             borderColor = WordwayColors.BorderCrisp,
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(14.dp),
             showBottomLip = false,
         ) {
             Row(
@@ -1063,23 +1177,17 @@ internal fun LetterScrambleArena(
                     WordwayPhotoVisual(
                         photoUri = question.photoUri,
                         label = question.targetSense,
-                        modifier = Modifier.size(64.dp),
+                        modifier = Modifier.size(60.dp),
                         cornerRadius = 14.dp,
                     )
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    WordwayText(
-                        text = "NGHĨA TIẾNG VIỆT",
-                        style = WordwayDesign.typography.labelNav.copy(letterSpacing = 0.5.sp),
-                        color = WordwayColors.InkTertiary,
-                    )
-                    WordwayText(
-                        text = question.targetSense,
-                        style = WordwayDesign.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = WordwayColors.InkPrimary,
-                    )
-                }
+                WordwayText(
+                    text = question.targetSense,
+                    style = WordwayDesign.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = WordwayColors.InkPrimary,
+                    modifier = Modifier.weight(1f),
+                )
                 WordwayIconButton(
                     glyph = WordwayIconGlyph.SPEAKER,
                     size = 44.dp,
@@ -1095,40 +1203,63 @@ internal fun LetterScrambleArena(
             }
         }
 
-        // Answer slots grouped by words with clear spacing between multi-word terms
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        // Dedicated tactile Answer Tray with dynamic per-word single-line slots and inline tools
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(trayShape)
+                    .background(WordwayColors.SurfaceTonal)
+                    .border(1.5.dp, WordwayColors.BorderTonal, trayShape)
+                    .padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            var runningSlotOffset = 0
-            val groups = if (wordLengths.isNotEmpty()) wordLengths else listOf(expectedLength)
-            groups.forEach { wordLen ->
-                val startOffset = runningSlotOffset
-                runningSlotOffset += wordLen
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    repeat(wordLen) { localIdx ->
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                var runningSlotOffset = 0
+                groups.forEach { wordLen ->
+                    val startOffset = runningSlotOffset
+                    runningSlotOffset += wordLen
+
+                    @Composable
+                    fun renderSlot(localIdx: Int) {
                         val slotIndex = startOffset + localIdx
                         val pickedTileIdx = selectedIndices.getOrNull(slotIndex)
                         val charText = pickedTileIdx?.let { letters.getOrNull(it)?.uppercase() }.orEmpty()
                         val filled = pickedTileIdx != null
+                        val isCursor = slotIndex == selectedIndices.size && !isQuestionLocked
                         val slotShape = RoundedCornerShape(12.dp)
                         val slotBg =
                             when {
                                 isQuestionLocked && evaluation.isCorrect -> WordwayColors.ActionGreenSoft
                                 isQuestionLocked && !evaluation.isCorrect -> WordwayColors.DangerSoft
                                 filled -> WordwayColors.SurfaceElevated
-                                else -> WordwayColors.SurfaceTrack
+                                isCursor -> WordwayColors.HeroPeachBg
+                                else -> WordwayColors.SurfaceElevated.copy(alpha = 0.65f)
                             }
                         val slotBorder =
                             when {
                                 isQuestionLocked && evaluation.isCorrect -> WordwayColors.ActionGreenPrimary
                                 isQuestionLocked && !evaluation.isCorrect -> WordwayColors.DangerPrimary
                                 filled -> WordwayColors.AccentBlueInk
-                                else -> WordwayColors.BorderCrisp
+                                isCursor -> WordwayColors.BrandTangerine
+                                else -> WordwayColors.BorderTonal
+                            }
+                        val slotLip =
+                            when {
+                                isQuestionLocked && evaluation.isCorrect ->
+                                    WordwayColors.ActionGreenPrimary.copy(
+                                        alpha = 0.45f,
+                                    )
+                                isQuestionLocked && !evaluation.isCorrect ->
+                                    WordwayColors.DangerPrimary.copy(
+                                        alpha = 0.45f,
+                                    )
+                                else -> Color(0xFF8AB9F5)
                             }
                         val slotInk =
                             when {
@@ -1139,30 +1270,128 @@ internal fun LetterScrambleArena(
                         Box(
                             modifier =
                                 Modifier
-                                    .size(width = 40.dp, height = 46.dp)
-                                    .clip(slotShape)
-                                    .background(slotBg)
-                                    .border(width = if (filled) 2.dp else 1.5.dp, color = slotBorder, shape = slotShape)
+                                    .size(width = slotWidth, height = slotHeight)
                                     .clickable(enabled = filled && !isQuestionLocked) {
                                         onSelectedIndicesChange(
                                             selectedIndices.filterIndexed { i, _ -> i != slotIndex },
                                         )
                                     },
-                            contentAlignment = Alignment.Center,
                         ) {
-                            WordwayText(
-                                text = charText,
-                                style = WordwayDesign.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = slotInk,
-                            )
+                            if (filled) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .matchParentSize()
+                                            .padding(top = 2.dp)
+                                            .clip(slotShape)
+                                            .background(slotLip),
+                                )
+                            }
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .matchParentSize()
+                                        .then(if (filled) Modifier.padding(bottom = 2.dp) else Modifier)
+                                        .clip(slotShape)
+                                        .background(slotBg)
+                                        .border(
+                                            width = if (filled || isCursor) 2.dp else 1.5.dp,
+                                            color = slotBorder,
+                                            shape = slotShape,
+                                        ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (filled) {
+                                    WordwayText(
+                                        text = charText,
+                                        style = slotTextStyle,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = slotInk,
+                                    )
+                                } else if (isCursor) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = 7.dp)
+                                                .size(width = (slotWidth.value * 0.45f).dp, height = 2.5.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(WordwayColors.BrandTangerine),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (wordLen <= 11) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(slotGap, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            repeat(wordLen) { localIdx -> renderSlot(localIdx) }
+                        }
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(slotGap, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            repeat(wordLen) { localIdx -> renderSlot(localIdx) }
                         }
                     }
                 }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WordwayTonalChip(
+                    text = "Gợi ý",
+                    icon = WordwayIconGlyph.HINT,
+                    unselectedBg = WordwayColors.SunGoldSoft,
+                    unselectedInk = WordwayColors.InkWarmBrown,
+                    onClick =
+                        if (!isQuestionLocked) {
+                            { onSelectedIndicesChange(onPrefixHint(letters, question.targetTerm, selectedIndices)) }
+                        } else {
+                            null
+                        },
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val toolsEnabled = !isQuestionLocked && hasSelection
+                    WordwayIconButton(
+                        glyph = WordwayIconGlyph.BACK,
+                        size = 38.dp,
+                        cornerRadius = 12.dp,
+                        faceColor = if (toolsEnabled) WordwayColors.SurfaceElevated else WordwayColors.SurfaceMuted,
+                        borderColor = if (toolsEnabled) WordwayColors.BorderCrisp else WordwayColors.BorderTonal,
+                        lipColor = if (toolsEnabled) WordwayColors.LipNeutral else WordwayColors.BorderTonal,
+                        tint = if (toolsEnabled) WordwayColors.InkPrimary else WordwayColors.InkTertiary,
+                        enabled = toolsEnabled,
+                        contentDescription = "Xóa 1 chữ",
+                        onClick = { onSelectedIndicesChange(selectedIndices.dropLast(1)) },
+                    )
+                    WordwayIconButton(
+                        glyph = WordwayIconGlyph.REFRESH,
+                        size = 38.dp,
+                        cornerRadius = 12.dp,
+                        faceColor = if (toolsEnabled) WordwayColors.SurfaceElevated else WordwayColors.SurfaceMuted,
+                        borderColor = if (toolsEnabled) WordwayColors.BorderCrisp else WordwayColors.BorderTonal,
+                        lipColor = if (toolsEnabled) WordwayColors.LipNeutral else WordwayColors.BorderTonal,
+                        tint = if (toolsEnabled) WordwayColors.ActionOrangeInk else WordwayColors.InkTertiary,
+                        enabled = toolsEnabled,
+                        contentDescription = "Xếp lại từ đầu",
+                        onClick = { onSelectedIndicesChange(emptyList()) },
+                    )
+                }
+            }
         }
 
-        // Letter bank: white 3D tiles leaving recessed grey tray slots when placed
+        // Tactile 3D Letter Bank leaving crisp recessed sockets when placed
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -1175,18 +1404,27 @@ internal fun LetterScrambleArena(
                     Box(
                         modifier =
                             Modifier
-                                .size(width = 44.dp, height = 49.dp)
-                                .padding(top = 3.dp)
+                                .size(width = 46.dp, height = 50.dp)
+                                .padding(top = 3.5.dp)
                                 .clip(tileShape)
                                 .background(WordwayColors.SurfaceTrack)
                                 .border(1.5.dp, WordwayColors.BorderCrisp, tileShape),
                     )
                 } else {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+                    val tilePressOffset by animateDpAsState(
+                        targetValue = if (isPressed && !isQuestionLocked) 2.5.dp else 0.dp,
+                        animationSpec = tween(70),
+                        label = "letterTilePress",
+                    )
                     Box(
                         modifier =
                             Modifier
-                                .size(width = 44.dp, height = 49.dp)
+                                .size(width = 46.dp, height = 50.dp)
                                 .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
                                     enabled = !isQuestionLocked && selectedIndices.size < expectedLength,
                                     role = Role.Button,
                                 ) {
@@ -1197,7 +1435,7 @@ internal fun LetterScrambleArena(
                             modifier =
                                 Modifier
                                     .matchParentSize()
-                                    .padding(top = 3.dp)
+                                    .padding(top = 3.5.dp)
                                     .clip(tileShape)
                                     .background(WordwayColors.LipNeutral),
                         )
@@ -1205,7 +1443,8 @@ internal fun LetterScrambleArena(
                             modifier =
                                 Modifier
                                     .matchParentSize()
-                                    .padding(bottom = 3.dp)
+                                    .padding(bottom = 3.5.dp)
+                                    .offset(y = tilePressOffset)
                                     .clip(tileShape)
                                     .background(WordwayColors.SurfaceElevated)
                                     .border(2.dp, WordwayColors.BorderCrisp, tileShape),
@@ -1221,42 +1460,6 @@ internal fun LetterScrambleArena(
                     }
                 }
             }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        ) {
-            WordwayTonalChip(
-                text = "Gợi ý 1 chữ",
-                icon = WordwayIconGlyph.HINT,
-                unselectedBg = WordwayColors.SunGoldSoft,
-                unselectedInk = WordwayColors.InkWarmBrown,
-                onClick =
-                    if (!isQuestionLocked) {
-                        { onSelectedIndicesChange(onPrefixHint(letters, question.targetTerm, selectedIndices)) }
-                    } else {
-                        null
-                    },
-            )
-            WordwayTonalChip(
-                text = "Xóa 1",
-                onClick =
-                    if (!isQuestionLocked && selectedIndices.isNotEmpty()) {
-                        { onSelectedIndicesChange(selectedIndices.dropLast(1)) }
-                    } else {
-                        null
-                    },
-            )
-            WordwayTonalChip(
-                text = "Xếp lại",
-                onClick =
-                    if (!isQuestionLocked && selectedIndices.isNotEmpty()) {
-                        { onSelectedIndicesChange(emptyList()) }
-                    } else {
-                        null
-                    },
-            )
         }
     }
 }
@@ -1437,48 +1640,45 @@ internal fun SayTheWordArena(
     questionStepKey: Int,
     isRetry: Boolean,
     targetLanguage: TargetLanguage,
-    pamAvailable: Boolean,
     isQuestionLocked: Boolean,
     isSpeaking: Boolean,
     audioRecorder: AndroidAudioRecorder,
     speechRecognizer: SpeechRecognizerPort,
     onOpenSettings: () -> Unit,
     onMicrophoneActiveChanged: (Boolean) -> Unit,
-    onEvaluatePronunciation: suspend (MinigameQuestion, String) -> SayWordEvalOutcome,
     onSpeak: () -> Unit,
     onAnswer: (MinigameQuestion, Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val stateKey = "${roundKey}_${questionStepKey}_${question.targetCardId}"
-    var isRecordingAudio by remember(stateKey) { mutableStateOf(false) }
     var isAsrListening by remember(stateKey) { mutableStateOf(false) }
-    var isEvaluating by remember(stateKey) { mutableStateOf(false) }
     var asrPartialTranscript by remember(stateKey) { mutableStateOf("") }
     var asrRmsLevel by remember(stateKey) { mutableFloatStateOf(0f) }
-    var micLevel by remember(stateKey) { mutableFloatStateOf(0f) }
     var feedbackNotice by remember(stateKey) { mutableStateOf<String?>(null) }
     var feedbackIsError by remember(stateKey) { mutableStateOf(false) }
     var asrUnavailable by remember(stateKey) { mutableStateOf(false) }
-    var recordingTimerJob by remember(stateKey) { mutableStateOf<Job?>(null) }
     var asrListenJob by remember(stateKey) { mutableStateOf<Job?>(null) }
-    val isListeningAny = isRecordingAudio || isAsrListening
-    val liveLevel = if (isAsrListening) asrRmsLevel else micLevel
 
-    DisposableEffect(audioRecorder, speechRecognizer, stateKey) {
+    DisposableEffect(speechRecognizer, stateKey) {
         onDispose {
-            recordingTimerJob?.cancel()
-            recordingTimerJob = null
             asrListenJob?.cancel()
             asrListenJob = null
             onMicrophoneActiveChanged(false)
-            audioRecorder.cancelAndRelease()
             speechRecognizer.cancel()
         }
     }
 
-    // Pause BGM cleanly during BOTH PAM recording and ASR listening
-    LaunchedEffect(isListeningAny) {
-        onMicrophoneActiveChanged(isListeningAny)
+    LaunchedEffect(isAsrListening) {
+        onMicrophoneActiveChanged(isAsrListening)
+    }
+
+    fun cancelAsrListening() {
+        asrListenJob?.cancel()
+        asrListenJob = null
+        speechRecognizer.cancel()
+        isAsrListening = false
+        asrPartialTranscript = ""
+        asrRmsLevel = 0f
     }
 
     fun startAsrCheck() {
@@ -1486,9 +1686,10 @@ internal fun SayTheWordArena(
         asrListenJob?.cancel()
         asrPartialTranscript = ""
         asrRmsLevel = 0f
-        isAsrListening = true
+        asrUnavailable = false
+        feedbackNotice = null
         feedbackIsError = false
-        feedbackNotice = "Đang nghe... hãy đọc to '${question.targetTerm}'."
+        isAsrListening = true
         asrListenJob =
             scope.launch {
                 try {
@@ -1517,19 +1718,27 @@ internal fun SayTheWordArena(
                             } else {
                                 feedbackIsError = true
                                 feedbackNotice =
-                                    "Bạn vừa đọc: \"$transcript\", chưa khớp '${question.targetTerm}'. Hãy thử đọc lại!"
+                                    "Bạn vừa đọc: \"$transcript\", chưa khớp '${question.targetTerm}'. Hãy nghe mẫu rồi thử đọc lại!"
                             }
                         }
                         is SpeechRecognitionResult.Unavailable -> {
                             feedbackIsError = true
                             asrUnavailable = true
                             feedbackNotice =
-                                "Chưa có nhận giọng cho ngôn ngữ này. Tải trong Cài đặt hoặc bỏ qua."
+                                "Chưa có gói nhận giọng cho ngôn ngữ này. Tải trong Cài đặt hoặc bỏ qua."
                         }
                         is SpeechRecognitionResult.Failed -> {
+                            val reason = result.reason.trim()
                             feedbackIsError = true
+                            if (
+                                reason.contains("tải", ignoreCase = true) ||
+                                reason.contains("Cài đặt", ignoreCase = true) ||
+                                reason.contains("gói", ignoreCase = true)
+                            ) {
+                                asrUnavailable = true
+                            }
                             feedbackNotice =
-                                result.reason.ifBlank {
+                                reason.ifBlank {
                                     "Chưa nghe rõ từ bạn đọc. Hãy chạm micro và đọc rõ '${question.targetTerm}'."
                                 }
                         }
@@ -1543,74 +1752,13 @@ internal fun SayTheWordArena(
             }
     }
 
-    suspend fun evaluateRecordedUri(uri: String?) {
-        if (uri.isNullOrBlank()) {
-            feedbackIsError = true
-            feedbackNotice = "Chưa thu được âm thanh từ micro. Hãy nói rõ gần micro và thử lại."
-            return
-        }
-        isEvaluating = true
-        try {
-            when (val outcome = onEvaluatePronunciation(question, uri)) {
-                is SayWordEvalOutcome.Passed -> {
-                    feedbackIsError = false
-                    feedbackNotice = outcome.messageVi
-                    if (!isQuestionLocked) {
-                        onAnswer(question, true)
-                    }
-                }
-                is SayWordEvalOutcome.Retry -> {
-                    feedbackIsError = true
-                    feedbackNotice = outcome.messageVi
-                }
-                SayWordEvalOutcome.FallbackToAsr -> startAsrCheck()
-            }
-        } finally {
-            isEvaluating = false
-        }
-    }
-
     fun startOrFinishSpeech() {
-        if (isEvaluating || isQuestionLocked) return
+        if (isQuestionLocked) return
         if (isAsrListening) {
             speechRecognizer.stopListening()
             return
         }
-        if (isRecordingAudio) {
-            recordingTimerJob?.cancel()
-            recordingTimerJob = null
-            isRecordingAudio = false
-            scope.launch {
-                val rec = withContext(Dispatchers.IO) { audioRecorder.stopRecording() }
-                micLevel = 0f
-                evaluateRecordedUri(rec.audioUri)
-            }
-            return
-        }
-
-        if (pamAvailable) {
-            val startedLive = audioRecorder.startRecording { level -> micLevel = level }
-            if (!startedLive) {
-                startAsrCheck()
-                return
-            }
-            isRecordingAudio = true
-            feedbackIsError = false
-            feedbackNotice = "Đang ghi âm giọng đọc... chạm lại để chấm ngay."
-            recordingTimerJob?.cancel()
-            recordingTimerJob =
-                scope.launch {
-                    delay(2400L)
-                    if (isRecordingAudio) {
-                        isRecordingAudio = false
-                        val rec = withContext(Dispatchers.IO) { audioRecorder.stopRecording() }
-                        micLevel = 0f
-                        evaluateRecordedUri(rec.audioUri)
-                    }
-                }
-        } else {
-            startAsrCheck()
-        }
+        startAsrCheck()
     }
 
     val micPermissionLauncher =
@@ -1619,7 +1767,7 @@ internal fun SayTheWordArena(
                 startOrFinishSpeech()
             } else {
                 feedbackIsError = true
-                feedbackNotice = "Cần quyền Micro để kiểm tra phát âm của bạn."
+                feedbackNotice = "Cần quyền Micro để nhận diện giọng đọc của bạn."
             }
         }
 
@@ -1701,20 +1849,59 @@ internal fun SayTheWordArena(
             }
         }
 
-        if (isListeningAny) {
+        if (isAsrListening) {
             val liveText =
                 asrPartialTranscript.takeIf { it.isNotBlank() }
-                    ?: "Đang lắng nghe giọng đọc của bạn..."
-            WordwayPillTag(
-                text = liveText,
-                icon = WordwayIconGlyph.MIC,
-                background = WordwayColors.AccentBlueSoft,
-                contentColor = WordwayColors.AccentBlueInk,
-                borderColor = WordwayColors.AccentBlueInk.copy(alpha = 0.45f),
-            )
+                    ?: "Đang nghe... hãy đọc to '${question.targetTerm}'"
+            val glassShape = RoundedCornerShape(20.dp)
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(glassShape)
+                        .background(WordwayColors.InkPrimary.copy(alpha = 0.90f))
+                        .border(1.2.dp, WordwayColors.CameraGlassStroke, glassShape)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WordwayText(
+                    text = liveText,
+                    style = WordwayDesign.typography.titleSmall,
+                    color = WordwayColors.InkOnDark,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .semantics { contentDescription = "Hủy nhận giọng" }
+                                .clickable { cancelAsrListening() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        WordwayIcon(
+                            glyph = WordwayIconGlyph.CLOSE,
+                            tint = WordwayColors.InkOnDark,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    LiveVoiceWaveformBar(
+                        amplitude = asrRmsLevel,
+                        isActive = true,
+                        modifier = Modifier.weight(1f).height(34.dp),
+                    )
+                }
+            }
         }
 
-        if (!isQuestionLocked) {
+        if (!isQuestionLocked && !isAsrListening) {
             feedbackNotice?.let { msg ->
                 WordwayInlineFeedback(text = msg, isError = feedbackIsError)
             }
@@ -1731,43 +1918,66 @@ internal fun SayTheWordArena(
         Spacer(Modifier.height(4.dp))
 
         Box(
-            modifier = Modifier.scale(if (isListeningAny) 1f + liveLevel * 0.14f else 1f),
+            modifier = Modifier.scale(if (isAsrListening) 1f + asrRmsLevel * 0.10f else 1f),
             contentAlignment = Alignment.Center,
         ) {
-            WordwayPulsingOrb(
-                glyph = WordwayIconGlyph.MIC,
-                isPulsing = !isQuestionLocked && !isEvaluating,
-                enabled = !isQuestionLocked && !isEvaluating,
-                onClick = {
-                    if (isQuestionLocked || isEvaluating) return@WordwayPulsingOrb
-                    if (isListeningAny) {
-                        startOrFinishSpeech()
-                    } else if (
-                        audioRecorder.hasMicrophoneHardware() &&
-                        !audioRecorder.hasAudioPermission()
-                    ) {
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else {
-                        startOrFinishSpeech()
-                    }
-                },
-                orbSize = 86.dp,
-                contentDescription = "Đọc to từ",
-            )
+            Box(
+                modifier =
+                    Modifier
+                        .size(78.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isQuestionLocked -> WordwayColors.SurfaceMuted
+                                isAsrListening -> WordwayColors.ActionGreenPrimary
+                                else -> WordwayColors.ActionOrangePrimary
+                            },
+                        ).border(
+                            width = 3.dp,
+                            color =
+                                if (isAsrListening) {
+                                    WordwayColors.ActionGreenSoft
+                                } else {
+                                    WordwayColors.SurfaceElevated
+                                },
+                            shape = CircleShape,
+                        ).semantics {
+                            contentDescription =
+                                if (isAsrListening) "Dừng nghe" else "Chạm để nói"
+                        }.clickable(enabled = !isQuestionLocked) {
+                            if (isAsrListening) {
+                                startOrFinishSpeech()
+                            } else if (
+                                audioRecorder.hasMicrophoneHardware() &&
+                                !audioRecorder.hasAudioPermission()
+                            ) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                startOrFinishSpeech()
+                            }
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.MIC,
+                    tint = if (isQuestionLocked) WordwayColors.InkTertiary else WordwayColors.InkOnDark,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
         }
 
         WordwayText(
             text =
-                when {
-                    isEvaluating -> "Đang kiểm tra phát âm..."
-                    isListeningAny -> "Đang nghe... chạm lại để dừng"
-                    else -> "Chạm micro để đọc"
+                if (isAsrListening) {
+                    "Đang nghe... chạm lại để dừng"
+                } else {
+                    "Chạm để nói"
                 },
             style = WordwayDesign.typography.labelChip,
-            color = if (isListeningAny) WordwayColors.ActionOrangePrimary else WordwayColors.InkSecondary,
+            color = if (isAsrListening) WordwayColors.ActionGreenPrimary else WordwayColors.InkSecondary,
         )
 
-        if (feedbackIsError && !isQuestionLocked && !isEvaluating) {
+        if (feedbackIsError && !isQuestionLocked && !isAsrListening) {
             WordwayGhostButton(
                 text = "Đánh dấu cần ôn thêm & sang từ tiếp",
                 onClick = { onAnswer(question, false) },

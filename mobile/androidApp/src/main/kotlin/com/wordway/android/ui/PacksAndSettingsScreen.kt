@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -417,12 +418,6 @@ fun PacksAndSettingsScreen(
                             playTapFeedback()
                             activePicker = SettingsPickerKind.PROCESSING
                         },
-                    )
-                    WordwayDivider()
-                    ToggleRow(
-                        label = "Tiết kiệm pin khi xử lý ảnh",
-                        checked = learner.batterySaver,
-                        onCheckedChange = { core.learner.setBatterySaver(it) },
                     )
                     WordwayDivider()
                     ToggleRow(
@@ -1394,12 +1389,26 @@ private fun OfflineModelPackRowCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (activeInRole) {
-                            WordwayPillTag(
-                                text = "Đang dùng",
-                                background = WordwayColors.ActionGreenSoft,
-                                contentColor = WordwayColors.PamGoodInk,
-                                borderColor = null,
-                            )
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(WordwayColors.ActionGreenSoft)
+                                        .border(
+                                            1.2.dp,
+                                            WordwayColors.ActionGreenPrimary.copy(alpha = 0.55f),
+                                            CircleShape,
+                                        ).semantics { contentDescription = "Đang dùng" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                WordwayIcon(
+                                    glyph = WordwayIconGlyph.CHECK,
+                                    tint = WordwayColors.PamGoodInk,
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.6.dp,
+                                )
+                            }
                         }
                         PackActionIconButton(
                             glyph = WordwayIconGlyph.TRASH,

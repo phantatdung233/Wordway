@@ -148,26 +148,31 @@ class WordwaySpec116CoreTest {
         assertNull(ProficiencyScale.normalizeDifficultyToken("N6"))
         assertNull(ProficiencyScale.normalizeDifficultyToken("TOPIK 7"))
 
-        // ProgressTracker mastered milestone formats native level code per active Track
-        val expectedMilestones =
+        // ProgressTracker personal milestones stay level-independent across Tracks
+        val expectedTracks =
             listOf(
-                Triple(TargetLanguage.EN, Level.A1, "Từ đã thuộc (A1)"),
-                Triple(TargetLanguage.JA, Level.A1, "Từ đã thuộc (N5)"),
-                Triple(TargetLanguage.JA, Level.B1, "Từ đã thuộc (N3)"),
-                Triple(TargetLanguage.KO, Level.A1, "Từ đã thuộc (TOPIK 1)"),
-                Triple(TargetLanguage.KO, Level.C1, "Từ đã thuộc (TOPIK 5–6)"),
-                Triple(TargetLanguage.FR, Level.B2, "Từ đã thuộc (B2)"),
+                TargetLanguage.EN to Level.A1,
+                TargetLanguage.JA to Level.B1,
+                TargetLanguage.KO to Level.C1,
+                TargetLanguage.FR to Level.B2,
             )
-        for ((lang, level, expectedTitle) in expectedMilestones) {
+        for ((lang, level) in expectedTracks) {
             createInMemorySqlDriver().use { driver ->
                 WordwayCore(driver = driver, clock = FakeClock(utcMs = baseUtcMs)).use { core ->
                     assertIs<TrackMutationOutcome.Succeeded>(core.learner.createTrack(lang, level, activate = true))
-                    val milestone =
+                    val milestoneIds =
                         core.cards
                             .progressSnapshot()
                             .milestones
-                            .first { it.id == PersonalMilestoneId.MASTERED_FOR_LEVEL }
-                    assertEquals(expectedTitle, milestone.titleVi)
+                            .map { it.id }
+                    assertEquals(
+                        listOf(
+                            PersonalMilestoneId.SAVED_CARDS,
+                            PersonalMilestoneId.STREAK_DAYS,
+                            PersonalMilestoneId.COMPLETED_RECALLS,
+                        ),
+                        milestoneIds,
+                    )
                 }
             }
         }

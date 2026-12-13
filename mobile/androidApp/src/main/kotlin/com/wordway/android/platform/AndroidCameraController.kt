@@ -276,7 +276,7 @@ class AndroidCameraController(
         }
     }
 
-    suspend fun capturePhoto(batterySaver: Boolean = false): CameraCaptureResult {
+    suspend fun capturePhoto(): CameraCaptureResult {
         val activeCapture = imageCapture
         if (activeCapture == null || !hasCameraPermission()) {
             return CameraCaptureResult(
@@ -328,7 +328,6 @@ class AndroidCameraController(
                 val compressedUri =
                     photoCompressor.compressAndStripExif(
                         sourceUri = Uri.fromFile(tempFile),
-                        batterySaver = batterySaver,
                     )
                 if (compressedUri != null) {
                     CameraCaptureResult(

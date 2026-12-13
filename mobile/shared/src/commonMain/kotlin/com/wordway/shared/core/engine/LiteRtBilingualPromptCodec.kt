@@ -65,12 +65,7 @@ object LiteRtBilingualPromptCodec {
         val targetName = targetLanguageDisplayName(req.targetLanguage)
         val phoneticGuide = phoneticHintFor(req.targetLanguage)
         val levelPhrase = ProficiencyScale.promptLevelPhrase(req.targetLanguage, req.level)
-        val brevityLine =
-            if (req.batterySaver) {
-                "BatterySaver: 1 short sentence per line, max 1 card."
-            } else {
-                "Be concise and match $levelPhrase."
-            }
+        val brevityLine = "Be concise and match $levelPhrase."
 
         val lines = mutableListOf<String>()
         val personaGuide = personaInstruction(req.persona)

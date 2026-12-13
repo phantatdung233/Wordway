@@ -3,6 +3,7 @@ package com.wordway.android.ui
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,12 +13,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,8 +56,8 @@ import com.wordway.shared.core.LearningSessionSummary
 import com.wordway.shared.core.NextPhotoOutcome
 import com.wordway.shared.core.PronunciationEvaluationOutcome
 import com.wordway.shared.core.RecallMutationOutcome
-import com.wordway.shared.core.WordCheckMutationOutcome
 import com.wordway.shared.core.WordwayCore
+import com.wordway.shared.core.cards.Card
 import com.wordway.shared.core.cards.CardPhoto
 import com.wordway.shared.core.speech.PronunciationCapability
 import com.wordway.shared.core.speech.PronunciationFeedback
@@ -67,6 +68,49 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal data class ReviewSessionDeckState(
+    val cards: List<Card>,
+    val currentIndex: Int = 0,
+    val decisions: Map<String, Boolean> = emptyMap(),
+    val committedCardIds: Set<String> = emptySet(),
+) {
+    val currentCard: Card? get() = cards.getOrNull(currentIndex)
+    val canGoBack: Boolean get() = currentIndex > 0 && cards.isNotEmpty()
+    val isComplete: Boolean get() = cards.isNotEmpty() && currentIndex >= cards.size
+    val ratedCount: Int get() = decisions.size
+    val passedCount: Int get() = decisions.values.count { it }
+
+    fun decisionFor(cardId: String): Boolean? = decisions[cardId]
+
+    fun rateCurrent(passed: Boolean): ReviewSessionDeckState {
+        val card = currentCard ?: return this
+        return copy(
+            decisions = decisions + (card.id to passed),
+            currentIndex = (currentIndex + 1).coerceAtMost(cards.size),
+        )
+    }
+
+    fun goBack(): ReviewSessionDeckState =
+        if (!canGoBack) {
+            this
+        } else {
+            copy(currentIndex = (currentIndex - 1).coerceAtLeast(0))
+        }
+
+    fun uncommittedDecisions(): List<Pair<String, Boolean>> =
+        cards.mapNotNull { card ->
+            val passed = decisions[card.id]
+            if (passed != null && card.id !in committedCardIds) {
+                card.id to passed
+            } else {
+                null
+            }
+        }
+
+    fun markCommitted(cardIds: Set<String>): ReviewSessionDeckState =
+        copy(committedCardIds = committedCardIds + cardIds)
+}
 
 @Composable
 fun ReviewScreen(
@@ -91,13 +135,15 @@ fun ReviewScreen(
         } ?: LanguageCode.EN
     val hapticsEnabled = learnerState.learner.hapticsEnabled
     var sessionStartUtcMs by remember { mutableLongStateOf(0L) }
-    var reviewedInSession by remember { mutableIntStateOf(0) }
-    var passedInSession by remember { mutableIntStateOf(0) }
+    var lastCompletedCount by remember { mutableIntStateOf(0) }
     var consecutiveCorrectStreak by remember { mutableIntStateOf(0) }
     var completedSummary by remember { mutableStateOf<LearningSessionSummary?>(null) }
-    var showOfflineWordCheck by remember { mutableStateOf(false) }
+    var deckState by remember {
+        mutableStateOf(
+            ReviewSessionDeckState(cards = core.cards.reviewQueue()),
+        )
+    }
     var activePhotoCue by remember { mutableStateOf<CardPhoto?>(null) }
-    var spokenWordCheck by remember { mutableStateOf("") }
     var pronunciationBandFeedback by remember { mutableStateOf<PronunciationFeedback.BandEvaluated?>(null) }
     var pronunciationNotice by remember { mutableStateOf<String?>(null) }
     var isRecordingPronunciation by remember { mutableStateOf(false) }
@@ -105,8 +151,37 @@ fun ReviewScreen(
     var micAmplitude by remember { mutableFloatStateOf(0f) }
     var recordingTimerJob by remember { mutableStateOf<Job?>(null) }
 
+    fun flushDecisions(targetState: ReviewSessionDeckState): ReviewSessionDeckState {
+        val pending = targetState.uncommittedDecisions()
+        if (pending.isEmpty()) return targetState
+        val newlyCommitted = mutableSetOf<String>()
+        pending.forEach { (cardId, passed) ->
+            when (
+                val res =
+                    core.cards.recordRecall(
+                        cardId = cardId,
+                        source = RecallSource.REVIEW,
+                        passed = passed,
+                    )
+            ) {
+                is RecallMutationOutcome.Recorded -> newlyCommitted += cardId
+                is RecallMutationOutcome.Failed -> {
+                    if (pronunciationNotice == null) {
+                        pronunciationNotice = res.messageVi
+                    }
+                }
+            }
+        }
+        return targetState.markCommitted(newlyCommitted)
+    }
+
+    val flushOnDispose by rememberUpdatedState {
+        deckState = flushDecisions(deckState)
+    }
+
     DisposableEffect(audioRecorder) {
         onDispose {
+            flushOnDispose()
             recordingTimerJob?.cancel()
             recordingTimerJob = null
             core.setMicrophoneDucking(false)
@@ -231,14 +306,26 @@ fun ReviewScreen(
 
     val pronunciationCapability = cardsState.pronunciationCapability
 
-    val queue =
-        remember(cardsState.activeTrackId, cardsState.revision) {
-            core.cards.reviewQueue()
+    var loadedTrackId by remember { mutableStateOf(cardsState.activeTrackId) }
+    LaunchedEffect(cardsState.activeTrackId, cardsState.revision) {
+        val trackChanged = loadedTrackId != cardsState.activeTrackId
+        if (trackChanged) {
+            flushDecisions(deckState)
+            loadedTrackId = cardsState.activeTrackId
+            completedSummary = null
+            consecutiveCorrectStreak = 0
+            sessionStartUtcMs = 0L
+            lastCompletedCount = 0
+            deckState = ReviewSessionDeckState(cards = core.cards.reviewQueue())
+        } else if (deckState.decisions.isEmpty() && completedSummary == null) {
+            deckState = ReviewSessionDeckState(cards = core.cards.reviewQueue())
         }
-    val currentCard = queue.firstOrNull()
-    // Keyed so the next card never renders with the previous card's answer still revealed.
-    var revealed by remember(currentCard?.id, reviewedInSession) { mutableStateOf(false) }
-    val totalInSession = (reviewedInSession + queue.size).coerceAtLeast(1)
+    }
+
+    val currentCard = deckState.currentCard
+    // Keyed on card ID + currentIndex so visiting the same or adjacent card resets flip cleanly.
+    var revealed by remember(currentCard?.id, deckState.currentIndex) { mutableStateOf(false) }
+    val totalInSession = deckState.cards.size.coerceAtLeast(1)
     val isCelebrating = currentCard == null && completedSummary != null
     val isActiveReviewLesson = currentCard != null && completedSummary == null
 
@@ -249,23 +336,9 @@ fun ReviewScreen(
         onActiveReviewSessionChanged(isActiveReviewLesson)
     }
 
-    LaunchedEffect(currentCard?.id) {
+    LaunchedEffect(currentCard?.id, deckState.currentIndex) {
         if (currentCard != null && sessionStartUtcMs == 0L) {
             sessionStartUtcMs = core.currentUtcMs()
-        }
-        if (currentCard == null && reviewedInSession > 0 && completedSummary == null) {
-            val elapsedSec =
-                if (sessionStartUtcMs > 0L) {
-                    ((core.currentUtcMs() - sessionStartUtcMs) / 1000L).toInt().coerceAtLeast(1)
-                } else {
-                    0
-                }
-            completedSummary =
-                core.cards.completeReviewSession(
-                    reviewedCount = reviewedInSession,
-                    passedCount = passedInSession,
-                    elapsedSeconds = elapsedSec,
-                )
         }
         recordingTimerJob?.cancel()
         recordingTimerJob = null
@@ -276,8 +349,6 @@ fun ReviewScreen(
             audioRecorder.cancelAndRelease()
         }
         revealed = false
-        showOfflineWordCheck = false
-        spokenWordCheck = ""
         pronunciationBandFeedback = null
         pronunciationNotice = null
         activePhotoCue =
@@ -290,6 +361,43 @@ fun ReviewScreen(
     }
 
     var celebrationNonce by remember { mutableIntStateOf(0) }
+
+    fun rateCurrentCard(passed: Boolean) {
+        if (currentCard == null) return
+        if (sessionStartUtcMs == 0L) {
+            sessionStartUtcMs = core.currentUtcMs()
+        }
+        if (passed) {
+            consecutiveCorrectStreak += 1
+            celebrationNonce += 1
+            core.playCorrectStreakSound(consecutiveCorrectStreak)
+            WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
+        } else {
+            consecutiveCorrectStreak = 0
+            core.playSoundEffect(SoundCue.WRONG_SOFT)
+            WordwayAndroidHaptics.performError(view, hapticsEnabled)
+        }
+        val nextState = deckState.rateCurrent(passed = passed)
+        if (nextState.isComplete) {
+            val flushedState = flushDecisions(nextState)
+            deckState = flushedState
+            lastCompletedCount = flushedState.ratedCount
+            val elapsedSec =
+                if (sessionStartUtcMs > 0L) {
+                    ((core.currentUtcMs() - sessionStartUtcMs) / 1000L).toInt().coerceAtLeast(1)
+                } else {
+                    0
+                }
+            completedSummary =
+                core.cards.completeReviewSession(
+                    reviewedCount = flushedState.ratedCount,
+                    passedCount = flushedState.passedCount,
+                    elapsedSeconds = elapsedSec,
+                )
+        } else {
+            deckState = nextState
+        }
+    }
 
     fun speakCurrentTerm(term: String) {
         val lang =
@@ -308,10 +416,10 @@ fun ReviewScreen(
                 onPlayFanfare = { core.playSoundEffect(SoundCue.LESSON_FANFARE) },
                 onContinue = {
                     completedSummary = null
-                    reviewedInSession = 0
-                    passedInSession = 0
+                    lastCompletedCount = 0
                     consecutiveCorrectStreak = 0
                     sessionStartUtcMs = 0L
+                    deckState = ReviewSessionDeckState(cards = core.cards.reviewQueue())
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -330,7 +438,10 @@ fun ReviewScreen(
                         WordwayGhostButton(
                             text = "Ôn tập",
                             icon = WordwayIconGlyph.BACK,
-                            onClick = onExitReviewSession,
+                            onClick = {
+                                deckState = flushDecisions(deckState)
+                                onExitReviewSession()
+                            },
                         )
                         WordwayPillTag(
                             text = "Chuỗi ${learnerState.streakCount} ngày",
@@ -342,7 +453,7 @@ fun ReviewScreen(
                         )
                     }
                 }
-                if (reviewedInSession > 0) {
+                if (lastCompletedCount > 0) {
                     item {
                         WordwayProgressBar(
                             progress = 1f,
@@ -435,8 +546,8 @@ fun ReviewScreen(
                                 )
                                 WordwayText(
                                     text =
-                                        if (reviewedInSession > 0) {
-                                            "Bạn vừa hoàn thành $reviewedInSession thẻ. Hẹn gặp lại ở lượt ôn tiếp theo."
+                                        if (lastCompletedCount > 0) {
+                                            "Bạn vừa hoàn thành $lastCompletedCount thẻ. Hẹn gặp lại ở lượt ôn tiếp theo."
                                         } else {
                                             "Chưa có thẻ đến hạn. Chụp thêm từ hoặc chơi trò chơi nhé!"
                                         },
@@ -471,10 +582,12 @@ fun ReviewScreen(
             }
         } else {
             val cardScrollState = rememberScrollState()
-            LaunchedEffect(currentCard.id) {
+            val priorDecision = deckState.decisionFor(currentCard.id)
+            val currentStepNumber = (deckState.currentIndex + 1).coerceAtMost(totalInSession)
+            LaunchedEffect(currentCard.id, deckState.currentIndex) {
                 cardScrollState.scrollTo(0)
             }
-            Column(modifier = Modifier.fillMaxSize().imePadding()) {
+            Column(modifier = Modifier.fillMaxSize()) {
                 // Duolingo-style focused lesson header: left × exit + glossy 3D progress bar + tnum counter
                 Row(
                     modifier =
@@ -486,26 +599,29 @@ fun ReviewScreen(
                 ) {
                     WordwayIconButton(
                         glyph = WordwayIconGlyph.CLOSE,
-                        onClick = onExitReviewSession,
+                        onClick = {
+                            deckState = flushDecisions(deckState)
+                            onExitReviewSession()
+                        },
                         size = 44.dp,
                         cornerRadius = 14.dp,
                         contentDescription = "Thoát phiên ôn tập",
                     )
                     WordwayProgressBar(
-                        progress = reviewedInSession.toFloat() / totalInSession.toFloat(),
+                        progress = deckState.ratedCount.toFloat() / totalInSession.toFloat(),
                         fillColor = WordwayColors.ActionGreenPrimary,
                         height = 14.dp,
                         modifier = Modifier.weight(1f),
                     )
                     WordwayText(
-                        text = "$reviewedInSession/$totalInSession",
+                        text = "$currentStepNumber/$totalInSession",
                         style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                         color = WordwayColors.ActionOrangeInk,
                     )
                 }
 
-                // Vertically centered, scroll-safe card stage
+                // Vertically centered, scroll-safe two-way flippable card stage
                 val hasCardPhoto = !activePhotoCue?.uri.isNullOrBlank()
                 Column(
                     modifier =
@@ -525,13 +641,9 @@ fun ReviewScreen(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .then(
-                                    if (!revealed && !hasCardPhoto) {
-                                        Modifier.defaultMinSize(minHeight = 256.dp)
-                                    } else {
-                                        Modifier
-                                    },
-                                ).clickable(enabled = !revealed) { revealed = true },
+                                .defaultMinSize(minHeight = 268.dp)
+                                .animateContentSize()
+                                .clickable { revealed = !revealed },
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -544,17 +656,64 @@ fun ReviewScreen(
                                 contentColor = WordwayColors.ActionOrangeInk,
                                 borderColor = null,
                             )
-                            val masteryVi =
-                                when (currentCard.mastery) {
-                                    Mastery.MASTERED -> "Đã nhớ"
-                                    Mastery.LEARNING -> "Đang học"
-                                    Mastery.NEW -> "Mới"
-                                }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                WordwayPillTag(
+                                    text = if (revealed) "Mặt sau" else "Mặt trước",
+                                    background =
+                                        if (revealed) {
+                                            WordwayColors.AccentBlueSoft
+                                        } else {
+                                            WordwayColors.CanvasCream
+                                        },
+                                    contentColor =
+                                        if (revealed) {
+                                            WordwayColors.AccentBlueInk
+                                        } else {
+                                            WordwayColors.InkSecondary
+                                        },
+                                    borderColor = null,
+                                )
+                                val masteryVi =
+                                    when (currentCard.mastery) {
+                                        Mastery.MASTERED -> "Đã nhớ"
+                                        Mastery.LEARNING -> "Đang học"
+                                        Mastery.NEW -> "Mới"
+                                    }
+                                WordwayPillTag(
+                                    text = masteryVi,
+                                    background = WordwayColors.ActionGreenSoft,
+                                    contentColor = WordwayColors.PamGoodInk,
+                                    borderColor = null,
+                                )
+                            }
+                        }
+
+                        if (priorDecision != null) {
+                            Spacer(Modifier.height(4.dp))
                             WordwayPillTag(
-                                text = masteryVi,
-                                background = WordwayColors.ActionGreenSoft,
-                                contentColor = WordwayColors.PamGoodInk,
-                                borderColor = null,
+                                text = if (priorDecision) "Đã chọn: Nhớ rồi" else "Đã chọn: Chưa nhớ",
+                                icon = if (priorDecision) WordwayIconGlyph.CHECK else WordwayIconGlyph.REFRESH,
+                                background =
+                                    if (priorDecision) {
+                                        WordwayColors.ActionGreenSoft
+                                    } else {
+                                        WordwayColors.DangerSoft
+                                    },
+                                contentColor =
+                                    if (priorDecision) {
+                                        WordwayColors.PamGoodInk
+                                    } else {
+                                        WordwayColors.DangerInk
+                                    },
+                                borderColor =
+                                    if (priorDecision) {
+                                        WordwayColors.ActionGreenPrimary.copy(alpha = 0.35f)
+                                    } else {
+                                        WordwayColors.DangerPrimary.copy(alpha = 0.35f)
+                                    },
                             )
                         }
 
@@ -562,7 +721,10 @@ fun ReviewScreen(
                             WordwayPhotoVisual(
                                 photoUri = activePhotoCue?.uri,
                                 label = currentCard.term,
-                                modifier = Modifier.fillMaxWidth().height(176.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(if (revealed) 156.dp else 176.dp),
                                 cornerRadius = 16.dp,
                             )
                         }
@@ -616,7 +778,7 @@ fun ReviewScreen(
                                 )
                             }
                             WordwayText(
-                                text = "Chạm vào thẻ để xem đáp án",
+                                text = "Chạm thẻ để lật xem nghĩa",
                                 style = WordwayDesign.typography.bodySmall,
                                 color = WordwayColors.InkTertiary,
                                 textAlign = TextAlign.Center,
@@ -683,9 +845,11 @@ fun ReviewScreen(
 
                             if (!revealed) {
                                 WordwayText(
-                                    text = "Chạm vào thẻ để xem đáp án",
+                                    text = "Chạm thẻ để lật xem nghĩa",
                                     style = WordwayDesign.typography.bodySmall,
                                     color = WordwayColors.InkTertiary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
@@ -758,108 +922,7 @@ fun ReviewScreen(
                                 )
                             }
 
-                            if (pronunciationCapability == PronunciationCapability.WORD_CHECK_ONLY_OFFLINE) {
-                                if (!showOfflineWordCheck) {
-                                    Row(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 44.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(WordwayColors.CanvasCream)
-                                                .border(1.dp, WordwayColors.BorderCrisp, RoundedCornerShape(14.dp))
-                                                .clickable { showOfflineWordCheck = true }
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            WordwayIcon(
-                                                glyph = WordwayIconGlyph.KEYBOARD,
-                                                tint = WordwayColors.InkSecondary,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            WordwayText(
-                                                text = "Kiểm tra gõ từ ngoại tuyến",
-                                                style = WordwayDesign.typography.labelChip,
-                                                color = WordwayColors.InkSecondary,
-                                            )
-                                        }
-                                        WordwayIcon(
-                                            glyph = WordwayIconGlyph.CHEVRON_DOWN,
-                                            tint = WordwayColors.InkTertiary,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                } else {
-                                    Column(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(WordwayColors.CanvasCream)
-                                                .border(1.dp, WordwayColors.BorderCrisp, RoundedCornerShape(14.dp))
-                                                .padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Row(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 44.dp)
-                                                    .clickable { showOfflineWordCheck = false },
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            WordwayText(
-                                                text = "Kiểm tra gõ từ ngoại tuyến",
-                                                style = WordwayDesign.typography.labelChip,
-                                                color = WordwayColors.InkSecondary,
-                                            )
-                                            WordwayIcon(
-                                                glyph = WordwayIconGlyph.CHEVRON_UP,
-                                                tint = WordwayColors.InkTertiary,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                        WordwayTextField(
-                                            value = spokenWordCheck,
-                                            onValueChange = { spokenWordCheck = it },
-                                            label = "",
-                                            placeholder = "Gõ từ bạn vừa đọc...",
-                                        )
-                                        WordwaySecondaryButton(
-                                            text = "Kiểm tra từ",
-                                            compact = true,
-                                            onClick = {
-                                                when (
-                                                    val wc =
-                                                        core.cards.evaluateWordCheck(
-                                                            currentCard.id,
-                                                            spokenWordCheck,
-                                                        )
-                                                ) {
-                                                    is WordCheckMutationOutcome.Evaluated -> {
-                                                        pronunciationNotice =
-                                                            if (wc.outcome.matched) {
-                                                                "Khớp từ '${currentCard.term}'!"
-                                                            } else {
-                                                                "Chưa khớp '${currentCard.term}', thử đọc lại nhé."
-                                                            }
-                                                    }
-                                                    is WordCheckMutationOutcome.Failed -> {
-                                                        pronunciationNotice = wc.messageVi
-                                                    }
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                }
-                            } else if (pronunciationCapability == PronunciationCapability.LISTEN_AND_REPEAT_ONLY) {
+                            if (pronunciationCapability == PronunciationCapability.LISTEN_AND_REPEAT_ONLY) {
                                 WordwayText(
                                     text = "Nghe mẫu và đọc theo (chấm âm chỉ hỗ trợ Tiếng Anh).",
                                     style = WordwayDesign.typography.bodySmall,
@@ -868,93 +931,67 @@ fun ReviewScreen(
                             }
 
                             pronunciationNotice?.let { notice -> WordwayInlineFeedback(text = notice) }
+
+                            WordwayText(
+                                text = "Chạm thẻ để lật lại mặt trước",
+                                style = WordwayDesign.typography.labelNav,
+                                color = WordwayColors.InkTertiary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
 
-                // Pinned bottom decision bar (generous breathing room while bottom nav bar is hidden during focused review)
-                Box(
+                // Pinned bottom toolbar (Quay lại + Lật thẻ) & asymmetric decision buttons (Nhớ rồi larger than Chưa nhớ)
+                Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .background(WordwayColors.SunlitCream)
-                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 30.dp),
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (!revealed) {
-                        WordwayPrimaryButton(
-                            text = "Hiện đáp án",
-                            onClick = { revealed = true },
-                            tone = WordwayButtonTone.TANGERINE,
-                            modifier = Modifier.fillMaxWidth(),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WordwayGhostButton(
+                            text = "Quay lại",
+                            icon = WordwayIconGlyph.BACK,
+                            enabled = deckState.canGoBack,
+                            onClick = { deckState = deckState.goBack() },
                         )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            WordwaySecondaryButton(
-                                text = "Chưa nhớ",
-                                icon = WordwayIconGlyph.REFRESH,
-                                onClick = {
-                                    when (
-                                        val res =
-                                            core.cards.recordRecall(
-                                                cardId = currentCard.id,
-                                                source = RecallSource.REVIEW,
-                                                passed = false,
-                                            )
-                                    ) {
-                                        is RecallMutationOutcome.Recorded -> {
-                                            if (sessionStartUtcMs == 0L) {
-                                                sessionStartUtcMs = core.currentUtcMs()
-                                            }
-                                            consecutiveCorrectStreak = 0
-                                            reviewedInSession += 1
-                                            core.playSoundEffect(SoundCue.WRONG_SOFT)
-                                            WordwayAndroidHaptics.performError(view, hapticsEnabled)
-                                        }
-                                        is RecallMutationOutcome.Failed -> {
-                                            pronunciationNotice = res.messageVi
-                                        }
-                                    }
-                                },
-                                lipColor = WordwayColors.DangerPrimary,
-                                borderColor = WordwayColors.DangerPrimary.copy(alpha = 0.65f),
-                                inkColor = WordwayColors.DangerInk,
-                                modifier = Modifier.weight(1f),
-                            )
-                            WordwayPrimaryButton(
-                                text = "Nhớ rồi",
-                                icon = WordwayIconGlyph.CHECK,
-                                onClick = {
-                                    when (
-                                        val res =
-                                            core.cards.recordRecall(
-                                                cardId = currentCard.id,
-                                                source = RecallSource.REVIEW,
-                                                passed = true,
-                                            )
-                                    ) {
-                                        is RecallMutationOutcome.Recorded -> {
-                                            if (sessionStartUtcMs == 0L) {
-                                                sessionStartUtcMs = core.currentUtcMs()
-                                            }
-                                            consecutiveCorrectStreak += 1
-                                            passedInSession += 1
-                                            celebrationNonce += 1
-                                            reviewedInSession += 1
-                                            core.playCorrectStreakSound(consecutiveCorrectStreak)
-                                            WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
-                                        }
-                                        is RecallMutationOutcome.Failed -> {
-                                            pronunciationNotice = res.messageVi
-                                        }
-                                    }
-                                },
-                                tone = WordwayButtonTone.SUCCESS,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                        WordwayGhostButton(
+                            text = if (revealed) "Mặt trước" else "Lật thẻ",
+                            icon = WordwayIconGlyph.REFRESH,
+                            onClick = { revealed = !revealed },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WordwaySecondaryButton(
+                            text = "Chưa nhớ",
+                            icon = WordwayIconGlyph.REFRESH,
+                            compact = true,
+                            onClick = { rateCurrentCard(passed = false) },
+                            lipColor = WordwayColors.DangerPrimary,
+                            borderColor = WordwayColors.DangerPrimary.copy(alpha = 0.65f),
+                            inkColor = WordwayColors.DangerInk,
+                            modifier = Modifier.weight(1f),
+                        )
+                        WordwayPrimaryButton(
+                            text = "Nhớ rồi",
+                            icon = WordwayIconGlyph.CHECK,
+                            tone = WordwayButtonTone.SUCCESS,
+                            compact = false,
+                            onClick = { rateCurrentCard(passed = true) },
+                            modifier = Modifier.weight(1.65f),
+                        )
                     }
                 }
             }

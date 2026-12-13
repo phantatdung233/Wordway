@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,17 +33,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wordway.android.platform.WordwayAndroidHaptics
 import com.wordway.shared.contracts.Mastery
+import com.wordway.shared.core.Level
 import com.wordway.shared.core.TargetLanguage
+import com.wordway.shared.core.TrackMutationOutcome
 import com.wordway.shared.core.WordwayCore
 import com.wordway.shared.core.WordwayDisplayLabels
 import com.wordway.shared.core.cards.Card
 import com.wordway.shared.core.cards.CollectionFilter
 import com.wordway.shared.core.progress.HeatmapCell
+import com.wordway.shared.core.progress.PersonalMilestone
+import com.wordway.shared.core.progress.PersonalMilestoneId
+import com.wordway.shared.core.speech.SoundCue
 
 @Composable
 fun HomeScreen(
@@ -53,9 +63,13 @@ fun HomeScreen(
     onOpenStreak: () -> Unit = {},
     onOpenCard: (String) -> Unit = { onOpenCollection() },
 ) {
+    val view = LocalView.current
+    val toast = LocalWordwayToast.current
     val learnerState by core.learner.state.collectAsState()
     val cardsState by core.cards.state.collectAsState()
     val askState by core.ask.state.collectAsState()
+    val hapticsEnabled = learnerState.learner.hapticsEnabled
+    var showLanguageSheet by remember { mutableStateOf(false) }
 
     val snapshot =
         remember(
@@ -101,31 +115,34 @@ fun HomeScreen(
                         showOrangeEmblem = true,
                         showRays = false,
                     )
+                    val chipShape = RoundedCornerShape(999.dp)
                     Row(
+                        modifier =
+                            Modifier
+                                .heightIn(min = 38.dp)
+                                .clip(chipShape)
+                                .background(WordwayColors.SurfaceElevated)
+                                .border(1.5.dp, WordwayColors.BorderCrisp, chipShape)
+                                .semantics { contentDescription = "Đổi ngôn ngữ học" }
+                                .clickable { showLanguageSheet = true }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            WordwayLanguageFlagIcon(
-                                language = activeLanguage,
-                                modifier = Modifier.size(width = 26.dp, height = 18.dp),
-                            )
-                            WordwayText(
-                                text = activeLanguage.isoCode.uppercase(),
-                                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Bold,
-                                color = WordwayColors.InkPrimary,
-                            )
-                        }
-                        WordwayPillTag(
-                            text = "Cấp ${snapshot.xpProgress.level}",
-                            background = WordwayColors.HeroPeachBg,
-                            contentColor = WordwayColors.ActionOrangeInk,
-                            borderColor = null,
-                            tabularNums = true,
+                        WordwayLanguageFlagIcon(
+                            language = activeLanguage,
+                            modifier = Modifier.size(width = 24.dp, height = 16.dp),
+                        )
+                        WordwayText(
+                            text = activeLanguage.isoCode.uppercase(),
+                            style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = WordwayColors.InkPrimary,
+                        )
+                        WordwayIcon(
+                            glyph = WordwayIconGlyph.CHEVRON_DOWN,
+                            tint = WordwayColors.InkSecondary,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
@@ -288,13 +305,6 @@ fun HomeScreen(
                             }
                         }
                     }
-
-                    WordwayPrimaryButton(
-                        text = "Ôn ngay",
-                        onClick = onOpenReview,
-                        tone = WordwayButtonTone.TANGERINE,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
             }
 
@@ -383,7 +393,7 @@ fun HomeScreen(
 
             item {
                 val xp = snapshot.xpProgress
-                WordwayCard(cornerRadius = 20.dp, contentPadding = PaddingValues(16.dp)) {
+                WordwayCard(cornerRadius = 22.dp, contentPadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -392,7 +402,9 @@ fun HomeScreen(
                         WordwayText(
                             text = "Cột mốc cá nhân",
                             style = WordwayDesign.typography.titleLarge,
+                            modifier = Modifier.weight(1f),
                         )
+                        Spacer(Modifier.width(8.dp))
                         WordwayPillTag(
                             text = "Cấp ${xp.level}",
                             icon = WordwayIconGlyph.STAR,
@@ -403,122 +415,310 @@ fun HomeScreen(
                         )
                     }
 
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(WordwayColors.HeroPeachBg)
+                                .border(1.5.dp, WordwayColors.BorderTonal, RoundedCornerShape(18.dp))
+                                .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(WordwayColors.SunGoldSoft)
+                                    .border(1.5.dp, WordwayColors.SunGold, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            WordwayText(
-                                text = "Tổng ${xp.totalXp} XP",
-                                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                                color = WordwayColors.InkSecondary,
-                            )
-                            WordwayText(
-                                text = "${xp.xpIntoCurrentLevel}/${xp.xpRequiredForNextLevel} XP",
-                                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Bold,
-                                color = WordwayColors.ActionOrangeInk,
-                            )
-                        }
-                        WordwayProgressBar(
-                            progress = xp.progressFraction,
-                            fillColor = WordwayColors.BrandTangerine,
-                            height = 12.dp,
-                        )
-                    }
-
-                    WordwayDivider()
-
-                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                        snapshot.milestones.forEachIndexed { idx, m ->
-                            val statusColor =
-                                if (m.unlocked) WordwayColors.PamGoodInk else WordwayColors.ActionOrangeInk
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        if (m.unlocked) {
-                                            Box(
-                                                modifier =
-                                                    Modifier
-                                                        .size(20.dp)
-                                                        .clip(CircleShape)
-                                                        .background(WordwayColors.ActionGreenPrimary),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                WordwayIcon(
-                                                    glyph = WordwayIconGlyph.CHECK,
-                                                    tint = WordwayColors.InkOnDark,
-                                                    modifier = Modifier.size(12.dp),
-                                                    strokeWidth = 2.6.dp,
-                                                )
-                                            }
-                                        } else {
-                                            Box(
-                                                modifier =
-                                                    Modifier
-                                                        .size(20.dp)
-                                                        .clip(CircleShape)
-                                                        .background(WordwayColors.SurfaceTonal)
-                                                        .border(1.5.dp, WordwayColors.BorderTonal, CircleShape),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                WordwayIcon(
-                                                    glyph = WordwayIconGlyph.STAR,
-                                                    tint = WordwayColors.ActionOrangePrimary,
-                                                    modifier = Modifier.size(11.dp),
-                                                )
-                                            }
-                                        }
-                                        WordwayText(
-                                            text = m.titleVi,
-                                            style = WordwayDesign.typography.bodyMedium,
-                                            fontWeight = if (m.unlocked) FontWeight.Bold else FontWeight.SemiBold,
-                                        )
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    WordwayText(
-                                        text = "${m.currentValue}/${m.targetValue}",
-                                        style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.Bold,
-                                        color = statusColor,
-                                    )
-                                }
-                                WordwayProgressBar(
-                                    progress = m.progressFraction,
-                                    fillColor =
-                                        if (m.unlocked) {
-                                            WordwayColors.ActionGreenPrimary
-                                        } else {
-                                            WordwayColors.BrandTangerine
-                                        },
-                                    height = 10.dp,
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                WordwayIcon(
+                                    glyph = WordwayIconGlyph.STAR,
+                                    tint = WordwayColors.ActionOrangePrimary,
+                                    modifier = Modifier.size(16.dp),
+                                    filled = true,
+                                )
+                                WordwayText(
+                                    text = "${xp.level}",
+                                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = WordwayColors.InkWarmBrown,
                                 )
                             }
-                            if (idx < snapshot.milestones.lastIndex) {
-                                WordwayDivider()
-                            }
                         }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                WordwayText(
+                                    text = "Tiến tới Cấp ${xp.level + 1}",
+                                    style = WordwayDesign.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                WordwayText(
+                                    text = "${xp.xpIntoCurrentLevel}/${xp.xpRequiredForNextLevel} XP",
+                                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = WordwayColors.ActionOrangeInk,
+                                )
+                            }
+                            WordwayProgressBar(
+                                progress = xp.progressFraction,
+                                fillColor = WordwayColors.BrandTangerine,
+                                height = 12.dp,
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        snapshot.milestones.forEach { milestone ->
+                            val onMilestoneClick: () -> Unit =
+                                when (milestone.id) {
+                                    PersonalMilestoneId.SAVED_CARDS -> onOpenCamera
+                                    PersonalMilestoneId.STREAK_DAYS -> onOpenStreak
+                                    PersonalMilestoneId.COMPLETED_RECALLS -> onOpenReview
+                                }
+                            MilestoneQuestCard(
+                                milestone = milestone,
+                                onClick = onMilestoneClick,
+                            )
+                        }
+                    }
+
+                    if (cardsState.dueReviewCount > 0) {
+                        WordwayPrimaryButton(
+                            text = "Ôn ngay ${cardsState.dueReviewCount} thẻ (+10 XP/lượt)",
+                            icon = WordwayIconGlyph.PLAY,
+                            tone = WordwayButtonTone.SUCCESS,
+                            onClick = onOpenReview,
+                        )
+                    } else {
+                        WordwayPrimaryButton(
+                            text = "Chụp học từ mới (+15 XP)",
+                            icon = WordwayIconGlyph.CAMERA,
+                            tone = WordwayButtonTone.TANGERINE,
+                            onClick = onOpenCamera,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLanguageSheet) {
+        val activeLanguage = learnerState.activeTrack?.targetLanguage ?: TargetLanguage.EN
+        WordwayBottomSheet(
+            title = "Ngôn ngữ đang học",
+            subtitle = "Chọn ngôn ngữ bạn muốn học",
+            onDismissRequest = { showLanguageSheet = false },
+            badgeIcon = WordwayIconGlyph.GLOBE,
+            headerTint = WordwayColors.HeroPeachBg,
+        ) {
+            WordwayDisplayLabels.supportedV1TargetLanguages.forEach { lang ->
+                val selected = lang == activeLanguage
+                val rowShape = RoundedCornerShape(16.dp)
+                val rowBg = if (selected) WordwayColors.HeroPeachBg else WordwayColors.CanvasCream
+                val rowBorder = if (selected) WordwayColors.ActionOrangePrimary else WordwayColors.BorderCrisp
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(rowShape)
+                            .background(rowBg)
+                            .border(1.5.dp, rowBorder, rowShape)
+                            .clickable {
+                                core.playSoundEffect(SoundCue.TAP)
+                                WordwayAndroidHaptics.performTap(view, hapticsEnabled)
+                                core.ttsOrchestrator?.stop()
+                                val existing = learnerState.tracks.firstOrNull { it.targetLanguage == lang }
+                                val outcome =
+                                    if (existing != null) {
+                                        core.learner.switchActiveTrack(existing.id)
+                                    } else {
+                                        core.learner.createTrack(targetLanguage = lang, level = Level.A1)
+                                    }
+                                when (outcome) {
+                                    is TrackMutationOutcome.Succeeded -> showLanguageSheet = false
+                                    is TrackMutationOutcome.Failed ->
+                                        toast.show(
+                                            outcome.messageVi,
+                                            WordwayToastKind.ERROR,
+                                        )
+                                }
+                            }.padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        WordwayLanguageFlagIcon(
+                            language = lang,
+                            modifier = Modifier.size(width = 30.dp, height = 20.dp),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            WordwayText(
+                                text = WordwayDisplayLabels.targetLanguageNameVi(lang),
+                                style = WordwayDesign.typography.titleSmall,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
+                                color = WordwayColors.InkPrimary,
+                            )
+                            WordwayText(
+                                text = lang.isoCode.uppercase(),
+                                style = WordwayDesign.typography.labelNav,
+                                color = WordwayColors.InkSecondary,
+                            )
+                        }
+                    }
+                    if (selected) {
+                        WordwayIcon(
+                            glyph = WordwayIconGlyph.CHECK,
+                            tint = WordwayColors.ActionOrangePrimary,
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.6.dp,
+                        )
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun MilestoneQuestCard(
+    milestone: PersonalMilestone,
+    onClick: () -> Unit,
+) {
+    val (glyph, barColor, badgeBg, badgeTint, accentInk) =
+        when {
+            milestone.unlocked ->
+                MilestoneVisualSpec(
+                    glyph = WordwayIconGlyph.CHECK,
+                    barColor = WordwayColors.ActionGreenPrimary,
+                    badgeBg = WordwayColors.ActionGreenSoft,
+                    badgeTint = WordwayColors.PamGoodInk,
+                    accentInk = WordwayColors.PamGoodInk,
+                )
+            milestone.id == PersonalMilestoneId.SAVED_CARDS ->
+                MilestoneVisualSpec(
+                    glyph = WordwayIconGlyph.BOOKMARK,
+                    barColor = WordwayColors.BrandTangerine,
+                    badgeBg = WordwayColors.HeroPeachBg,
+                    badgeTint = WordwayColors.ActionOrangePrimary,
+                    accentInk = WordwayColors.ActionOrangeInk,
+                )
+            milestone.id == PersonalMilestoneId.STREAK_DAYS ->
+                MilestoneVisualSpec(
+                    glyph = WordwayIconGlyph.SPARKLE,
+                    barColor = WordwayColors.SunGold,
+                    badgeBg = WordwayColors.SunGoldSoft,
+                    badgeTint = WordwayColors.InkWarmBrown,
+                    accentInk = WordwayColors.InkWarmBrown,
+                )
+            else ->
+                MilestoneVisualSpec(
+                    glyph = WordwayIconGlyph.PLAY,
+                    barColor = WordwayColors.AccentBlueInk,
+                    badgeBg = WordwayColors.AccentBlueSoft,
+                    badgeTint = WordwayColors.AccentBlueInk,
+                    accentInk = WordwayColors.AccentBlueInk,
+                )
+        }
+    val cardShape = RoundedCornerShape(16.dp)
+    val containerColor =
+        if (milestone.unlocked) {
+            WordwayColors.ActionGreenSoft
+        } else {
+            WordwayColors.SurfaceElevated
+        }
+    val borderColor =
+        if (milestone.unlocked) {
+            WordwayColors.ActionGreenPrimary.copy(alpha = 0.45f)
+        } else {
+            WordwayColors.BorderCrisp
+        }
+
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(containerColor)
+                .border(1.5.dp, borderColor, cardShape)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(badgeBg)
+                    .border(1.dp, accentInk.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            WordwayIcon(
+                glyph = glyph,
+                tint = badgeTint,
+                modifier = Modifier.size(20.dp),
+                filled = true,
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WordwayText(
+                    text = milestone.titleVi,
+                    style = WordwayDesign.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                WordwayText(
+                    text = "${milestone.currentValue}/${milestone.targetValue}",
+                    style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accentInk,
+                )
+            }
+            WordwayProgressBar(
+                progress = milestone.progressFraction,
+                fillColor = barColor,
+                height = 9.dp,
+            )
+        }
+    }
+}
+
+private data class MilestoneVisualSpec(
+    val glyph: WordwayIconGlyph,
+    val barColor: Color,
+    val badgeBg: Color,
+    val badgeTint: Color,
+    val accentInk: Color,
+)
 
 @Composable
 private fun ProgressStatWell(

@@ -21,15 +21,7 @@ class AndroidPhotoCompressorTest {
     }
 
     @Test
-    fun batterySaverCapsLongEdgeAt720PxAndComputesPowerOfTwoInSampleSize() {
-        assertEquals(
-            PhotoDimensions(720, 540),
-            AndroidPhotoCompressor.computeTargetDimensions(
-                width = 4000,
-                height = 3000,
-                maxLongEdgePx = AndroidPhotoCompressor.BATTERY_SAVER_LONG_EDGE_PX,
-            ),
-        )
+    fun computesPowerOfTwoInSampleSizeCleanly() {
         assertEquals(2, AndroidPhotoCompressor.computeInSampleSize(4000, 3000, 1080))
         assertEquals(1, AndroidPhotoCompressor.computeInSampleSize(1080, 810, 1080))
     }
@@ -64,16 +56,6 @@ class AndroidPhotoCompressorTest {
                 height = 3000,
                 targetCropSidePx = AndroidPhotoCompressor.OBJECT_CROP_SIDE_PX,
                 zoom = NormalizedCropRect.MAX_ZOOM,
-            ),
-        )
-        // Battery saver (720px crop) on 4000x3000 at 1.45x -> needs ~1044px -> sample 2 (1500px short edge)
-        assertEquals(
-            2,
-            AndroidPhotoCompressor.computeCropInSampleSize(
-                width = 4000,
-                height = 3000,
-                targetCropSidePx = AndroidPhotoCompressor.BATTERY_SAVER_LONG_EDGE_PX,
-                zoom = NormalizedCropRect.DEFAULT_OBJECT_ZOOM,
             ),
         )
     }

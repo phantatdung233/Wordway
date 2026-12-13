@@ -219,7 +219,7 @@ fun AskScreen(
         flashActive = true
         val capture =
             try {
-                cameraController.capturePhoto(batterySaver = learnerState.learner.batterySaver)
+                cameraController.capturePhoto()
             } finally {
                 isCapturingPhoto = false
             }
@@ -234,7 +234,6 @@ fun AskScreen(
                 photoCompressor.cropSquareObjectPhoto(
                     sourceUriString = rawUri,
                     rect = NormalizedCropRect.DEFAULT_CENTER_OBJECT,
-                    batterySaver = learnerState.learner.batterySaver,
                 )
             }
         return CapturedCameraPhoto(
@@ -249,7 +248,6 @@ fun AskScreen(
                 photoCompressor.cropSquareObjectPhoto(
                     sourceUriString = uri,
                     rect = NormalizedCropRect.DEFAULT_CENTER_OBJECT,
-                    batterySaver = learnerState.learner.batterySaver,
                 )
             }
         activeCropRect = NormalizedCropRect.DEFAULT_CENTER_OBJECT
@@ -763,7 +761,7 @@ fun AskScreen(
                             detectedObject = askState.detectedObject,
                             lowOverheadMode =
                                 learnerState.processingMode == ProcessingMode.OFFLINE &&
-                                    (lowOverheadThinkingUi || learnerState.learner.batterySaver),
+                                    lowOverheadThinkingUi,
                             onCancel = {
                                 cancelActiveVoiceCapture()
                                 flowCoordinator.cancelThinking(onReturnToLiveCamera = { returnToLiveCamera() })
@@ -1181,7 +1179,6 @@ fun AskScreen(
         WordwayPhotoCropSheet(
             sourcePhotoUri = rawUriForCrop,
             photoCompressor = photoCompressor,
-            batterySaver = learnerState.learner.batterySaver,
             initialCrop = activeCropRect,
             stickerProcessor = stickerProcessor,
             onDismiss = { showCropSheet = false },
@@ -2830,10 +2827,12 @@ private fun ResultCardCloseButton(
 }
 
 @Composable
-private fun LiveVoiceWaveformBar(
+internal fun LiveVoiceWaveformBar(
     amplitude: Float,
     modifier: Modifier = Modifier,
     isActive: Boolean = true,
+    activeBarColor: Color = WordwayColors.BrandTangerine,
+    idleBarColor: Color = Color.White.copy(alpha = 0.72f),
 ) {
     val currentAmp by rememberUpdatedState(amplitude.coerceIn(0f, 1f))
     val samples = remember { mutableStateListOf<Float>().apply { repeat(15) { add(0.12f) } } }
@@ -2864,9 +2863,9 @@ private fun LiveVoiceWaveformBar(
             val halfH = (size.height * 0.44f * lvl).coerceAtLeast(3.dp.toPx())
             val color =
                 if (lvl > 0.25f) {
-                    WordwayColors.BrandTangerine
+                    activeBarColor
                 } else {
-                    Color.White.copy(alpha = 0.72f)
+                    idleBarColor
                 }
             drawLine(
                 color = color,

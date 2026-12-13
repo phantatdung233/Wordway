@@ -824,7 +824,6 @@ class AndroidMagicTouchStickerProcessor(
         sourceUriString: String,
         tapNormalizedX: Float = 0.5f,
         tapNormalizedY: Float = 0.5f,
-        batterySaver: Boolean = false,
     ): StickerCutoutResult =
         withContext(Dispatchers.Default) {
             val trimmed = sourceUriString.trim()
@@ -850,7 +849,7 @@ class AndroidMagicTouchStickerProcessor(
                     workingBitmap.width,
                     workingBitmap.height,
                 )
-                val outSize = if (batterySaver) STICKER_OUTPUT_BATTERY_SAVER_PX else STICKER_OUTPUT_SIZE_PX
+                val outSize = STICKER_OUTPUT_SIZE_PX
                 val clampedX = tapNormalizedX.coerceIn(0.05f, 0.95f)
                 val clampedY = tapNormalizedY.coerceIn(0.05f, 0.95f)
 
@@ -1322,7 +1321,6 @@ class AndroidMagicTouchStickerProcessor(
                         sourceUriString = sourcePhotoUri,
                         tapNormalizedX = tapNormalizedX,
                         tapNormalizedY = tapNormalizedY,
-                        batterySaver = batterySaver,
                     )
                 return ObjectStickerResult(
                     stickerUri = res.stickerUri,
@@ -1359,6 +1357,5 @@ class AndroidMagicTouchStickerProcessor(
         private const val MAX_ORPHAN_STICKER_FILES = 40
         private const val MAGIC_TOUCH_INPUT_MAX_EDGE_PX = 512
         private const val STICKER_OUTPUT_SIZE_PX = 512
-        private const val STICKER_OUTPUT_BATTERY_SAVER_PX = 384
     }
 }

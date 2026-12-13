@@ -2138,17 +2138,18 @@ private fun MomentsSettingsSheet(
 ) {
     WordwayBottomSheet(
         title = "Cài đặt Moments",
-        subtitle = "Vòng bạn bè, đồng bộ & tài khoản",
+        subtitle = null,
         badgeIcon = WordwayIconGlyph.SETTINGS,
         headerTint = WordwayColors.SurfaceTonal,
         onDismissRequest = onDismiss,
     ) {
-        // 1. Account Summary Card
+        // 1. Compact Profile Row
         WordwayCard(
             cornerRadius = 18.dp,
             containerColor = WordwayColors.HeroPeachBg,
             borderColor = WordwayColors.BorderTonal,
             contentPadding = PaddingValues(14.dp),
+            showBottomLip = false,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2158,14 +2159,14 @@ private fun MomentsSettingsSheet(
                 Box(
                     modifier =
                         Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(WordwayColors.ActionOrangePrimary),
                     contentAlignment = Alignment.Center,
                 ) {
                     WordwayText(
                         text = WordwayUiTextFormatters.monogramInitialFor(displayName),
-                        style = WordwayDesign.typography.titleLarge,
+                        style = WordwayDesign.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = WordwayColors.InkOnDark,
                     )
@@ -2182,43 +2183,29 @@ private fun MomentsSettingsSheet(
                     )
                     WordwayText(
                         text = "$circleCount/$circleLimit bạn thân",
-                        style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
+                        style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
                         color = WordwayColors.InkSecondary,
                     )
                 }
-                WordwayPillTag(
-                    text = "Đang bật",
-                    icon = WordwayIconGlyph.CHECK,
-                    background = WordwayColors.ActionGreenSoft,
-                    contentColor = WordwayColors.PamGoodInk,
-                    borderColor = null,
-                )
             }
         }
 
-        // 2. Privacy & Sync Section
-        WordwayText(
-            text = "Quyền riêng tư & đồng bộ",
-            style = WordwayDesign.typography.labelChip,
-            color = WordwayColors.InkSecondary,
-        )
+        // 2. Essential Controls Card
         WordwayCard(
             cornerRadius = 18.dp,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            showBottomLip = false,
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    WordwayText("Khám phá cộng đồng", style = WordwayDesign.typography.titleSmall)
-                    WordwayText(
-                        text = "Xem và chia sẻ thẻ công khai",
-                        style = WordwayDesign.typography.labelNav,
-                        color = WordwayColors.InkSecondary,
-                    )
-                }
+                WordwayText(
+                    text = "Khám phá cộng đồng",
+                    style = WordwayDesign.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
                 Spacer(Modifier.width(10.dp))
                 WordwayToggle(checked = discoverEnabled, onCheckedChange = onToggleDiscover)
             }
@@ -2229,87 +2216,45 @@ private fun MomentsSettingsSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onSync)
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(WordwayColors.HeroMintBg),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    WordwayIcon(
-                        glyph = WordwayIconGlyph.REFRESH,
-                        tint = WordwayColors.ActionGreenPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    WordwayText("Đồng bộ hộp thư & widget", style = WordwayDesign.typography.titleSmall)
-                    WordwayText(
-                        text = "Cập nhật thẻ bạn bè mới nhất",
-                        style = WordwayDesign.typography.labelNav,
-                        color = WordwayColors.InkSecondary,
-                    )
-                }
                 WordwayIcon(
-                    glyph = WordwayIconGlyph.FORWARD,
+                    glyph = WordwayIconGlyph.REFRESH,
+                    tint = WordwayColors.ActionGreenPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+                WordwayText(
+                    text = "Đồng bộ ngay",
+                    style = WordwayDesign.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.CHEVRON_RIGHT,
                     tint = WordwayColors.InkTertiary,
                     modifier = Modifier.size(16.dp),
                 )
             }
         }
 
-        // 3. Sent Moments Section
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // 3. Sent Moments (only shown when non-empty, compact, no badges)
+        if (sentMoments.isNotEmpty()) {
             WordwayText(
-                text = "Thẻ đã gửi",
-                style = WordwayDesign.typography.labelChip,
+                text = "Thẻ đã gửi (${sentMoments.size})",
+                style = WordwayDesign.typography.labelChip.copy(fontFeatureSettings = "tnum"),
                 color = WordwayColors.InkSecondary,
             )
-            WordwayPillTag(
-                text = "${sentMoments.size}",
-                background = WordwayColors.SurfaceTonal,
-                contentColor = WordwayColors.ActionOrangeInk,
-                borderColor = WordwayColors.BorderTonal,
-                tabularNums = true,
-            )
-        }
-        if (sentMoments.isEmpty()) {
             WordwayCard(
                 cornerRadius = 18.dp,
-                containerColor = WordwayColors.CanvasCream,
-                contentPadding = PaddingValues(14.dp),
-            ) {
-                WordwayText(
-                    text = "Bạn chưa gửi thẻ Moments nào.",
-                    style = WordwayDesign.typography.bodySmall,
-                    color = WordwayColors.InkSecondary,
-                )
-            }
-        } else {
-            WordwayCard(
-                cornerRadius = 18.dp,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                showBottomLip = false,
             ) {
                 val visibleSent = sentMoments.take(6)
                 visibleSent.forEachIndexed { idx, sent ->
-                    val visibilityLabel =
-                        if (sent.moment.visibility == MomentVisibility.PUBLIC) {
-                            "Khám phá"
-                        } else {
-                            "Bạn thân"
-                        }
                     Row(
                         modifier =
                             Modifier
@@ -2321,12 +2266,12 @@ private fun MomentsSettingsSheet(
                         WordwayPhotoVisual(
                             photoUri = sent.moment.photoUrl,
                             label = sent.moment.term,
-                            modifier = Modifier.size(44.dp),
-                            cornerRadius = 12.dp,
+                            modifier = Modifier.size(40.dp),
+                            cornerRadius = 10.dp,
                         )
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
                         ) {
                             WordwayText(
                                 text = sent.moment.term,
@@ -2335,28 +2280,16 @@ private fun MomentsSettingsSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             WordwayText(
-                                text = "${sent.saveCount} lượt lưu ($visibilityLabel)",
+                                text = "${sent.saveCount} lưu",
                                 style = WordwayDesign.typography.labelNav.copy(fontFeatureSettings = "tnum"),
                                 color = WordwayColors.InkSecondary,
                             )
                         }
-                        Box(
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(WordwayColors.DangerSoft)
-                                    .clickable { onWithdrawMoment(sent.moment.momentId) }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            WordwayText(
-                                text = "Thu hồi",
-                                style = WordwayDesign.typography.labelChip,
-                                fontWeight = FontWeight.Bold,
-                                color = WordwayColors.DangerInk,
-                            )
-                        }
+                        WordwayGhostButton(
+                            text = "Thu hồi",
+                            isDanger = true,
+                            onClick = { onWithdrawMoment(sent.moment.momentId) },
+                        )
                     }
                     if (idx < visibleSent.lastIndex) {
                         WordwayDivider()
@@ -2365,51 +2298,35 @@ private fun MomentsSettingsSheet(
             }
         }
 
-        // 4. Account Management Section
-        WordwayText(
-            text = "Tài khoản",
-            style = WordwayDesign.typography.labelChip,
-            color = WordwayColors.InkSecondary,
-        )
+        // 4. Account Actions Card
         WordwayCard(
             cornerRadius = 18.dp,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            showBottomLip = false,
         ) {
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onSignOut)
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(WordwayColors.SurfaceTonal),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    WordwayIcon(
-                        glyph = WordwayIconGlyph.BACK,
-                        tint = WordwayColors.InkSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    WordwayText("Đăng xuất Moments", style = WordwayDesign.typography.titleSmall)
-                    WordwayText(
-                        text = "Bộ thẻ ngoại tuyến vẫn giữ nguyên",
-                        style = WordwayDesign.typography.labelNav,
-                        color = WordwayColors.InkSecondary,
-                    )
-                }
                 WordwayIcon(
-                    glyph = WordwayIconGlyph.FORWARD,
+                    glyph = WordwayIconGlyph.BACK,
+                    tint = WordwayColors.InkSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                WordwayText(
+                    text = "Đăng xuất Moments",
+                    style = WordwayDesign.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.CHEVRON_RIGHT,
                     tint = WordwayColors.InkTertiary,
                     modifier = Modifier.size(16.dp),
                 )
@@ -2421,39 +2338,24 @@ private fun MomentsSettingsSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onRequestDeleteAccount)
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(WordwayColors.DangerSoft),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    WordwayIcon(
-                        glyph = WordwayIconGlyph.TRASH,
-                        tint = WordwayColors.DangerInk,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    WordwayText(
-                        text = "Xóa tài khoản Moments",
-                        style = WordwayDesign.typography.titleSmall,
-                        color = WordwayColors.DangerInk,
-                    )
-                    WordwayText(
-                        text = "Xóa vĩnh viễn tài khoản và dữ liệu Moments",
-                        style = WordwayDesign.typography.labelNav,
-                        color = WordwayColors.InkSecondary,
-                    )
-                }
+                WordwayIcon(
+                    glyph = WordwayIconGlyph.TRASH,
+                    tint = WordwayColors.DangerInk,
+                    modifier = Modifier.size(18.dp),
+                )
+                WordwayText(
+                    text = "Xóa tài khoản Moments",
+                    style = WordwayDesign.typography.titleSmall,
+                    color = WordwayColors.DangerInk,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

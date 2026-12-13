@@ -1,8 +1,10 @@
 package com.wordway.android.platform
 
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialCustomException
 import androidx.credentials.exceptions.GetCredentialInterruptedException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnknownException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
@@ -175,5 +177,80 @@ class AndroidGoogleAuthAdapterTest {
             assertFailsWith<CancellationException> {
                 adapter.signIn()
             }
+        }
+
+    @Test
+    fun `classifies OAuth console SHA-1 and network GetCredentialException messages cleanly`(): Unit =
+        runBlocking {
+            val configErrors =
+                listOf(
+                    GetCredentialUnknownException("[28444] Developer console is not set up correctly."),
+                    GetCredentialCustomException("com.google.android.gms.common.api.ApiException", "10: Reauth failed"),
+                )
+            configErrors.forEach { err ->
+                val adapter =
+                    AndroidGoogleAuthAdapter(
+                        webClientId = validWebClientId,
+                        credentialFetcher = GoogleCredentialFetcher { _, _ -> throw err },
+                    )
+                val failed = assertIs<AndroidGoogleSignInResult.Failed>(adapter.signIn())
+                assertTrue(
+                    failed.messageVi.contains("SHA-1"),
+                    "Expected SHA-1 guidance in: ${failed.messageVi}",
+                )
+            }
+
+            val networkAdapter =
+                AndroidGoogleAuthAdapter(
+                    webClientId = validWebClientId,
+                    credentialFetcher =
+                        GoogleCredentialFetcher { _, _ ->
+                            throw GetCredentialUnknownException("7: A network error occurred")
+                        },
+                )
+            val networkFailed = assertIs<AndroidGoogleSignInResult.Failed>(networkAdapter.signIn())
+            assertTrue(
+                networkFailed.messageVi.contains("kết nối mạng"),
+                "Expected network guidance in: ${networkFailed.messageVi}",
+            )
+        }
+
+    @Test
+    fun `fetchCredentialWithFallback retries and keeps OAuth console error`(): Unit =
+        runBlocking {
+            var fallbackCalls = 0
+            val recovered =
+                fetchCredentialWithFallback(
+                    primaryFetch = { throw GetCredentialUnknownException("oem provider quirk") },
+                    fallbackFetch = {
+                        fallbackCalls += 1
+                        "recovered-response"
+                    },
+                )
+            assertEquals(1, fallbackCalls)
+            assertEquals("recovered-response", recovered)
+
+            var fallbackAfterCancel = false
+            assertFailsWith<GetCredentialCancellationException> {
+                fetchCredentialWithFallback(
+                    primaryFetch = { throw GetCredentialCancellationException("User cancelled") },
+                    fallbackFetch = {
+                        fallbackAfterCancel = true
+                        "should-not-run"
+                    },
+                )
+            }
+            assertTrue(!fallbackAfterCancel)
+
+            val preservedError =
+                assertFailsWith<GetCredentialUnknownException> {
+                    fetchCredentialWithFallback(
+                        primaryFetch = {
+                            throw GetCredentialUnknownException("[28444] Developer console is not set up correctly")
+                        },
+                        fallbackFetch = { throw NoCredentialException("No credentials found") },
+                    )
+                }
+            assertTrue(preservedError.message.orEmpty().contains("28444"))
         }
 }

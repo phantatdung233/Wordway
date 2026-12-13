@@ -192,16 +192,14 @@ object ObjectCropGeometry {
 
 /**
  * Compresses captured/picked photos on-device to <= 1080px long edge (or <= 720px under
- * BatterySaver F-31) and strips all EXIF/GPS metadata by re-encoding fresh pixels (F-22).
+ * Compresses gallery/camera captures to a max long edge of 1080 px (F-22) and strips all EXIF/GPS
+ * metadata by re-encoding fresh pixels.
  */
 class AndroidPhotoCompressor(
     private val context: Context,
 ) {
-    fun compressAndStripExif(
-        sourceUri: Uri,
-        batterySaver: Boolean = false,
-    ): String? {
-        val maxEdge = if (batterySaver) BATTERY_SAVER_LONG_EDGE_PX else DEFAULT_MAX_LONG_EDGE_PX
+    fun compressAndStripExif(sourceUri: Uri): String? {
+        val maxEdge = DEFAULT_MAX_LONG_EDGE_PX
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(sourceUri)?.use { stream ->
@@ -259,13 +257,12 @@ class AndroidPhotoCompressor(
     fun cropSquareObjectPhoto(
         sourceUriString: String,
         rect: NormalizedCropRect = NormalizedCropRect.DEFAULT_CENTER_OBJECT,
-        batterySaver: Boolean = false,
     ): String? {
         val trimmed = sourceUriString.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("demo://", ignoreCase = true)) {
             return null
         }
-        val maxEdge = if (batterySaver) BATTERY_SAVER_LONG_EDGE_PX else OBJECT_CROP_SIDE_PX
+        val maxEdge = OBJECT_CROP_SIDE_PX
         val upright =
             AndroidBitmapLoader.decodeDownsampledUpright(
                 context = context,
@@ -314,12 +311,11 @@ class AndroidPhotoCompressor(
     fun prepareZoomedStickerSource(
         sourceUriString: String,
         rect: NormalizedCropRect,
-        batterySaver: Boolean = false,
     ): ZoomedStickerSource? {
         if (rect.zoom <= ObjectCropGeometry.ZOOM_PRECROP_THRESHOLD) return null
         val trimmed = sourceUriString.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("demo://", ignoreCase = true)) return null
-        val maxEdge = if (batterySaver) BATTERY_SAVER_LONG_EDGE_PX else DEFAULT_MAX_LONG_EDGE_PX
+        val maxEdge = DEFAULT_MAX_LONG_EDGE_PX
         val upright =
             AndroidBitmapLoader.decodeDownsampledUpright(
                 context = context,
@@ -426,7 +422,6 @@ class AndroidPhotoCompressor(
         private const val STICKER_PRECROP_CACHE_DIR = "sticker_precrop"
         private const val MAX_ORPHAN_PHOTOS_RETAINED = 40
         const val DEFAULT_MAX_LONG_EDGE_PX = 1080
-        const val BATTERY_SAVER_LONG_EDGE_PX = 720
         const val OBJECT_CROP_SIDE_PX = 960
         const val COMPRESSION_QUALITY = 82
         const val OBJECT_CROP_JPEG_QUALITY = 88

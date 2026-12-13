@@ -383,24 +383,20 @@ class WordwaySpec113KmpCoreTest {
                 assertFalse(milestoneTier3Start.isMaxTier)
                 assertTrue(milestoneTier3Start.currentValue < milestoneTier3Start.targetValue)
 
-                // Verify MASTERED_FOR_LEVEL aligns strictly to every Level A1..C1
-                val expectedFirstTierByLevel =
-                    mapOf(
-                        Level.A1 to 25,
-                        Level.A2 to 100,
-                        Level.B1 to 350,
-                        Level.B2 to 800,
-                        Level.C1 to 1600,
-                    )
-                for ((level, expectedTarget) in expectedFirstTierByLevel) {
+                // Verify personal milestones exclude word-level milestone regardless of Track Level A1..C1
+                for (level in listOf(Level.A1, Level.A2, Level.B1, Level.B2, Level.C1)) {
                     assertIs<TrackMutationOutcome.Succeeded>(core.learner.updateTrackLevel(track.id, level))
                     val snap = core.cards.progressSnapshot()
                     assertEquals(level, snap.targetLevel)
-                    val mastered = snap.milestones.first { it.id == PersonalMilestoneId.MASTERED_FOR_LEVEL }
-                    assertEquals("Từ đã thuộc (${level.name})", mastered.titleVi)
-                    assertEquals(expectedTarget, mastered.targetValue)
-                    assertEquals(1, mastered.tierIndex)
-                    assertFalse(mastered.unlocked)
+                    assertEquals(
+                        listOf(
+                            PersonalMilestoneId.SAVED_CARDS,
+                            PersonalMilestoneId.STREAK_DAYS,
+                            PersonalMilestoneId.COMPLETED_RECALLS,
+                        ),
+                        snap.milestones.map { it.id },
+                    )
+                    assertTrue(snap.milestones.none { it.titleVi.contains(level.name) })
                 }
             }
         }

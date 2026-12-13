@@ -72,6 +72,7 @@ import com.wordway.android.platform.AndroidBitmapLoader
 import com.wordway.android.platform.AndroidMagicTouchStickerProcessor
 import com.wordway.android.platform.AndroidPhotoCompressor
 import com.wordway.android.platform.MagicTouchStickerCompositor
+import com.wordway.android.platform.NormalizedCropRect
 import com.wordway.android.platform.WordwayAndroidHaptics
 import com.wordway.shared.contracts.Mastery
 import com.wordway.shared.core.CardDeleteOutcome
@@ -89,8 +90,10 @@ import com.wordway.shared.core.cards.ManualCardInput
 import com.wordway.shared.core.cards.SaveCardOutcome
 import com.wordway.shared.core.speech.SoundCue
 import com.wordway.shared.core.speech.TtsOrchestrator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -158,12 +161,16 @@ fun CollectionScreen(
     val ttsState by ttsOrchestrator.state.collectAsState()
     val activeTargetLang = learnerState.activeTrack?.targetLanguage ?: TargetLanguage.EN
     val hapticsEnabled = learnerState.learner.hapticsEnabled
-    val batterySaver = learnerState.learner.batterySaver
     var searchQuery by remember { mutableStateOf("") }
     var selectedMastery by remember { mutableStateOf<Mastery?>(null) }
     var onlyIncomplete by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
-    var manualDraftPhotoUri by remember { mutableStateOf<String?>(null) }
+    var manualDraftSourcePhotoUri by remember { mutableStateOf<String?>(null) }
+    var manualDraftDisplayPhotoUri by remember { mutableStateOf<String?>(null) }
+    var isProcessingManualSticker by remember { mutableStateOf(false) }
+    var manualDraftCropRect by remember { mutableStateOf(NormalizedCropRect.DEFAULT_CENTER_OBJECT) }
+    var showManualCropSheet by remember { mutableStateOf(false) }
+    var manualStickerJob by remember { mutableStateOf<Job?>(null) }
     var pendingManualCameraFile by remember { mutableStateOf<File?>(null) }
     var detailCardId by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
@@ -172,15 +179,70 @@ fun CollectionScreen(
         val targetUri = uri?.trim()?.takeIf { it.isNotEmpty() } ?: return
         scope.launch(Dispatchers.IO) {
             photoCompressor.deleteUnreferencedPhoto(targetUri)
+            stickerProcessor.deleteUnreferencedSticker(targetUri)
         }
     }
 
+    fun applyManualSourcePhoto(compressedUri: String) {
+        manualStickerJob?.cancel()
+        manualStickerJob = null
+        val oldSource = manualDraftSourcePhotoUri
+        val oldDisplay = manualDraftDisplayPhotoUri
+        manualDraftSourcePhotoUri = compressedUri
+        manualDraftDisplayPhotoUri = compressedUri
+        manualDraftCropRect = NormalizedCropRect.DEFAULT_CENTER_OBJECT
+        isProcessingManualSticker = true
+        if (oldSource != null && oldSource != compressedUri) {
+            cleanupManualDraftPhotoAsync(oldSource)
+        }
+        if (oldDisplay != null && oldDisplay != compressedUri && oldDisplay != oldSource) {
+            cleanupManualDraftPhotoAsync(oldDisplay)
+        }
+        manualStickerJob =
+            scope.launch {
+                try {
+                    val result =
+                        stickerProcessor.segmentToSticker(
+                            sourceUriString = compressedUri,
+                            tapNormalizedX = NormalizedCropRect.DEFAULT_CENTER_OBJECT.centerX,
+                            tapNormalizedY = NormalizedCropRect.DEFAULT_CENTER_OBJECT.centerY,
+                        )
+                    val cutUri = result.stickerUri?.trim()?.takeIf { it.isNotEmpty() }
+                    if (cutUri != null && manualDraftSourcePhotoUri == compressedUri) {
+                        val previousDisplay = manualDraftDisplayPhotoUri
+                        manualDraftDisplayPhotoUri = cutUri
+                        if (previousDisplay != null && previousDisplay != compressedUri && previousDisplay != cutUri) {
+                            cleanupManualDraftPhotoAsync(previousDisplay)
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    // Keep compressed source photo as reliable fallback if cutout fails
+                } finally {
+                    isProcessingManualSticker = false
+                }
+            }
+    }
+
     fun dismissManualDialog(cleanupDraftPhoto: Boolean) {
-        val draftUri = manualDraftPhotoUri
-        manualDraftPhotoUri = null
+        manualStickerJob?.cancel()
+        manualStickerJob = null
+        isProcessingManualSticker = false
+        showManualCropSheet = false
+        val sourceUri = manualDraftSourcePhotoUri
+        val displayUri = manualDraftDisplayPhotoUri
+        manualDraftSourcePhotoUri = null
+        manualDraftDisplayPhotoUri = null
+        manualDraftCropRect = NormalizedCropRect.DEFAULT_CENTER_OBJECT
         showManualDialog = false
         if (cleanupDraftPhoto) {
-            cleanupManualDraftPhotoAsync(draftUri)
+            cleanupManualDraftPhotoAsync(sourceUri)
+            if (displayUri != null && displayUri != sourceUri) {
+                cleanupManualDraftPhotoAsync(displayUri)
+            }
+        } else if (sourceUri != null && sourceUri != displayUri) {
+            cleanupManualDraftPhotoAsync(sourceUri)
         }
     }
 
@@ -192,15 +254,10 @@ fun CollectionScreen(
                     withContext(Dispatchers.IO) {
                         photoCompressor.compressAndStripExif(
                             sourceUri = uri,
-                            batterySaver = batterySaver,
                         )
                     }
                 if (compressedUri != null) {
-                    val oldDraft = manualDraftPhotoUri
-                    manualDraftPhotoUri = compressedUri
-                    if (oldDraft != null && oldDraft != compressedUri) {
-                        cleanupManualDraftPhotoAsync(oldDraft)
-                    }
+                    applyManualSourcePhoto(compressedUri)
                 } else {
                     statusNotice = "Không đọc được ảnh đã chọn. Hãy thử ảnh khác."
                 }
@@ -222,18 +279,13 @@ fun CollectionScreen(
                         try {
                             photoCompressor.compressAndStripExif(
                                 sourceUri = Uri.fromFile(tempFile),
-                                batterySaver = batterySaver,
                             )
                         } finally {
                             runCatching { tempFile.delete() }
                         }
                     }
                 if (compressedUri != null) {
-                    val oldDraft = manualDraftPhotoUri
-                    manualDraftPhotoUri = compressedUri
-                    if (oldDraft != null && oldDraft != compressedUri) {
-                        cleanupManualDraftPhotoAsync(oldDraft)
-                    }
+                    applyManualSourcePhoto(compressedUri)
                 } else {
                     statusNotice = "Không xử lý được ảnh vừa chụp. Hãy thử lại."
                 }
@@ -556,7 +608,8 @@ fun CollectionScreen(
     if (showManualDialog) {
         var term by remember { mutableStateOf("") }
         var sense by remember { mutableStateOf("") }
-        val draftPhoto = manualDraftPhotoUri
+        val draftPhoto = manualDraftDisplayPhotoUri
+        val canEditManualSticker = manualDraftSourcePhotoUri != null && !isProcessingManualSticker
         WordwayBottomSheet(
             title = "Tạo thẻ mới",
             subtitle = "Thêm từ mới vào Bộ thẻ",
@@ -564,82 +617,71 @@ fun CollectionScreen(
             badgePose = WordwayMascotPose.CARDS,
             headerTint = WordwayColors.HeroMintBg,
             footer = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    WordwaySecondaryButton(
-                        text = "Hủy",
-                        onClick = { dismissManualDialog(cleanupDraftPhoto = true) },
-                        compact = true,
-                        modifier = Modifier.weight(0.75f),
-                    )
-                    WordwayPrimaryButton(
-                        text = "Lưu thẻ",
-                        icon = WordwayIconGlyph.CHECK,
-                        tone = WordwayButtonTone.SUCCESS,
-                        enabled = term.isNotBlank() && sense.isNotBlank(),
-                        onClick = {
-                            val cleanTerm = term.trim()
-                            when (
-                                val res =
-                                    core.cards.createManualCard(
-                                        ManualCardInput(
-                                            term = cleanTerm,
-                                            sense = sense.trim(),
-                                            topicName = null,
-                                            difficulty = null,
-                                            photoUri = draftPhoto,
-                                        ),
-                                    )
-                            ) {
-                                is CardSaveOutcome.Saved -> {
-                                    var savedCard: Card? = null
-                                    when (val outcome = res.outcome) {
-                                        is SaveCardOutcome.DuplicateMatch -> {
-                                            statusNotice =
-                                                "Từ '$cleanTerm' đã có trong Bộ thẻ với nghĩa khác."
-                                            dismissManualDialog(cleanupDraftPhoto = true)
-                                        }
-                                        is SaveCardOutcome.AutoMerged -> {
-                                            savedCard = outcome.card
-                                            statusNotice = "Đã cập nhật thẻ '$cleanTerm'."
-                                            core.playSoundEffect(SoundCue.CARD_SAVED)
-                                            WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
-                                            dismissManualDialog(cleanupDraftPhoto = false)
-                                        }
-                                        is SaveCardOutcome.MergedIntoExisting -> {
-                                            savedCard = outcome.card
-                                            statusNotice = "Đã cập nhật thẻ '$cleanTerm'."
-                                            core.playSoundEffect(SoundCue.CARD_SAVED)
-                                            WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
-                                            dismissManualDialog(cleanupDraftPhoto = false)
-                                        }
-                                        is SaveCardOutcome.Created -> {
-                                            savedCard = outcome.card
-                                            statusNotice = "Đã thêm thẻ '$cleanTerm'."
-                                            core.playSoundEffect(SoundCue.CARD_SAVED)
-                                            WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
-                                            dismissManualDialog(cleanupDraftPhoto = false)
-                                        }
+                WordwayPrimaryButton(
+                    text = if (isProcessingManualSticker) "Đang tách nhãn dán..." else "Lưu thẻ",
+                    icon = WordwayIconGlyph.CHECK,
+                    tone = WordwayButtonTone.SUCCESS,
+                    enabled = term.isNotBlank() && sense.isNotBlank() && !isProcessingManualSticker,
+                    onClick = {
+                        val cleanTerm = term.trim()
+                        when (
+                            val res =
+                                core.cards.createManualCard(
+                                    ManualCardInput(
+                                        term = cleanTerm,
+                                        sense = sense.trim(),
+                                        topicName = null,
+                                        difficulty = null,
+                                        photoUri = draftPhoto,
+                                    ),
+                                )
+                        ) {
+                            is CardSaveOutcome.Saved -> {
+                                var savedCard: Card? = null
+                                when (val outcome = res.outcome) {
+                                    is SaveCardOutcome.DuplicateMatch -> {
+                                        statusNotice =
+                                            "Từ '$cleanTerm' đã có trong Bộ thẻ với nghĩa khác."
+                                        dismissManualDialog(cleanupDraftPhoto = true)
                                     }
-                                    val targetForTopic = savedCard
-                                    if (targetForTopic != null && targetForTopic.topic == null) {
-                                        scope.launch {
-                                            core.cards.autoClassifyCardTopic(targetForTopic.id)
-                                        }
+                                    is SaveCardOutcome.AutoMerged -> {
+                                        savedCard = outcome.card
+                                        statusNotice = "Đã cập nhật thẻ '$cleanTerm'."
+                                        core.playSoundEffect(SoundCue.CARD_SAVED)
+                                        WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
+                                        dismissManualDialog(cleanupDraftPhoto = false)
+                                    }
+                                    is SaveCardOutcome.MergedIntoExisting -> {
+                                        savedCard = outcome.card
+                                        statusNotice = "Đã cập nhật thẻ '$cleanTerm'."
+                                        core.playSoundEffect(SoundCue.CARD_SAVED)
+                                        WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
+                                        dismissManualDialog(cleanupDraftPhoto = false)
+                                    }
+                                    is SaveCardOutcome.Created -> {
+                                        savedCard = outcome.card
+                                        statusNotice = "Đã thêm thẻ '$cleanTerm'."
+                                        core.playSoundEffect(SoundCue.CARD_SAVED)
+                                        WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
+                                        dismissManualDialog(cleanupDraftPhoto = false)
                                     }
                                 }
-                                is CardSaveOutcome.Failed -> {
-                                    statusNotice = res.messageVi
-                                    dismissManualDialog(cleanupDraftPhoto = true)
+                                val targetForTopic = savedCard
+                                if (targetForTopic != null && targetForTopic.topic == null) {
+                                    scope.launch {
+                                        core.cards.autoClassifyCardTopic(targetForTopic.id)
+                                    }
                                 }
                             }
-                        },
-                        compact = true,
-                        modifier = Modifier.weight(1.25f),
-                    )
-                }
+                            is CardSaveOutcome.Failed -> {
+                                statusNotice = res.messageVi
+                                dismissManualDialog(cleanupDraftPhoto = true)
+                            }
+                        }
+                    },
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
         ) {
             WordwayTextField(
@@ -662,6 +704,7 @@ fun CollectionScreen(
                 )
                 if (draftPhoto != null) {
                     val photoCardShape = RoundedCornerShape(16.dp)
+                    val isStickerDraft = MagicTouchStickerCompositor.isStickerPhotoUri(draftPhoto)
                     Row(
                         modifier =
                             Modifier
@@ -673,18 +716,75 @@ fun CollectionScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WordwayPhotoVisual(
-                            photoUri = draftPhoto,
-                            label = term.ifBlank { "Ảnh thẻ mới" },
-                            modifier = Modifier.size(64.dp),
-                            cornerRadius = 12.dp,
-                        )
-                        WordwayText(
-                            text = "Đã chọn ảnh",
-                            style = WordwayDesign.typography.titleSmall,
-                            color = WordwayColors.InkPrimary,
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(72.dp)
+                                    .then(
+                                        if (canEditManualSticker) {
+                                            Modifier.clickable { showManualCropSheet = true }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WordwayPhotoVisual(
+                                photoUri = draftPhoto,
+                                label = term.ifBlank { "Ảnh thẻ mới" },
+                                modifier = Modifier.size(68.dp),
+                                cornerRadius = 14.dp,
+                            )
+                            if (canEditManualSticker) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .border(1.5.dp, WordwayColors.AccentBlueInk, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    WordwayIcon(
+                                        glyph = WordwayIconGlyph.EDIT,
+                                        tint = WordwayColors.AccentBlueInk,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Column(
                             modifier = Modifier.weight(1f),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            WordwayText(
+                                text =
+                                    when {
+                                        isProcessingManualSticker -> "Đang tách nhãn dán..."
+                                        isStickerDraft -> "Đã tạo nhãn dán"
+                                        else -> "Đã chọn ảnh"
+                                    },
+                                style = WordwayDesign.typography.titleSmall,
+                                color = WordwayColors.InkPrimary,
+                            )
+                            if (!isProcessingManualSticker) {
+                                WordwayText(
+                                    text = "Chạm bút để chỉnh nhãn dán",
+                                    style = WordwayDesign.typography.labelNav,
+                                    color = WordwayColors.InkSecondary,
+                                )
+                            }
+                        }
+                        if (canEditManualSticker) {
+                            WordwayIconButton(
+                                glyph = WordwayIconGlyph.EDIT,
+                                onClick = { showManualCropSheet = true },
+                                size = 40.dp,
+                                cornerRadius = 12.dp,
+                                contentDescription = "Chỉnh nhãn dán vật thể",
+                            )
+                        }
                         WordwayIconButton(
                             glyph = WordwayIconGlyph.PHOTO,
                             onClick = {
@@ -699,9 +799,19 @@ fun CollectionScreen(
                         WordwayIconButton(
                             glyph = WordwayIconGlyph.TRASH,
                             onClick = {
-                                val oldDraft = manualDraftPhotoUri
-                                manualDraftPhotoUri = null
-                                cleanupManualDraftPhotoAsync(oldDraft)
+                                manualStickerJob?.cancel()
+                                manualStickerJob = null
+                                isProcessingManualSticker = false
+                                showManualCropSheet = false
+                                val oldSource = manualDraftSourcePhotoUri
+                                val oldDisplay = manualDraftDisplayPhotoUri
+                                manualDraftSourcePhotoUri = null
+                                manualDraftDisplayPhotoUri = null
+                                manualDraftCropRect = NormalizedCropRect.DEFAULT_CENTER_OBJECT
+                                cleanupManualDraftPhotoAsync(oldSource)
+                                if (oldDisplay != null && oldDisplay != oldSource) {
+                                    cleanupManualDraftPhotoAsync(oldDisplay)
+                                }
                             },
                             size = 40.dp,
                             cornerRadius = 12.dp,
@@ -735,6 +845,45 @@ fun CollectionScreen(
                 }
             }
         }
+    }
+
+    val manualSourceForCrop = manualDraftSourcePhotoUri
+    if (showManualDialog && showManualCropSheet && manualSourceForCrop != null) {
+        WordwayPhotoCropSheet(
+            sourcePhotoUri = manualSourceForCrop,
+            photoCompressor = photoCompressor,
+            initialCrop = manualDraftCropRect,
+            stickerProcessor = stickerProcessor,
+            onDismiss = { showManualCropSheet = false },
+            onCropApplied = { croppedUri, appliedRect ->
+                val previousDisplay = manualDraftDisplayPhotoUri
+                showManualCropSheet = false
+                manualDraftCropRect = appliedRect
+                manualDraftDisplayPhotoUri = croppedUri
+                core.playSoundEffect(SoundCue.TAP)
+                WordwayAndroidHaptics.performTap(view, hapticsEnabled)
+                if (previousDisplay != null &&
+                    previousDisplay != manualSourceForCrop &&
+                    previousDisplay != croppedUri
+                ) {
+                    cleanupManualDraftPhotoAsync(previousDisplay)
+                }
+            },
+            onStickerApplied = { stickerUri, appliedRect ->
+                val previousDisplay = manualDraftDisplayPhotoUri
+                showManualCropSheet = false
+                manualDraftCropRect = appliedRect
+                manualDraftDisplayPhotoUri = stickerUri
+                core.playSoundEffect(SoundCue.CARD_SAVED)
+                WordwayAndroidHaptics.performSuccess(view, hapticsEnabled)
+                if (previousDisplay != null &&
+                    previousDisplay != manualSourceForCrop &&
+                    previousDisplay != stickerUri
+                ) {
+                    cleanupManualDraftPhotoAsync(previousDisplay)
+                }
+            },
+        )
     }
 }
 
@@ -1625,7 +1774,6 @@ internal fun CardDetailHost(
     val ttsState by ttsOrchestrator.state.collectAsState()
     val activeTargetLang = learnerState.activeTrack?.targetLanguage ?: TargetLanguage.EN
     val hapticsEnabled = learnerState.learner.hapticsEnabled
-    val batterySaver = learnerState.learner.batterySaver
 
     var photoSourceSheetCard by remember { mutableStateOf<Card?>(null) }
     var pendingCropTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -1644,7 +1792,6 @@ internal fun CardDetailHost(
                     withContext(Dispatchers.IO) {
                         photoCompressor.compressAndStripExif(
                             sourceUri = uri,
-                            batterySaver = batterySaver,
                         )
                     }
                 if (compressedUri != null) {
@@ -1671,7 +1818,6 @@ internal fun CardDetailHost(
                         try {
                             photoCompressor.compressAndStripExif(
                                 sourceUri = Uri.fromFile(tempFile),
-                                batterySaver = batterySaver,
                             )
                         } finally {
                             runCatching { tempFile.delete() }
@@ -1850,7 +1996,6 @@ internal fun CardDetailHost(
         WordwayPhotoCropSheet(
             sourcePhotoUri = sourcePhotoUri,
             photoCompressor = photoCompressor,
-            batterySaver = batterySaver,
             stickerProcessor = stickerProcessor,
             onDismiss = { pendingCropTarget = null },
             onCropApplied = { croppedUri, _ ->

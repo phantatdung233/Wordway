@@ -196,14 +196,13 @@ class AskSession internal constructor(
         val capturedPhotoEpoch = pending.photoEpoch
         val stickerJob =
             scope.launch(start = CoroutineStart.LAZY) {
-                val batterySaver = currentLearner().batterySaver
                 val cutoutResult =
                     try {
                         objectCutoutPort.segmentToSticker(
                             sourcePhotoUri = pending.rawPhotoUri,
                             tapNormalizedX = pending.tapNormalizedX,
                             tapNormalizedY = pending.tapNormalizedY,
-                            batterySaver = batterySaver,
+                            batterySaver = false,
                         )
                     } catch (cancelled: CancellationException) {
                         throw cancelled

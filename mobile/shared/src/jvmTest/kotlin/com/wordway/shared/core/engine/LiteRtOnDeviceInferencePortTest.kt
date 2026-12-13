@@ -165,16 +165,15 @@ class LiteRtOnDeviceInferencePortTest {
                     ioDispatcher = dispatcher,
                 )
 
-            // 1. Standard mode -> 448 px, JPEG quality 80
+            // 1. Standard resolution -> 448 px, JPEG quality 80 (even when batterySaver flag is set)
             val stdEvents = port.streamInference(sampleInput(askId = "ask-std", batterySaver = false)).toList()
             assertTrue(stdEvents.any { it is EngineAskEvent.ResponseCompleted })
             assertEquals(listOf(448), observedMaxEdges)
             assertEquals(listOf(80), observedQualities)
             assertContentEquals(validJpegBytes, fakeRuntime.lastPhotoBytes)
 
-            // 2. BatterySaver -> 384 px, JPEG quality 80 (fixes Android 448 px drift!)
             port.streamInference(sampleInput(askId = "ask-bs", batterySaver = true)).toList()
-            assertEquals(listOf(448, 384), observedMaxEdges)
+            assertEquals(listOf(448, 448), observedMaxEdges)
 
             // 3. Unsupported WebP where resizer fails (returns null) -> dropped (null) instead of crashing native stb_image
             val failingResizerPort =

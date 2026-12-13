@@ -180,7 +180,7 @@ internal class AskEngineCoordinator(
                 questionText = prepared.questionText,
                 audioUri = prepared.audioUri,
                 photoUri = prepared.photoUri,
-                batterySaver = currentLearner().batterySaver,
+                batterySaver = false,
                 persona = currentLearner().persona,
             )
 
@@ -315,7 +315,7 @@ internal class AskEngineCoordinator(
                     questionText = prepared.questionText,
                     audioUri = prepared.audioUri,
                     photoUri = prepared.photoUri,
-                    batterySaver = currentLearner().batterySaver,
+                    batterySaver = false,
                     persona = currentLearner().persona,
                 )
 
@@ -608,7 +608,7 @@ internal class AskEngineCoordinator(
                 questionText = CardTopicClassifier.buildClassificationPrompt(term = term, sense = sense),
                 audioUri = null,
                 photoUri = null,
-                batterySaver = true,
+                batterySaver = false,
                 persona = learner.persona,
                 ephemeralStateless = true,
             )
@@ -743,7 +743,7 @@ internal class AskEngineCoordinator(
                         questionText = current.question_text,
                         audioUri = current.audio_uri,
                         photoUri = current.photo_uri,
-                        batterySaver = currentLearner().batterySaver,
+                        batterySaver = false,
                         persona = currentLearner().persona,
                     )
 

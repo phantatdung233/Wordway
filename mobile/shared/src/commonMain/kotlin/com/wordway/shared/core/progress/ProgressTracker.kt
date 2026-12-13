@@ -4,8 +4,6 @@ import com.wordway.shared.contracts.Mastery
 import com.wordway.shared.core.Clock
 import com.wordway.shared.core.Learner
 import com.wordway.shared.core.Level
-import com.wordway.shared.core.ProficiencyScale
-import com.wordway.shared.core.TargetLanguage
 import com.wordway.shared.core.Track
 import com.wordway.shared.core.cards.Card
 import com.wordway.shared.core.cards.LocalDateCodec
@@ -135,7 +133,6 @@ data class TripProgress(
 enum class PersonalMilestoneId {
     SAVED_CARDS,
     STREAK_DAYS,
-    MASTERED_FOR_LEVEL,
     COMPLETED_RECALLS,
 }
 
@@ -148,6 +145,7 @@ data class PersonalMilestone(
     val targetValue: Int,
     val tierIndex: Int = 1,
     val isMaxTier: Boolean = false,
+    val totalTiers: Int = 5,
 ) {
     val progressFraction: Float
         get() =
@@ -329,7 +327,6 @@ internal class ProgressTracker(
                 }.sortedByDescending { it.totalCards }
 
         val targetLevel = activeTrack?.level ?: Level.A1
-        val targetLanguage = activeTrack?.targetLanguage ?: TargetLanguage.EN
         val effectiveDailyGoal = currentDailyGoal(learner.dailyGoalMinutes)
         val milestones =
             listOf(
@@ -344,12 +341,6 @@ internal class ProgressTracker(
                     titleVi = "Chuỗi ngày học",
                     rawValue = streak.longestCount,
                     tiers = STREAK_DAYS_TIERS,
-                ),
-                buildTieredMilestone(
-                    id = PersonalMilestoneId.MASTERED_FOR_LEVEL,
-                    titleVi = "Từ đã thuộc (${ProficiencyScale.levelCode(targetLanguage, targetLevel)})",
-                    rawValue = masteredCount,
-                    tiers = masteredTiersForLevel(targetLevel),
                 ),
                 buildTieredMilestone(
                     id = PersonalMilestoneId.COMPLETED_RECALLS,
@@ -471,15 +462,6 @@ internal class ProgressTracker(
         val STREAK_DAYS_TIERS = listOf(3, 7, 14, 30, 100)
         val COMPLETED_RECALLS_TIERS = listOf(20, 50, 150, 500, 1500)
 
-        fun masteredTiersForLevel(level: Level): List<Int> =
-            when (level) {
-                Level.A1 -> listOf(25, 100)
-                Level.A2 -> listOf(100, 350)
-                Level.B1 -> listOf(350, 800)
-                Level.B2 -> listOf(800, 1600)
-                Level.C1 -> listOf(1600, 3000)
-            }
-
         fun buildTieredMilestone(
             id: PersonalMilestoneId,
             titleVi: String,
@@ -498,6 +480,7 @@ internal class ProgressTracker(
                     targetValue = tiers[nextIndex],
                     tierIndex = nextIndex + 1,
                     isMaxTier = false,
+                    totalTiers = tiers.size,
                 )
             } else {
                 val maxTarget = tiers.last()
@@ -509,6 +492,7 @@ internal class ProgressTracker(
                     targetValue = maxTarget,
                     tierIndex = tiers.size,
                     isMaxTier = true,
+                    totalTiers = tiers.size,
                 )
             }
         }

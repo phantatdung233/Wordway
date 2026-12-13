@@ -121,13 +121,8 @@ class MainActivity : ComponentActivity() {
     private val pickPhotoLauncher =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
-                val batterySaver =
-                    core
-                        ?.learner
-                        ?.current()
-                        ?.batterySaver == true
                 activityIoScope.launch {
-                    val compressedUri = photoCompressor.compressAndStripExif(uri, batterySaver = batterySaver)
+                    val compressedUri = photoCompressor.compressAndStripExif(uri)
                     if (compressedUri != null) {
                         withContext(Dispatchers.Main) {
                             selectedPhotoUriState.value = compressedUri

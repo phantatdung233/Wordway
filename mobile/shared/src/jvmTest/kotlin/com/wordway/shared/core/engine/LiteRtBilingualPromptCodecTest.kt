@@ -83,10 +83,10 @@ class LiteRtBilingualPromptCodecTest {
         assertFalse(prompt1.contains("NEXT:"))
         assertTrue(prompt1.contains("LOW_CONFIDENCE:"))
 
-        // Incorporates question, photo attachment, and BatterySaver brevity.
+        // Incorporates question and photo attachment without BatterySaver brevity override.
         assertTrue(prompt1.contains("Món trà nóng này tiếng Nhật gọi là gì?"))
         assertTrue(prompt1.contains("Photo attached:"))
-        assertTrue(prompt1.contains("BatterySaver"))
+        assertFalse(prompt1.contains("BatterySaver"))
 
         // Follow-up history is bounded to the most recent 3 turns (drops Turn 0).
         assertFalse(prompt1.contains("Turn 0 oldest question"))

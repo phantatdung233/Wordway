@@ -366,14 +366,8 @@ class LiteRtOnDeviceInferencePort(
                 .getOrNull()
                 ?.takeIf { it.isNotEmpty() }
                 ?: return null
-        val baseLongEdgePx =
-            visionMaxLongEdgeOverridePx?.takeIf { it > 0 } ?: STANDARD_VISION_MAX_LONG_EDGE_PX
         val maxLongEdgePx =
-            if (input.request.batterySaver) {
-                minOf(BATTERY_SAVER_VISION_MAX_LONG_EDGE_PX, baseLongEdgePx)
-            } else {
-                baseLongEdgePx
-            }
+            visionMaxLongEdgeOverridePx?.takeIf { it > 0 } ?: STANDARD_VISION_MAX_LONG_EDGE_PX
         val normalized =
             runCatching {
                 imageResizer.resizeToJpeg(
@@ -409,7 +403,6 @@ class LiteRtOnDeviceInferencePort(
     companion object {
         const val DEFAULT_MODEL_VERSION = LiteRtBilingualPromptCodec.DEFAULT_MODEL_VERSION
         const val STANDARD_VISION_MAX_LONG_EDGE_PX = 448
-        const val BATTERY_SAVER_VISION_MAX_LONG_EDGE_PX = 384
         const val LITERT_VISION_JPEG_QUALITY = 80
         const val CANONICAL_BENCHMARK_PROMPT =
             "Translate 'cốc cà phê' into English in one short sentence."

@@ -44,6 +44,50 @@ fun interface GoogleCredentialFetcher {
     ): String
 }
 
+internal fun isOAuthConsoleConfigurationError(message: String?): Boolean {
+    val detail = message.orEmpty().lowercase()
+    return detail.contains("28444") ||
+        detail.contains("developer console") ||
+        detail.contains("reauth failed") ||
+        detail.contains("10:")
+}
+
+internal fun isNetworkCredentialError(message: String?): Boolean {
+    val detail = message.orEmpty().lowercase()
+    return detail.contains("network") ||
+        detail.contains("timeout") ||
+        detail.contains("7:")
+}
+
+internal suspend fun <T> fetchCredentialWithFallback(
+    primaryFetch: suspend () -> T,
+    fallbackFetch: suspend () -> T,
+): T =
+    try {
+        primaryFetch()
+    } catch (primaryError: GetCredentialException) {
+        if (primaryError is GetCredentialCancellationException || primaryError is GetCredentialInterruptedException) {
+            throw primaryError
+        }
+        runCatching {
+            Log.w(
+                "WordwayGoogleAuth",
+                "GetSignInWithGoogleOption fallback (${primaryError.javaClass.simpleName}): " +
+                    "${primaryError.message}",
+            )
+        }
+        try {
+            fallbackFetch()
+        } catch (fallbackError: GetCredentialCancellationException) {
+            throw fallbackError
+        } catch (fallbackError: NoCredentialException) {
+            if (isOAuthConsoleConfigurationError(primaryError.message)) {
+                throw primaryError
+            }
+            throw fallbackError
+        }
+    }
+
 internal class CredentialManagerGoogleCredentialFetcher(
     private val activityContext: Context,
 ) : GoogleCredentialFetcher {
@@ -62,35 +106,28 @@ internal class CredentialManagerGoogleCredentialFetcher(
                 .Builder()
                 .addCredentialOption(signInOption)
                 .build()
+        val googleIdOption =
+            GetGoogleIdOption
+                .Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setAutoSelectEnabled(false)
+                .setServerClientId(webClientId)
+                .setNonce(hashedNonce)
+                .build()
+        val fallbackRequest =
+            GetCredentialRequest
+                .Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
         val response =
-            try {
-                credentialManager.getCredential(context = activityContext, request = signInRequest)
-            } catch (primaryError: GetCredentialException) {
-                if (primaryError is NoCredentialException || primaryError is GetCredentialUnsupportedException) {
-                    runCatching {
-                        Log.w(
-                            "WordwayGoogleAuth",
-                            "GetSignInWithGoogleOption fallback (${primaryError.javaClass.simpleName}): " +
-                                "${primaryError.message}",
-                        )
-                    }
-                    val googleIdOption =
-                        GetGoogleIdOption
-                            .Builder()
-                            .setFilterByAuthorizedAccounts(false)
-                            .setServerClientId(webClientId)
-                            .setNonce(hashedNonce)
-                            .build()
-                    val fallbackRequest =
-                        GetCredentialRequest
-                            .Builder()
-                            .addCredentialOption(googleIdOption)
-                            .build()
+            fetchCredentialWithFallback(
+                primaryFetch = {
+                    credentialManager.getCredential(context = activityContext, request = signInRequest)
+                },
+                fallbackFetch = {
                     credentialManager.getCredential(context = activityContext, request = fallbackRequest)
-                } else {
-                    throw primaryError
-                }
-            }
+                },
+            )
         val credential = response.credential
         if (credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -177,9 +214,18 @@ class AndroidGoogleAuthAdapter(
             AndroidGoogleSignInResult.Failed("Không thể đọc mã xác thực Google. Hãy thử lại.")
         } catch (err: GetCredentialException) {
             runCatching { Log.w("WordwayGoogleAuth", "GetCredentialException: ${err.message}") }
-            AndroidGoogleSignInResult.Failed(
-                "Không thể đăng nhập Google lúc này. Hãy thử lại hoặc dùng Email OTP.",
-            )
+            val detail = err.message
+            val messageVi =
+                when {
+                    isOAuthConsoleConfigurationError(detail) ->
+                        "Cấu hình Google Sign-In chưa khớp chữ ký ứng dụng (SHA-1) trên Google Cloud Console. " +
+                            "Hãy kiểm tra lại hoặc dùng Email OTP."
+                    isNetworkCredentialError(detail) ->
+                        "Không có kết nối mạng để xác thực Google. Hãy kiểm tra Wi-Fi/4G và thử lại."
+                    else ->
+                        "Không thể đăng nhập Google lúc này. Hãy thử lại hoặc dùng Email OTP."
+                }
+            AndroidGoogleSignInResult.Failed(messageVi)
         } catch (err: Throwable) {
             runCatching { Log.w("WordwayGoogleAuth", "Unexpected: ${err.javaClass.simpleName}: ${err.message}") }
             AndroidGoogleSignInResult.Failed(
