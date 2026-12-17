@@ -344,44 +344,22 @@ class AskInputFlowCoordinatorTest {
             ),
         )
 
-        // Bottom nav bar stays visible on idle camera, unfocused Nhập & modal bottom sheets; hides only on results/IME
+        // Bottom nav bar stays visible on idle camera/unfocused Nhập and hides only on results/IME
         assertFalse(
             AskInputFlowPolicy.shouldHideBottomNavBar(
                 showResultOverlay = false,
-                showCropSheet = false,
-                showPersonaSheet = false,
                 isImeVisible = false,
             ),
         )
         assertTrue(
             AskInputFlowPolicy.shouldHideBottomNavBar(
                 showResultOverlay = false,
-                showCropSheet = false,
-                showPersonaSheet = false,
                 isImeVisible = true,
             ),
         )
         assertTrue(
             AskInputFlowPolicy.shouldHideBottomNavBar(
                 showResultOverlay = true,
-                showCropSheet = false,
-                showPersonaSheet = false,
-                isImeVisible = false,
-            ),
-        )
-        assertFalse(
-            AskInputFlowPolicy.shouldHideBottomNavBar(
-                showResultOverlay = false,
-                showCropSheet = true,
-                showPersonaSheet = false,
-                isImeVisible = false,
-            ),
-        )
-        assertFalse(
-            AskInputFlowPolicy.shouldHideBottomNavBar(
-                showResultOverlay = false,
-                showCropSheet = false,
-                showPersonaSheet = true,
                 isImeVisible = false,
             ),
         )

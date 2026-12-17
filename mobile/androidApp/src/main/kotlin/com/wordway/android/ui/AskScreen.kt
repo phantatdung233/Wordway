@@ -308,8 +308,6 @@ fun AskScreen(
     val hideBottomBar =
         AskInputFlowPolicy.shouldHideBottomNavBar(
             showResultOverlay = showResultOverlay,
-            showCropSheet = showCropSheet,
-            showPersonaSheet = showCameraOptionsSheet,
             isImeVisible = isImeVisible,
         )
 

@@ -974,13 +974,6 @@ class AndroidAudioTrackPlayer : PcmAudioPlayer {
     }
 }
 
-internal fun floatToPcm16(samples: FloatArray): ShortArray =
-    ShortArray(samples.size) { index ->
-        val raw = samples[index]
-        val clamped = if (raw.isFinite()) raw.coerceIn(-1f, 1f) else 0f
-        (clamped * Short.MAX_VALUE.toFloat()).roundToInt().toShort()
-    }
-
 private fun centerAndFindPeak(samples: FloatArray): Pair<FloatArray, Float> {
     var sum = 0.0
     var validCount = 0

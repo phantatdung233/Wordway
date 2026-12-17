@@ -10,16 +10,9 @@ import {
   constantTimeHexEqual,
   createGoogleTokenProvider,
 } from "@wordway/server-auth";
-import type {
-  FetchLike,
-  StaffAuthVerifier,
-  StaffPrincipal,
-} from "@wordway/server-auth";
+import type { FetchLike } from "@wordway/server-auth";
 import { InMemoryAppAttestKeyStore } from "./state-store.js";
 import type { AppAttestKeyStore } from "./state-store.js";
-
-export type AdminPrincipal = StaffPrincipal;
-export type AdminAuthVerifier = StaffAuthVerifier;
 
 export interface AttestationVerificationResult {
   readonly valid: boolean;

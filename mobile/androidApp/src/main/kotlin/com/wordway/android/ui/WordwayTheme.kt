@@ -193,7 +193,6 @@ object WordwayColors {
     val BlobSage = Color(0xFFDCECC4)
     val BlobButter = Color(0xFFFFF0C7)
     val BlobPeach = Color(0xFFFFDFC2)
-    val MeadowLight = Color(0xFFD5E69C)
     val MeadowMid = Color(0xFFA9CC64)
     val MeadowDeep = Color(0xFF7DAE44)
 

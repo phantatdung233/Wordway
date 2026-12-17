@@ -16,6 +16,8 @@ mobile/.kotlin/
 mobile/iosApp/DerivedData/
 mobile/iosApp/*.xcworkspace/xcuserdata/
 mobile/iosApp/*.xcodeproj/xcuserdata/
+**/xcuserdata/
+*.xcuserstate
 mobile/iosApp/Pods/
 
 # Server / Node / pnpm

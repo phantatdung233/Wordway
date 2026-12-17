@@ -66,7 +66,6 @@ enum WordwayColors {
     static let blobSage = Color(hex: 0xDCECC4)
     static let blobButter = Color(hex: 0xFFF0C7)
     static let blobPeach = Color(hex: 0xFFDFC2)
-    static let meadowLight = Color(hex: 0xD5E69C)
     static let meadowMid = Color(hex: 0xA9CC64)
     static let meadowDeep = Color(hex: 0x7DAE44)
 
