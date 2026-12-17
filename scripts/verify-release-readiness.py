@@ -585,6 +585,42 @@ def _check_ios_project_and_assets(repo_root: Path, errors: list[str]) -> None:
             "for Bundle.main lookup"
         )
 
+    stickers_entry = source_by_path.get("WordwayApp/Resources/Stickers")
+    if (
+        not stickers_entry
+        or stickers_entry.get("type") != "group"
+        or stickers_entry.get("buildPhase") != "resources"
+    ):
+        errors.append(
+            "mobile/iosApp/project.yml WordwayApp/Resources/Stickers must use flat "
+            "'type: group' and 'buildPhase: resources'"
+        )
+
+    android_stickers_dir = repo_root / "mobile/androidApp/src/main/assets/stickers"
+    ios_stickers_dir = repo_root / "mobile/iosApp/WordwayApp/Resources/Stickers"
+    if not android_stickers_dir.is_dir():
+        errors.append(
+            "Missing Android bundled stickers directory: mobile/androidApp/src/main/assets/stickers"
+        )
+    elif not ios_stickers_dir.is_dir():
+        errors.append(
+            "Missing iOS bundled stickers directory: mobile/iosApp/WordwayApp/Resources/Stickers"
+        )
+    else:
+        android_stickers = sorted(p.name for p in android_stickers_dir.glob("sticker-obj-*.png"))
+        if not android_stickers:
+            errors.append(
+                "Android stickers directory contains zero sticker-obj-*.png assets: "
+                "mobile/androidApp/src/main/assets/stickers"
+            )
+        for sticker_name in android_stickers:
+            ios_sticker = ios_stickers_dir / sticker_name
+            if not ios_sticker.is_file() or ios_sticker.stat().st_size == 0:
+                errors.append(
+                    f"Missing or empty iOS bundled sticker '{sticker_name}': "
+                    f"mobile/iosApp/WordwayApp/Resources/Stickers/{sticker_name}"
+                )
+
     xcassets_entry = source_by_path.get("WordwayApp/Assets.xcassets")
     if not xcassets_entry or xcassets_entry.get("buildPhase") != "resources":
         errors.append(
@@ -1439,12 +1475,6 @@ REQUIRED_SETTINGS_SECTION_HEADINGS = (
 REQUIRED_SETTINGS_PARITY_TOKENS = (
     "Khuyên dùng cho máy này",
     "withdrawCloudConsent",
-    "updateTrackLevel",
-    "setAudioPreferences",
-)
-REQUIRED_ANDROID_SETTINGS_PARITY_TOKENS = (
-    "Khuyên dùng cho máy này",
-    "withdrawCloudConsent",
     "setAudioPreferences",
 )
 
@@ -1649,37 +1679,42 @@ def _verify_settings_5group_parity(repo_root: Path, errors: list[str]) -> None:
                 errors.append(
                     f"PacksAndSettingsScreen.kt missing 5-group Settings section: {heading}"
                 )
-        for token in REQUIRED_ANDROID_SETTINGS_PARITY_TOKENS:
+        for token in REQUIRED_SETTINGS_PARITY_TOKENS:
             if token not in android_text:
                 errors.append(f"PacksAndSettingsScreen.kt missing Settings parity control: {token}")
 
-    tabs_swift = repo_root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
-    if not tabs_swift.is_file():
+    settings_swift = repo_root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    if not settings_swift.is_file():
+        errors.append(
+            "Missing iOS settings screen: mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+        )
         return
 
-    tabs_text = tabs_swift.read_text(encoding="utf-8")
-    settings_block = _extract_brace_block(tabs_text, "struct PacksSettingsTabView")
-    packs_section_block = _extract_brace_block(tabs_text, "struct ModelPackSettingsSectionView")
+    settings_swift_text = settings_swift.read_text(encoding="utf-8")
+    settings_block = _extract_brace_block(settings_swift_text, "struct PacksSettingsTabView")
+    packs_section_block = _extract_brace_block(
+        settings_swift_text, "struct ModelPackSettingsSectionView"
+    )
     if settings_block is None:
-        errors.append("WordwayTabsView.swift missing struct PacksSettingsTabView")
+        errors.append("WordwaySettingsTabView.swift missing struct PacksSettingsTabView")
         return
 
     ios_settings_text = settings_block + "\n" + (packs_section_block or "")
     for heading in REQUIRED_SETTINGS_SECTION_HEADINGS:
         if heading not in ios_settings_text:
             errors.append(
-                f"WordwayTabsView.swift PacksSettingsTabView missing 5-group Settings section: "
+                f"WordwaySettingsTabView.swift PacksSettingsTabView missing 5-group Settings section: "
                 f"{heading}"
             )
     for token in REQUIRED_SETTINGS_PARITY_TOKENS:
         if token not in ios_settings_text:
             errors.append(
-                f"WordwayTabsView.swift PacksSettingsTabView missing Settings parity control: "
+                f"WordwaySettingsTabView.swift PacksSettingsTabView missing Settings parity control: "
                 f"{token}"
             )
     if re.search(r"(?<![A-Za-z0-9_])Link\s*\(", ios_settings_text):
         errors.append(
-            "WordwayTabsView.swift PacksSettingsTabView must not use stock SwiftUI Link( "
+            "WordwaySettingsTabView.swift PacksSettingsTabView must not use stock SwiftUI Link( "
             "(use WordwayGhostButton + openURL instead)"
         )
 
@@ -2113,36 +2148,51 @@ def _verify_speech_packs_settings_ui_parity(repo_root: Path, errors: list[str]) 
                     f"OnboardingFlowScreen.kt missing AI model category heading: {heading}"
                 )
 
-    tabs_swift = repo_root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
-    if not tabs_swift.is_file():
+    settings_swift = repo_root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    if not settings_swift.is_file():
         errors.append(
-            "Missing iOS tabs view for ONNX speech packs check: "
-            "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
+            "Missing iOS settings view for ONNX speech packs check: "
+            "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
         )
     else:
-        tabs_text = tabs_swift.read_text(encoding="utf-8")
-        settings_block = _extract_brace_block(tabs_text, "struct PacksSettingsTabView")
-        packs_section_block = _extract_brace_block(tabs_text, "struct ModelPackSettingsSectionView")
+        settings_swift_text = settings_swift.read_text(encoding="utf-8")
+        settings_block = _extract_brace_block(settings_swift_text, "struct PacksSettingsTabView")
+        packs_section_block = _extract_brace_block(
+            settings_swift_text, "struct ModelPackSettingsSectionView"
+        )
         ios_settings_text = (settings_block or "") + "\n" + (packs_section_block or "")
         if "speechPackItems" not in ios_settings_text:
             errors.append(
-                "WordwayTabsView.swift Settings must render modelPacksState.speechPackItems "
+                "WordwaySettingsTabView.swift Settings must render modelPacksState.speechPackItems "
                 "(ADR-0010)"
+            )
+        if "IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked" not in ios_settings_text:
+            errors.append(
+                "WordwaySettingsTabView.swift Settings must gate ONNX speechPackItems behind "
+                "IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked"
             )
         if SPEECH_SETTINGS_HEADING not in ios_settings_text:
             errors.append(
-                f"WordwayTabsView.swift Settings missing offline speech packs heading: "
+                f"WordwaySettingsTabView.swift Settings missing offline speech packs heading: "
                 f"{SPEECH_SETTINGS_HEADING}"
             )
         if '"Nghe thử"' not in ios_settings_text:
             errors.append(
-                'WordwayTabsView.swift Settings missing TTS test action: "Nghe thử" (ADR-0013)'
+                'WordwaySettingsTabView.swift Settings missing TTS test action: "Nghe thử" '
+                "(ADR-0013)"
             )
-        if "speechRecognizer.isAvailable(" not in tabs_text:
-            errors.append(
-                "WordwayTabsView.swift must query speechRecognizer.isAvailable( for composite "
-                "offline ASR availability (ADR-0010)"
-            )
+
+    play_swift = repo_root / "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift"
+    if not play_swift.is_file():
+        errors.append(
+            "Missing iOS play view for composite offline ASR check: "
+            "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift"
+        )
+    elif "speechRecognizer.isAvailable(" not in play_swift.read_text(encoding="utf-8"):
+        errors.append(
+            "WordwayPlayTabView.swift must query speechRecognizer.isAvailable( for composite "
+            "offline ASR availability (ADR-0010)"
+        )
 
     onboarding_swift = repo_root / "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift"
     if not onboarding_swift.is_file():
@@ -2660,9 +2710,13 @@ def _verify_duolingo_ux_parity(repo_root: Path, errors: list[str]) -> None:
     else:
         ask_swift_text = ask_swift.read_text(encoding="utf-8")
         dock_swift = _extract_function_body(ask_swift_text, "private func threeStyleControlDock(")
+        gallery_dock_swift = _extract_function_body(
+            ask_swift_text, "private func cameraDockGalleryAction("
+        )
+        combined_dock_swift = (dock_swift or "") + "\n" + (gallery_dock_swift or "")
         if dock_swift is None:
             errors.append("WordwayAskTabView.swift missing private func threeStyleControlDock(")
-        elif "Tình huống" in dock_swift or ".scenarios" in dock_swift:
+        elif "Tình huống" in combined_dock_swift or ".scenarios" in combined_dock_swift:
             errors.append(
                 "WordwayAskTabView.swift threeStyleControlDock must not include Camera "
                 "'Tình huống' picker action"
@@ -2686,17 +2740,23 @@ def _verify_duolingo_ux_parity(repo_root: Path, errors: list[str]) -> None:
                     f"{forbidden} (ADR-0013)"
                 )
 
-    tabs_swift = ios_dir / "WordwayTabsView.swift"
-    if not tabs_swift.is_file():
-        errors.append(f"Missing {tabs_swift.relative_to(repo_root).as_posix()}")
+    for req_name in ("WordwayTabsView.swift", "WordwayPlayTabView.swift"):
+        req_path = ios_dir / req_name
+        if not req_path.is_file():
+            errors.append(f"Missing {req_path.relative_to(repo_root).as_posix()}")
+
+    swift_files = sorted(ios_dir.glob("*.swift")) if ios_dir.is_dir() else []
+    if not swift_files:
+        errors.append("Missing iOS Swift files under mobile/iosApp/WordwayApp")
     else:
-        tabs_swift_text = tabs_swift.read_text(encoding="utf-8")
-        for forbidden in FORBIDDEN_SCENARIO_TOKENS:
-            if forbidden in tabs_swift_text:
-                errors.append(
-                    f"WordwayTabsView.swift must not contain removed Scenario UI token: "
-                    f"{forbidden} (ADR-0013)"
-                )
+        for swift_path in swift_files:
+            swift_text = swift_path.read_text(encoding="utf-8")
+            for forbidden in FORBIDDEN_SCENARIO_TOKENS:
+                if forbidden in swift_text:
+                    errors.append(
+                        f"{swift_path.name} must not contain removed Scenario UI token: "
+                        f"{forbidden} (ADR-0013)"
+                    )
 
 
 # ---------------------------------------------------------------------------
@@ -2849,11 +2909,20 @@ def _check_learn_nav_and_detail(repo_root: Path, errors: list[str]) -> None:
                 "(ADR-0013)"
             )
 
-    tabs_swift = ios_dir / "WordwayTabsView.swift"
-    if not tabs_swift.is_file():
-        errors.append(f"Missing {tabs_swift.relative_to(repo_root).as_posix()}")
-    else:
-        tabs_text = tabs_swift.read_text(encoding="utf-8")
+    ios_ui_texts: list[str] = []
+    for ios_name in (
+        "WordwayTabsView.swift",
+        "WordwaySettingsTabView.swift",
+        "WordwayCollectionTabView.swift",
+    ):
+        ios_file = ios_dir / ios_name
+        if not ios_file.is_file():
+            errors.append(f"Missing {ios_file.relative_to(repo_root).as_posix()}")
+        else:
+            ios_ui_texts.append(ios_file.read_text(encoding="utf-8"))
+
+    if len(ios_ui_texts) == 3:
+        combined_ios_ui = "\n".join(ios_ui_texts)
         for token in (
             '"Học tập"',
             '"Cài đặt"',
@@ -2862,8 +2931,10 @@ def _check_learn_nav_and_detail(repo_root: Path, errors: list[str]) -> None:
             "WordwayPhotoZoomLightbox",
             "IosPreOnboardingAuthFlow",
         ):
-            if token not in tabs_text:
-                errors.append(f"WordwayTabsView.swift missing UI parity token: {token}")
+            if token not in combined_ios_ui:
+                errors.append(
+                    f"iOS WordwayApp tab/collection views missing UI parity token: {token}"
+                )
 
     crop_swift = ios_dir / "WordwayPhotoCropSheet.swift"
     if not crop_swift.is_file():
@@ -3229,18 +3300,20 @@ def _check_adr14_v1_language_pickers_parity(repo_root: Path, errors: list[str]) 
                 "exposing .zh (ADR-0014)"
             )
 
-    tabs_swift = ios_dir / "WordwayTabsView.swift"
-    if not tabs_swift.is_file():
-        errors.append(f"Missing {tabs_swift.relative_to(repo_root).as_posix()} (ADR-0014)")
+    settings_swift = ios_dir / "WordwaySettingsTabView.swift"
+    if not settings_swift.is_file():
+        errors.append(f"Missing {settings_swift.relative_to(repo_root).as_posix()} (ADR-0014)")
     else:
-        tabs_text = tabs_swift.read_text(encoding="utf-8")
-        settings_block = _extract_brace_block(tabs_text, "struct PacksSettingsTabView")
+        settings_swift_text = settings_swift.read_text(encoding="utf-8")
+        settings_block = _extract_brace_block(settings_swift_text, "struct PacksSettingsTabView")
         if settings_block is None:
-            errors.append("WordwayTabsView.swift missing struct PacksSettingsTabView (ADR-0014)")
+            errors.append(
+                "WordwaySettingsTabView.swift missing struct PacksSettingsTabView (ADR-0014)"
+            )
         else:
             if "WordwayDisplayLabels.shared.supportedV1TargetLanguages" not in settings_block:
                 errors.append(
-                    "WordwayTabsView.swift PacksSettingsTabView must use "
+                    "WordwaySettingsTabView.swift PacksSettingsTabView must use "
                     "WordwayDisplayLabels.shared.supportedV1TargetLanguages (ADR-0014)"
                 )
             if (
@@ -3248,8 +3321,8 @@ def _check_adr14_v1_language_pickers_parity(repo_root: Path, errors: list[str]) 
                 or "TargetLanguageCode.allCases" in settings_block
             ):
                 errors.append(
-                    "WordwayTabsView.swift PacksSettingsTabView must not expose unsupported .zh "
-                    "(ADR-0014)"
+                    "WordwaySettingsTabView.swift PacksSettingsTabView must not expose unsupported "
+                    ".zh (ADR-0014)"
                 )
 
 
@@ -3524,16 +3597,17 @@ def _check_adr15_tts_and_copy(repo_root: Path, errors: list[str]) -> None:
     elif "setTtsAutoPlay(" not in settings_kt.read_text(encoding="utf-8"):
         errors.append("PacksAndSettingsScreen.kt must wire setTtsAutoPlay( (ADR-0015)")
 
-    tabs_swift = repo_root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
-    if not tabs_swift.is_file():
-        errors.append(f"Missing {tabs_swift.relative_to(repo_root).as_posix()} (ADR-0015)")
+    settings_swift = repo_root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    if not settings_swift.is_file():
+        errors.append(f"Missing {settings_swift.relative_to(repo_root).as_posix()} (ADR-0015)")
     else:
         settings_blk = _extract_brace_block(
-            tabs_swift.read_text(encoding="utf-8"), "struct PacksSettingsTabView"
+            settings_swift.read_text(encoding="utf-8"), "struct PacksSettingsTabView"
         )
         if settings_blk is None or "setTtsAutoPlay(" not in settings_blk:
             errors.append(
-                "WordwayTabsView.swift PacksSettingsTabView must wire setTtsAutoPlay( (ADR-0015)"
+                "WordwaySettingsTabView.swift PacksSettingsTabView must wire setTtsAutoPlay( "
+                "(ADR-0015)"
             )
 
     mig_7 = repo_root / "mobile/shared/src/commonMain/sqldelight/com/wordway/shared/db/7.sqm"

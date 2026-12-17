@@ -1,70 +1,26 @@
 import SwiftUI
 import WordwayShared
 
-/// Pinned hero card at the top of the Play tab launching the 60-second Arcade Blitz minigame.
-struct ArcadeBlitzHeroCard: View {
-    let bestScore: Int
-    var onStartArcade: () -> Void
-
-    var body: some View {
-        WordwayCard(
-            cornerRadius: 26,
-            padding: 18,
-            background: WordwayColors.heroPeachBg,
-            borderColor: WordwayColors.actionOrangePrimary,
-            showBottomLip: true,
-            lipColor: WordwayColors.brandTangerineLip
-        ) {
-            WordwayWrapLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                WordwayPillTag(
-                    text: "60s · 3 tim",
-                    icon: .heart,
-                    background: WordwayColors.dangerSoft,
-                    foreground: WordwayColors.dangerInk,
-                    borderColor: nil
-                )
-                WordwayPillTag(
-                    text: "Kỷ lục: \(bestScore)",
-                    icon: .star,
-                    background: WordwayColors.sunGoldSoft,
-                    foreground: WordwayColors.inkWarmBrown,
-                    borderColor: WordwayColors.sunGold
-                )
-            }
-            HStack(spacing: 12) {
-                WordwayMascotView(pose: .arcade, height: 80, animated: false, showShadow: false)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Phản xạ 60s")
-                        .font(WordwayFonts.headlineSmall)
-                        .foregroundColor(WordwayColors.inkPrimary)
-                    Text("Chọn nhanh từ đúng trong 60 giây.")
-                        .font(WordwayFonts.bodySmall)
-                        .foregroundColor(WordwayColors.inkSecondary)
-                }
-            }
-            WordwayPrimaryButton(
-                text: "Bắt đầu Phản xạ 60s",
-                icon: .gamepad,
-                tone: .burntOrange,
-                action: onStartArcade
-            )
-        }
-    }
-}
-
 /// Immersive 60-second Arcade Blitz gameplay view matching Android `ArcadeBlitzPlayStage`.
 /// Delegates all scoring, streak multiplier, and countdown formatting rules to KMP `WordwayCore`.
 struct ArcadeBlitzPlayView: View {
     var store: WordwayStore
     let initialRound: MinigameRound
     let initialBestScore: Int
+    var isPaused: Bool = false
     var onLoadNextBatch: () -> MinigameRound
     var onSpeakTerm: (String) -> Void
     var onSubmitAnswer: (MinigameQuestion, Bool) -> Void
     var onStepArcade: (ArcadeBlitzState, String, Bool) -> ArcadeBlitzStepResult
     var onRecordFinalScore: (Int32) -> Void
     var onCelebration: () -> Void
-    var onArcadeFinished: (_ totalAnswered: Int32, _ correctCount: Int32, _ elapsedSeconds: Int32) -> Void
+    var onArcadeFinished: (
+        _ totalAnswered: Int32,
+        _ correctCount: Int32,
+        _ elapsedSeconds: Int32,
+        _ finalScore: Int32,
+        _ beatRecord: Bool
+    ) -> Void
     var onRequestExit: (Bool) -> Void
 
     @State private var round: MinigameRound
@@ -72,6 +28,7 @@ struct ArcadeBlitzPlayView: View {
     @State private var remainingSeconds: Int = Int(ArcadeBlitzState.companion.DEFAULT_DURATION_SECONDS)
     @State private var blitzState: ArcadeBlitzState = Self.freshBlitzState()
     @State private var selectedChoiceId: String? = nil
+    @State private var lastPointsDelta: Int32 = 0
     @State private var isLocked: Bool = false
     @State private var hasRecordedFinal: Bool = false
     @State private var advanceTask: Task<Void, Never>? = nil
@@ -92,18 +49,26 @@ struct ArcadeBlitzPlayView: View {
         store: WordwayStore,
         initialRound: MinigameRound,
         initialBestScore: Int,
+        isPaused: Bool = false,
         onLoadNextBatch: @escaping () -> MinigameRound,
         onSpeakTerm: @escaping (String) -> Void,
         onSubmitAnswer: @escaping (MinigameQuestion, Bool) -> Void,
         onStepArcade: @escaping (ArcadeBlitzState, String, Bool) -> ArcadeBlitzStepResult,
         onRecordFinalScore: @escaping (Int32) -> Void,
         onCelebration: @escaping () -> Void,
-        onArcadeFinished: @escaping (_ totalAnswered: Int32, _ correctCount: Int32, _ elapsedSeconds: Int32) -> Void,
+        onArcadeFinished: @escaping (
+            _ totalAnswered: Int32,
+            _ correctCount: Int32,
+            _ elapsedSeconds: Int32,
+            _ finalScore: Int32,
+            _ beatRecord: Bool
+        ) -> Void,
         onRequestExit: @escaping (Bool) -> Void
     ) {
         self.store = store
         self.initialRound = initialRound
         self.initialBestScore = initialBestScore
+        self.isPaused = isPaused
         self.onLoadNextBatch = onLoadNextBatch
         self.onSpeakTerm = onSpeakTerm
         self.onSubmitAnswer = onSubmitAnswer
@@ -119,43 +84,74 @@ struct ArcadeBlitzPlayView: View {
         !store.learnerState.learner.soundEffectsEnabled && !store.learnerState.learner.backgroundMusicEnabled
     }
 
-    private var isFinished: Bool { remainingSeconds <= 0 || blitzState.isGameOver }
-    private var hearts: Int { Int(blitzState.heartsRemaining) }
-    private var score: Int { Int(blitzState.score) }
-    private var multiplier: Int { Int(blitzState.currentMultiplier) }
-    private var uniqueCorrectCount: Int { blitzState.uniqueCorrectCardIds.count }
-    private var liveBest: Int { max(initialBestScore, score) }
+    private var isFinished: Bool {
+        remainingSeconds <= 0 || blitzState.isGameOver
+    }
+
+    private var hearts: Int {
+        Int(blitzState.heartsRemaining)
+    }
+
+    private var score: Int {
+        Int(blitzState.score)
+    }
+
+    private var multiplier: Int {
+        Int(blitzState.currentMultiplier)
+    }
+
+    private var liveBest: Int {
+        max(initialBestScore, score)
+    }
+
     private var currentQuestion: MinigameQuestion? {
         questionIndex < round.questions.count ? round.questions[questionIndex] : nil
     }
 
-    private func recordFinalIfNeeded() {
-        if isFinished && !hasRecordedFinal {
-            hasRecordedFinal = true
-            advanceTask?.cancel()
-            advanceTask = nil
-            onRecordFinalScore(blitzState.score)
-            let elapsed = max(1, Int(ArcadeBlitzState.companion.DEFAULT_DURATION_SECONDS) - remainingSeconds)
-            onArcadeFinished(blitzState.totalAnswered, blitzState.correctCount, Int32(elapsed))
+    private func hasRealQuestionPhoto(_ uri: String?) -> Bool {
+        guard let trimmed = uri?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return false
         }
+        return !trimmed.lowercased().hasPrefix("demo://")
     }
 
-    private func handleChoiceTap(_ q: MinigameQuestion, choiceId: String) {
-        guard !isLocked && !isFinished else { return }
+    private func recordFinalIfNeeded() {
+        guard isFinished && !hasRecordedFinal else { return }
+        hasRecordedFinal = true
+        advanceTask?.cancel()
+        advanceTask = nil
+        selectedChoiceId = nil
+        isLocked = false
+        onRecordFinalScore(blitzState.score)
+        let elapsed = max(1, Int(ArcadeBlitzState.companion.DEFAULT_DURATION_SECONDS) - remainingSeconds)
+        let beatRecord = blitzState.score > Int32(initialBestScore) && blitzState.score > 0
+        onArcadeFinished(
+            blitzState.totalAnswered,
+            blitzState.correctCount,
+            Int32(elapsed),
+            blitzState.score,
+            beatRecord
+        )
+    }
+
+    private func handleChoiceTap(_ question: MinigameQuestion, choiceId: String) {
+        guard !isLocked && !isPaused && !isFinished else { return }
         isLocked = true
         selectedChoiceId = choiceId
-        let isCorrect = choiceId == q.targetCardId
-        onSubmitAnswer(q, isCorrect)
+        let isCorrect = choiceId == question.targetCardId
+        onSubmitAnswer(question, isCorrect)
 
-        let step = onStepArcade(blitzState, q.targetCardId, isCorrect)
+        let step = onStepArcade(blitzState, question.targetCardId, isCorrect)
         blitzState = step.state
+        lastPointsDelta = step.pointsAwarded
 
         let hapticsEnabled = store.learnerState.learner.hapticsEnabled
         if step.correct {
             onCelebration()
             store.playCorrectStreakSound(consecutiveCorrect: Int(step.state.streak))
             if !isAudioMuted {
-                onSpeakTerm(q.targetTerm)
+                onSpeakTerm(question.targetTerm)
             }
             WordwayHaptics.success(enabled: hapticsEnabled)
         } else {
@@ -165,20 +161,25 @@ struct ArcadeBlitzPlayView: View {
 
         if isFinished {
             recordFinalIfNeeded()
+            return
         }
 
+        let pauseMs: Int = step.correct ? 380 : 780
         advanceTask?.cancel()
         advanceTask = Task {
-            try? await Task.sleep(for: .milliseconds(360))
+            try? await Task.sleep(for: .milliseconds(pauseMs))
             guard !Task.isCancelled else { return }
-            selectedChoiceId = nil
-            isLocked = false
-            if !isFinished {
-                if questionIndex + 1 < round.questions.count {
-                    questionIndex += 1
-                } else {
-                    round = onLoadNextBatch()
-                    questionIndex = 0
+            await MainActor.run {
+                selectedChoiceId = nil
+                lastPointsDelta = 0
+                isLocked = false
+                if !blitzState.isGameOver && remainingSeconds > 0 {
+                    if questionIndex + 1 < round.questions.count {
+                        questionIndex += 1
+                    } else {
+                        round = onLoadNextBatch()
+                        questionIndex = 0
+                    }
                 }
             }
         }
@@ -186,20 +187,21 @@ struct ArcadeBlitzPlayView: View {
 
     var body: some View {
         let maxHearts = Int(ArcadeBlitzState.companion.DEFAULT_HEARTS)
+        let totalDuration = max(1.0, Double(ArcadeBlitzState.companion.DEFAULT_DURATION_SECONDS))
+        let timerProgress = Double(remainingSeconds) / totalDuration
 
         VStack(spacing: 12) {
             // 1. Arcade Top HUD
             HStack {
                 WordwayIconButton(
                     glyph: .close,
-                    size: 44,
-                    cornerRadius: 22,
+                    size: 42,
+                    cornerRadius: 21,
                     faceColor: WordwayColors.surfaceTonal,
                     borderColor: WordwayColors.borderTonal,
                     lipColor: WordwayColors.blobPeach,
                     accessibilityLabelText: "Thoát"
                 ) {
-                    advanceTask?.cancel()
                     onRequestExit(isFinished)
                 }
 
@@ -207,7 +209,7 @@ struct ArcadeBlitzPlayView: View {
 
                 let urgent = remainingSeconds <= 10 && !isFinished
                 Text(MinigameRules.shared.formatCountdown(secondsRemaining: Int32(remainingSeconds)))
-                    .font(WordwayFonts.titleLarge)
+                    .font(.custom("Nunito-ExtraBold", size: 20, relativeTo: .title3))
                     .monospacedDigit()
                     .foregroundColor(urgent ? WordwayColors.dangerInk : WordwayColors.inkPrimary)
                     .padding(.horizontal, 16)
@@ -228,7 +230,7 @@ struct ArcadeBlitzPlayView: View {
                         WordwayIcon(
                             glyph: .heart,
                             tint: idx < hearts ? WordwayColors.dangerInk : WordwayColors.borderCrisp,
-                            size: 21,
+                            size: 22,
                             filled: idx < hearts,
                             strokeWidth: 2.4
                         )
@@ -241,8 +243,8 @@ struct ArcadeBlitzPlayView: View {
 
                 WordwayIconButton(
                     glyph: .speaker,
-                    size: 44,
-                    cornerRadius: 22,
+                    size: 42,
+                    cornerRadius: 21,
                     faceColor: isAudioMuted ? WordwayColors.surfaceMuted : WordwayColors.actionGreenSoft,
                     borderColor: isAudioMuted ? WordwayColors.borderCrisp : WordwayColors.actionGreenPrimary,
                     lipColor: isAudioMuted ? WordwayColors.lipNeutral : WordwayColors.blobSage,
@@ -258,123 +260,154 @@ struct ArcadeBlitzPlayView: View {
                 }
             }
 
-            // 2. Scoreboard Strip
-            HStack(spacing: 8) {
-                arcadeStatCell(label: "Điểm", value: "\(score)", accent: WordwayColors.actionOrangePrimary)
-                arcadeStatCell(label: "Từ đúng", value: "\(uniqueCorrectCount)", accent: WordwayColors.actionGreenPrimary)
-                arcadeStatCell(label: "Kỷ lục", value: "\(liveBest)", accent: WordwayColors.inkWarmBrown)
-                arcadeStatCell(label: "Chuỗi", value: "\(multiplier)x", accent: multiplier >= 2 ? WordwayColors.actionOrangePrimary : WordwayColors.inkSecondary)
+            // Countdown progress bar
+            WordwayProgressBar(
+                progress: timerProgress,
+                fillColor: remainingSeconds <= 10 ? WordwayColors.dangerPrimary : WordwayColors.brandTangerine,
+                height: 9
+            )
+
+            // 2. Score & Multiplier Streak Bar
+            HStack {
+                HStack(spacing: 8) {
+                    Text("Điểm \(score)")
+                        .font(WordwayFonts.titleMedium)
+                        .fontWeight(.heavy)
+                        .monospacedDigit()
+                        .foregroundColor(WordwayColors.actionOrangePrimary)
+
+                    if isLocked && lastPointsDelta > 0 {
+                        WordwayPillTag(
+                            text: "+\(lastPointsDelta)",
+                            background: WordwayColors.actionGreenSoft,
+                            foreground: WordwayColors.pamGoodInk,
+                            borderColor: WordwayColors.actionGreenPrimary.opacity(0.3)
+                        )
+                        .transition(.opacity)
+                    }
+                }
+
+                Spacer()
+
+                HStack(spacing: 8) {
+                    if multiplier >= 2 {
+                        WordwayPillTag(
+                            text: "\(multiplier)x chuỗi",
+                            background: WordwayColors.sunGoldSoft,
+                            foreground: WordwayColors.inkWarmBrown,
+                            borderColor: WordwayColors.sunGold
+                        )
+                    }
+                    Text("Kỷ lục \(liveBest)")
+                        .font(WordwayFonts.labelChip)
+                        .monospacedDigit()
+                        .foregroundColor(WordwayColors.inkSecondary)
+                }
             }
 
-            if !isFinished, let q = currentQuestion {
-                // 3. Object Spotlight Card
-                WordwayCard(
-                    cornerRadius: 26,
-                    padding: 18,
-                    background: WordwayColors.surfaceElevated,
-                    borderColor: WordwayColors.borderTonal,
-                    showBottomLip: true,
-                    lipColor: WordwayColors.blobPeach
-                ) {
-                    VStack(spacing: 10) {
-                        HStack {
-                            WordwayPillTag(
-                                text: q.isDemoRound ? "Từ mẫu" : "Thẻ của bạn",
-                                background: q.isDemoRound ? WordwayColors.surfaceTonal : WordwayColors.actionGreenSoft,
-                                foreground: q.isDemoRound ? WordwayColors.actionOrangeInk : WordwayColors.pamGoodInk,
-                                borderColor: nil
-                            )
-                            Spacer()
-                            Text("Vật này gọi là gì?")
-                                .font(WordwayFonts.labelChip)
-                                .foregroundColor(WordwayColors.inkSecondary)
-                        }
+            if let question = currentQuestion {
+                let hasPhoto = hasRealQuestionPhoto(question.photoUri)
 
-                        ZStack(alignment: .bottomTrailing) {
+                // 3. Center Question Spotlight
+                Spacer(minLength: 4)
+
+                WordwayCard(
+                    cornerRadius: 24,
+                    padding: 20,
+                    background: WordwayColors.surfaceElevated,
+                    borderColor: WordwayColors.borderCrisp,
+                    showBottomLip: false
+                ) {
+                    VStack(spacing: 12) {
+                        Text(hasPhoto ? "VẬT NÀY GỌI LÀ GÌ?" : "CHỌN TỪ ĐÚNG CHO NGHĨA")
+                            .font(.custom("BeVietnamPro-SemiBold", size: 11, relativeTo: .caption2).weight(.heavy))
+                            .tracking(0.6)
+                            .foregroundColor(WordwayColors.inkTertiary)
+
+                        if hasPhoto {
                             WordwayPhotoVisual(
-                                photoUri: q.photoUri,
-                                label: q.targetSense,
-                                height: 156,
+                                photoUri: question.photoUri,
+                                label: question.targetSense,
+                                height: 152,
                                 cornerRadius: 78,
                                 background: WordwayColors.heroPeachBg
                             )
-                            .frame(width: 156, height: 156)
+                            .frame(width: 152, height: 152)
                             .clipShape(Circle())
-                            .overlay(Circle().stroke(WordwayColors.brandTangerine, lineWidth: 3.5))
+                            .overlay(
+                                Circle().stroke(WordwayColors.brandTangerine, lineWidth: 3)
+                            )
 
-                            WordwayMascotView(pose: .arcade, height: 42, animated: false, showShadow: false)
-                                .frame(width: 54, height: 54)
-                                .background(WordwayColors.sunlitCream)
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(WordwayColors.borderTonal, lineWidth: 2))
+                            Text(question.targetSense)
+                                .font(WordwayFonts.titleLarge)
+                                .fontWeight(.heavy)
+                                .foregroundColor(WordwayColors.inkPrimary)
+                                .multilineTextAlignment(.center)
+                        } else {
+                            Text(question.targetSense)
+                                .font(WordwayFonts.headlineLarge)
+                                .fontWeight(.heavy)
+                                .foregroundColor(WordwayColors.inkPrimary)
+                                .multilineTextAlignment(.center)
+                                .padding(.vertical, 22)
+                                .padding(.horizontal, 8)
                         }
-
-                        Text(q.targetSense)
-                            .font(WordwayFonts.titleMedium)
-                            .foregroundColor(WordwayColors.inkWarmBrown)
-                            .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                 }
 
+                Spacer(minLength: 4)
+
                 // 4. 2x2 Tactile Answer Grid
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(Array(q.choices.prefix(4)), id: \.cardId) { choice in
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 12),
+                        GridItem(.flexible(), spacing: 12)
+                    ],
+                    spacing: 12
+                ) {
+                    ForEach(Array(question.choices.prefix(4)), id: \.cardId) { choice in
                         let isSelected = selectedChoiceId == choice.cardId
-                        let isCorrectChoice = choice.cardId == q.targetCardId
-                        let showCorrect = selectedChoiceId != nil && isCorrectChoice
-                        let showWrong = isSelected && !isCorrectChoice
+                        let isCorrectChoice = choice.cardId == question.targetCardId
+                        let visualState: MinigameTileVisualState = {
+                            if selectedChoiceId != nil && isCorrectChoice {
+                                return .correct
+                            }
+                            if isSelected && !isCorrectChoice {
+                                return .wrong
+                            }
+                            return .idle
+                        }()
 
-                        let face: Color = showCorrect
-                            ? WordwayColors.actionGreenPrimary
-                            : (showWrong ? WordwayColors.dangerInk : WordwayColors.surfaceElevated)
-                        let lip: Color = showCorrect
-                            ? WordwayColors.actionGreenLip
-                            : (showWrong ? WordwayColors.pamRetryInk : WordwayColors.blobPeach)
-                        let border: Color = showCorrect
-                            ? WordwayColors.actionGreenPrimary
-                            : (showWrong ? WordwayColors.dangerInk : WordwayColors.borderTonal)
-                        let ink: Color = (showCorrect || showWrong) ? WordwayColors.inkOnDark : WordwayColors.inkPrimary
-
-                        Button {
-                            WordwayHaptics.impact(.light)
-                            handleChoiceTap(q, choiceId: choice.cardId)
-                        } label: {
+                        MinigameChoiceTile(
+                            visualState: visualState,
+                            enabled: !isLocked && !isPaused && !isFinished,
+                            shakeTrigger: isSelected && !isCorrectChoice,
+                            minHeight: 76
+                        ) { inkColor in
                             Text(choice.term)
                                 .font(WordwayFonts.titleMedium)
-                                .foregroundColor(ink)
+                                .fontWeight(.heavy)
+                                .foregroundColor(inkColor)
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
-                                .padding(.horizontal, 10)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 78)
-                                .background(face)
-                                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                        .stroke(border, lineWidth: 2)
-                                )
-                                .background(
-                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                        .fill(lip)
-                                        .offset(y: 4)
-                                )
-                                .padding(.bottom, 4)
+                        } onTap: {
+                            handleChoiceTap(question, choiceId: choice.cardId)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(isLocked)
                     }
                 }
+                .padding(.bottom, 8)
             }
         }
-        .task(id: isFinished) {
-            guard !isFinished else {
+        .task(id: "\(isFinished)|\(isPaused)") {
+            if isFinished {
                 recordFinalIfNeeded()
                 return
             }
-            while !Task.isCancelled && !isFinished {
+            guard !isPaused else { return }
+            while !Task.isCancelled && !isFinished && !isPaused {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, !isFinished else { break }
+                guard !Task.isCancelled && !isPaused && !isFinished else { break }
                 if remainingSeconds > 0 {
                     remainingSeconds -= 1
                 }
@@ -393,26 +426,5 @@ struct ArcadeBlitzPlayView: View {
             advanceTask?.cancel()
             advanceTask = nil
         }
-    }
-
-    @ViewBuilder
-    private func arcadeStatCell(label: String, value: String, accent: Color) -> some View {
-        VStack(spacing: 2) {
-            Text(value)
-                .font(WordwayFonts.titleMedium)
-                .monospacedDigit()
-                .foregroundColor(accent)
-            Text(label)
-                .font(WordwayFonts.labelNav)
-                .foregroundColor(WordwayColors.inkSecondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(WordwayColors.surfaceElevated)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(WordwayColors.borderCrisp, lineWidth: 1.5)
-        )
     }
 }

@@ -177,6 +177,13 @@ class WordwayM4MomentsCircleSafetyTest {
                     demoFriendAccountId = demoFriend.accountId
                     val inbox1 = assertIs<MomentsInboxOutcome.Loaded>(core1.moments.refreshInbox()).moments
                     assertTrue(inbox1.isNotEmpty(), "Demo friend should deliver at least one sample Moment")
+                    assertTrue(
+                        inbox1.all {
+                            it.photoUrl.startsWith("asset://stickers/sticker-obj-") &&
+                                it.photoUrl.endsWith(".png")
+                        },
+                        "Demo friend Moments should resolve to concrete bundled stickers",
+                    )
                     assertIs<DiscoverToggleOutcome.Updated>(core1.moments.setDiscoverEnabled(true))
                 }
 
@@ -190,12 +197,24 @@ class WordwayM4MomentsCircleSafetyTest {
                 ).use { core2 ->
                     assertTrue(core2.moments.account().isSignedIn)
                     // Every Moments action MUST succeed without 401 UNAUTHORIZED after restart!
+                    val inboxAfterRestart =
+                        assertIs<MomentsInboxOutcome.Loaded>(core2.moments.refreshInbox()).moments
+                    assertTrue(
+                        inboxAfterRestart.isNotEmpty(),
+                        "Restored demo Circle inbox should stay populated after restart",
+                    )
                     val inviteAfterRestart =
                         assertIs<FriendInviteOutcome.Created>(core2.moments.createFriendInvite()).invite
                     assertTrue(inviteAfterRestart.inviteCode.isNotBlank())
                     val discoverAfterRestart =
                         assertIs<DiscoverFeedOutcome.Loaded>(core2.moments.refreshDiscoverFeed()).feedState
                     assertTrue(discoverAfterRestart.items.isNotEmpty())
+                    assertTrue(
+                        discoverAfterRestart.items.all {
+                            it.photoUrl.startsWith("asset://stickers/sticker-obj-") && it.photoUrl.endsWith(".png")
+                        },
+                        "Demo Discover seeds should resolve to concrete bundled stickers",
+                    )
                     val friendsAfterRestart =
                         assertIs<CircleSyncOutcome.Synced>(core2.moments.syncCircleFriends()).friends
                     assertEquals(1, friendsAfterRestart.size)

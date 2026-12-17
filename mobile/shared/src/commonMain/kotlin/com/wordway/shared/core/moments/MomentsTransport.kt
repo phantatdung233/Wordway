@@ -295,6 +295,7 @@ class InMemoryDemoMomentsTransport(
     private val friendshipMeta = mutableMapOf<String, Pair<String, Long>>()
     private val blocks = mutableMapOf<String, MutableSet<String>>()
     private val mediaOwners = mutableMapOf<String, Pair<String, Boolean>>()
+    private val mediaPhotoUris = mutableMapOf<String, String>()
     private val moments = mutableMapOf<String, MomentRec>()
     private val reports = mutableListOf<String>()
     private val pushTokens = mutableMapOf<String, MutableMap<PushTokenPlatform, String>>()
@@ -305,48 +306,262 @@ class InMemoryDemoMomentsTransport(
         }
     }
 
+    private data class DemoDiscoverSeed(
+        val targetLanguage: TargetLanguage,
+        val term: String,
+        val sense: String,
+        val phonetic: String,
+        val topic: String,
+        val difficulty: Difficulty,
+        val stickerSlug: String,
+    )
+
     private fun seedDefaultOfficialDiscoverCatalog() {
         val seeds =
             listOf(
-                Triple(TargetLanguage.EN, "iced coffee" to "cà phê đá", "cafe" to Difficulty.A1),
-                Triple(TargetLanguage.EN, "croissant" to "bánh sừng bò", "food" to Difficulty.A2),
-                Triple(TargetLanguage.EN, "boarding pass" to "thẻ lên máy bay", "travel" to Difficulty.A2),
-                Triple(TargetLanguage.EN, "receipt" to "hóa đơn mua hàng", "shopping" to Difficulty.B1),
-                Triple(TargetLanguage.JA, "ラーメン" to "mì ramen", "food" to Difficulty.A1),
-                Triple(TargetLanguage.JA, "抹茶ラテ" to "trà xanh sữa", "cafe" to Difficulty.A1),
-                Triple(TargetLanguage.JA, "切符" to "vé tàu", "transport" to Difficulty.A2),
-                Triple(TargetLanguage.KO, "김밥" to "cơm cuộn rong biển", "food" to Difficulty.A1),
-                Triple(TargetLanguage.KO, "영수증" to "hóa đơn", "shopping" to Difficulty.A2),
-                Triple(TargetLanguage.ZH, "珍珠奶茶" to "trà sữa trân châu", "cafe" to Difficulty.A1),
-                Triple(TargetLanguage.ZH, "登机牌" to "thẻ lên máy bay", "travel" to Difficulty.A2),
-                Triple(TargetLanguage.FR, "baguette" to "bánh mì dài kiểu Pháp", "food" to Difficulty.A1),
-                Triple(TargetLanguage.FR, "café crème" to "cà phê kem sữa", "cafe" to Difficulty.A1),
-                Triple(TargetLanguage.FR, "billet de métro" to "vé tàu điện ngầm", "transport" to Difficulty.A2),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "iced coffee",
+                    "cà phê đá",
+                    "/aɪst ˈkɒf.i/",
+                    "cafe",
+                    Difficulty.A1,
+                    "iced-coffee",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "croissant",
+                    "bánh sừng bò",
+                    "/ˈkwæs.ɒ̃/",
+                    "food",
+                    Difficulty.A2,
+                    "croissant",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "boarding pass",
+                    "thẻ lên máy bay",
+                    "/ˈbɔː.dɪŋ pɑːs/",
+                    "travel",
+                    Difficulty.A2,
+                    "boarding-pass",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "receipt",
+                    "hóa đơn mua hàng",
+                    "/rɪˈsiːt/",
+                    "shopping",
+                    Difficulty.B1,
+                    "receipt",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "matcha latte",
+                    "trà xanh sữa đá",
+                    "/ˈmætʃ.ə ˈlɑː.teɪ/",
+                    "cafe",
+                    Difficulty.A1,
+                    "matcha-latte",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "headphones",
+                    "tai nghe chụp tai",
+                    "/ˈhed.fəʊnz/",
+                    "daily",
+                    Difficulty.A1,
+                    "headphones",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "glasses",
+                    "kính mắt",
+                    "/ˈɡlɑː.sɪz/",
+                    "daily",
+                    Difficulty.A1,
+                    "glasses",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "camera",
+                    "máy ảnh",
+                    "/ˈkæm.rə/",
+                    "travel",
+                    Difficulty.A1,
+                    "camera",
+                ),
+                DemoDiscoverSeed(TargetLanguage.JA, "ラーメン", "mì ramen", "rāmen", "food", Difficulty.A1, "ramen"),
+                DemoDiscoverSeed(
+                    TargetLanguage.JA,
+                    "抹茶ラテ",
+                    "trà xanh sữa",
+                    "matcha rate",
+                    "cafe",
+                    Difficulty.A1,
+                    "matcha-latte",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.JA,
+                    "切符",
+                    "vé tàu",
+                    "kippu",
+                    "transport",
+                    Difficulty.A2,
+                    "boarding-pass",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.KO,
+                    "김밥",
+                    "cơm cuộn rong biển",
+                    "gimbap",
+                    "food",
+                    Difficulty.A1,
+                    "gimbap",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.KO,
+                    "영수증",
+                    "hóa đơn",
+                    "yeongsujeung",
+                    "shopping",
+                    Difficulty.A2,
+                    "receipt",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.ZH,
+                    "珍珠奶茶",
+                    "trà sữa trân châu",
+                    "zhēnzhū nǎichá",
+                    "cafe",
+                    Difficulty.A1,
+                    "boba-tea",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.ZH,
+                    "登机牌",
+                    "thẻ lên máy bay",
+                    "dēngjīpái",
+                    "travel",
+                    Difficulty.A2,
+                    "boarding-pass",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.FR,
+                    "baguette",
+                    "bánh mì dài kiểu Pháp",
+                    "/ba.ɡɛt/",
+                    "food",
+                    Difficulty.A1,
+                    "baguette",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.FR,
+                    "café crème",
+                    "cà phê kem sữa",
+                    "/ka.fe kʁɛm/",
+                    "cafe",
+                    Difficulty.A1,
+                    "coffee-cup",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.FR,
+                    "billet de métro",
+                    "vé tàu điện ngầm",
+                    "/bi.jɛ də me.tʁo/",
+                    "transport",
+                    Difficulty.A2,
+                    "boarding-pass",
+                ),
             )
         val baseUtc = 1_767_225_600_000L
-        seeds.forEachIndexed { idx, (lang, termSense, topicDiff) ->
-            val momentId = "seed-${lang.isoCode}-${idx + 1}"
+        seeds.forEachIndexed { idx, seed ->
+            val momentId = "seed-${seed.targetLanguage.isoCode}-${idx + 1}"
             val cached =
                 CachedMoment(
                     momentId = momentId,
                     senderAccountId = null,
                     senderDisplayName = "Từ Wordway",
                     visibility = MomentVisibility.PUBLIC,
-                    term = termSense.first,
-                    sense = termSense.second,
+                    term = seed.term,
+                    sense = seed.sense,
                     partOfSpeech = PartOfSpeech.NOUN,
-                    phonetic = "/${termSense.first}/",
-                    topic = topicDiff.first,
-                    difficulty = topicDiff.second,
-                    targetLanguage = lang,
+                    phonetic = seed.phonetic,
+                    topic = seed.topic,
+                    difficulty = seed.difficulty,
+                    targetLanguage = seed.targetLanguage,
                     nativeLanguage = LanguageCode.VI,
-                    photoUrl = "https://cdn.wordway.app/official-seeds/$momentId.webp",
+                    photoUrl = stickerAssetUri(seed.stickerSlug),
                     moderationStatus = MomentModerationStatus.APPROVED,
                     isOfficialSeed = true,
                     createdAtUtcMs = baseUtc + idx * 1_000L,
                     expiresAtUtcMs = null,
                 )
             moments[momentId] = MomentRec(moment = cached, recipientAccountIds = emptyList())
+        }
+    }
+
+    private fun seedDemoFriendInboxIfNeeded(recipientAccountId: String) {
+        if (!includeOfficialSeeds) return
+        val alreadySeededForUser =
+            moments.values.any { rec ->
+                rec.moment.senderAccountId == DEMO_FRIEND_ACCOUNT_ID &&
+                    recipientAccountId in rec.recipientAccountIds
+            }
+        if (alreadySeededForUser) return
+        val sampleDirectMoments =
+            listOf(
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "matcha latte",
+                    "trà xanh sữa đá",
+                    "/ˈmætʃ.ə ˈlɑː.teɪ/",
+                    "cafe",
+                    Difficulty.A1,
+                    "matcha-latte",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "croissant",
+                    "bánh sừng bò",
+                    "/ˈkwæs.ɒ̃/",
+                    "food",
+                    Difficulty.A2,
+                    "croissant",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "headphones",
+                    "tai nghe chụp tai",
+                    "/ˈhed.fəʊnz/",
+                    "daily",
+                    Difficulty.A1,
+                    "headphones",
+                ),
+                DemoDiscoverSeed(
+                    TargetLanguage.EN,
+                    "camera",
+                    "máy ảnh",
+                    "/ˈkæm.rə/",
+                    "travel",
+                    Difficulty.A1,
+                    "camera",
+                ),
+            )
+        sampleDirectMoments.forEachIndexed { idx, item ->
+            seedDemoFriendMoment(
+                senderAccountId = DEMO_FRIEND_ACCOUNT_ID,
+                senderDisplayName = DEMO_FRIEND_DISPLAY_NAME,
+                recipientAccountId = recipientAccountId,
+                term = item.term,
+                sense = item.sense,
+                phonetic = item.phonetic,
+                topic = item.topic,
+                difficulty = item.difficulty,
+                targetLanguage = item.targetLanguage,
+                photoUrl = stickerAssetUri(item.stickerSlug),
+                offsetMs = idx * 60_000L,
+            )
         }
     }
 
@@ -360,8 +575,10 @@ class InMemoryDemoMomentsTransport(
         topic: String,
         difficulty: Difficulty,
         targetLanguage: TargetLanguage,
+        photoUrl: String,
+        offsetMs: Long = 0L,
     ) {
-        val now = clock.utcMs
+        val now = clock.utcMs - offsetMs
         val momentId = idGenerator.nextId()
         val cached =
             CachedMoment(
@@ -377,7 +594,7 @@ class InMemoryDemoMomentsTransport(
                 difficulty = difficulty,
                 targetLanguage = targetLanguage,
                 nativeLanguage = LanguageCode.VI,
-                photoUrl = "https://cdn.wordway.app/demo/$term.webp",
+                photoUrl = photoUrl,
                 moderationStatus = MomentModerationStatus.APPROVED,
                 createdAtUtcMs = now,
                 expiresAtUtcMs = now + DirectMomentTtl.DAYS_7.durationMs,
@@ -791,6 +1008,9 @@ class InMemoryDemoMomentsTransport(
                 friend.friendshipId to friend.createdAtUtcMs
             }
         }
+        if (friends.any { it.accountId == DEMO_FRIEND_ACCOUNT_ID }) {
+            seedDemoFriendInboxIfNeeded(normalizedId)
+        }
     }
 
     override suspend fun acceptFriendInvite(
@@ -826,24 +1046,7 @@ class InMemoryDemoMomentsTransport(
                     )
             }
             val (friendshipId, createdAt) = connectAccounts(DEMO_FRIEND_ACCOUNT_ID, acc.accountId)
-            val alreadySeededForUser =
-                moments.values.any { rec ->
-                    rec.moment.senderAccountId == DEMO_FRIEND_ACCOUNT_ID &&
-                        acc.accountId in rec.recipientAccountIds
-                }
-            if (!alreadySeededForUser) {
-                seedDemoFriendMoment(
-                    senderAccountId = DEMO_FRIEND_ACCOUNT_ID,
-                    senderDisplayName = DEMO_FRIEND_DISPLAY_NAME,
-                    recipientAccountId = acc.accountId,
-                    term = "matcha latte",
-                    sense = "trà xanh sữa đá",
-                    phonetic = "/ˈmætʃ.ə ˈlɑː.teɪ/",
-                    topic = "cafe",
-                    difficulty = Difficulty.A1,
-                    targetLanguage = TargetLanguage.EN,
-                )
-            }
+            seedDemoFriendInboxIfNeeded(acc.accountId)
             return MomentsTransportResult.Success(
                 CircleFriend(
                     friendshipId = friendshipId,
@@ -953,6 +1156,10 @@ class InMemoryDemoMomentsTransport(
         }
         val mediaKey = "moments/${acc.accountId}/${idGenerator.nextId()}.webp"
         mediaOwners[mediaKey] = acc.accountId to photo.facePlateBlurApplied
+        val localUri = photo.localUri.trim()
+        if (localUri.isNotEmpty() && !localUri.startsWith("demo://", ignoreCase = true)) {
+            mediaPhotoUris[mediaKey] = localUri
+        }
         return MomentsTransportResult.Success(
             MediaUploadTicket(
                 mediaKey = mediaKey,
@@ -1032,7 +1239,7 @@ class InMemoryDemoMomentsTransport(
                 difficulty = payload.difficulty,
                 targetLanguage = payload.targetLanguage,
                 nativeLanguage = payload.nativeLanguage,
-                photoUrl = "https://cdn.wordway.app/${payload.mediaKey}",
+                photoUrl = mediaPhotoUris[payload.mediaKey] ?: "https://cdn.wordway.app/${payload.mediaKey}",
                 moderationStatus = modStatus,
                 rejectionReason = rejectReason,
                 createdAtUtcMs = now,
@@ -1312,5 +1519,7 @@ class InMemoryDemoMomentsTransport(
         private const val EMAIL_OTP_TTL_MS = 10L * 60_000L
         private val EMAIL_REGEX = Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""")
         private val OTP_CODE_REGEX = Regex("""^\d{6}$""")
+
+        private fun stickerAssetUri(slug: String): String = "asset://stickers/sticker-obj-$slug.png"
     }
 }

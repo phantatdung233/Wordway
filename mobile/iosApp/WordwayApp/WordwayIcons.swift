@@ -30,6 +30,13 @@ enum WordwayIconGlyph {
     case heart
     case search
     case globe
+    case copy
+    case chevronRight
+    case clock
+    case download
+    case pause
+    case play
+    case bookmark
 
     var defaultAccessibilityLabelVi: String {
         switch self {
@@ -61,6 +68,13 @@ enum WordwayIconGlyph {
         case .heart: return "Moments"
         case .search: return "Tìm kiếm"
         case .globe: return "Ngôn ngữ"
+        case .copy: return "Sao chép"
+        case .chevronRight: return "Chi tiết"
+        case .clock: return "Thời gian"
+        case .download: return "Tải xuống"
+        case .pause: return "Tạm dừng"
+        case .play: return "Phát"
+        case .bookmark: return "Lưu thẻ"
         }
     }
 }
@@ -416,6 +430,91 @@ struct WordwayIcon: View {
                 equator.move(to: CGPoint(x: cx - radius, y: cy))
                 equator.addLine(to: CGPoint(x: cx + radius, y: cy))
                 ctx.stroke(equator, with: .color(tint), style: globeStyle)
+
+            case .copy:
+                let front = Path(
+                    roundedRect: CGRect(x: w * 0.34, y: h * 0.34, width: w * 0.50, height: h * 0.50),
+                    cornerRadius: w * 0.12
+                )
+                ctx.stroke(front, with: .color(tint), style: style)
+                var backSheet = Path()
+                backSheet.move(to: CGPoint(x: w * 0.28, y: h * 0.64))
+                backSheet.addLine(to: CGPoint(x: w * 0.22, y: h * 0.64))
+                backSheet.addQuadCurve(to: CGPoint(x: w * 0.16, y: h * 0.58), control: CGPoint(x: w * 0.16, y: h * 0.64))
+                backSheet.addLine(to: CGPoint(x: w * 0.16, y: h * 0.22))
+                backSheet.addQuadCurve(to: CGPoint(x: w * 0.22, y: h * 0.16), control: CGPoint(x: w * 0.16, y: h * 0.16))
+                backSheet.addLine(to: CGPoint(x: w * 0.58, y: h * 0.16))
+                backSheet.addQuadCurve(to: CGPoint(x: w * 0.64, y: h * 0.22), control: CGPoint(x: w * 0.64, y: h * 0.16))
+                backSheet.addLine(to: CGPoint(x: w * 0.64, y: h * 0.28))
+                ctx.stroke(backSheet, with: .color(tint), style: style)
+
+            case .chevronRight:
+                var p = Path()
+                p.move(to: CGPoint(x: w * 0.38, y: h * 0.22))
+                p.addLine(to: CGPoint(x: w * 0.66, y: h * 0.50))
+                p.addLine(to: CGPoint(x: w * 0.38, y: h * 0.78))
+                ctx.stroke(p, with: .color(tint), style: style)
+
+            case .clock:
+                let r = w * 0.36
+                ctx.stroke(
+                    Path(ellipseIn: CGRect(x: w * 0.5 - r, y: h * 0.5 - r, width: r * 2, height: r * 2)),
+                    with: .color(tint),
+                    style: style
+                )
+                var hands = Path()
+                hands.move(to: CGPoint(x: w * 0.5, y: h * 0.30))
+                hands.addLine(to: CGPoint(x: w * 0.5, y: h * 0.52))
+                hands.addLine(to: CGPoint(x: w * 0.66, y: h * 0.52))
+                ctx.stroke(hands, with: .color(tint), style: style)
+
+            case .download:
+                var shaft = Path()
+                shaft.move(to: CGPoint(x: w * 0.5, y: h * 0.16))
+                shaft.addLine(to: CGPoint(x: w * 0.5, y: h * 0.62))
+                ctx.stroke(shaft, with: .color(tint), style: style)
+                var arrow = Path()
+                arrow.move(to: CGPoint(x: w * 0.30, y: h * 0.44))
+                arrow.addLine(to: CGPoint(x: w * 0.50, y: h * 0.64))
+                arrow.addLine(to: CGPoint(x: w * 0.70, y: h * 0.44))
+                ctx.stroke(arrow, with: .color(tint), style: style)
+                var tray = Path()
+                tray.move(to: CGPoint(x: w * 0.18, y: h * 0.66))
+                tray.addLine(to: CGPoint(x: w * 0.18, y: h * 0.80))
+                tray.addLine(to: CGPoint(x: w * 0.82, y: h * 0.80))
+                tray.addLine(to: CGPoint(x: w * 0.82, y: h * 0.66))
+                ctx.stroke(tray, with: .color(tint), style: style)
+
+            case .pause:
+                let pauseStyle = StrokeStyle(lineWidth: strokeWidth * 1.25, lineCap: .round, lineJoin: .round)
+                var bars = Path()
+                bars.move(to: CGPoint(x: w * 0.36, y: h * 0.22))
+                bars.addLine(to: CGPoint(x: w * 0.36, y: h * 0.78))
+                bars.move(to: CGPoint(x: w * 0.64, y: h * 0.22))
+                bars.addLine(to: CGPoint(x: w * 0.64, y: h * 0.78))
+                ctx.stroke(bars, with: .color(tint), style: pauseStyle)
+
+            case .play:
+                var triangle = Path()
+                triangle.move(to: CGPoint(x: w * 0.32, y: h * 0.20))
+                triangle.addLine(to: CGPoint(x: w * 0.80, y: h * 0.50))
+                triangle.addLine(to: CGPoint(x: w * 0.32, y: h * 0.80))
+                triangle.closeSubpath()
+                ctx.fill(triangle, with: .color(tint))
+
+            case .bookmark:
+                var ribbon = Path()
+                ribbon.move(to: CGPoint(x: w * 0.24, y: h * 0.16))
+                ribbon.addLine(to: CGPoint(x: w * 0.76, y: h * 0.16))
+                ribbon.addLine(to: CGPoint(x: w * 0.76, y: h * 0.84))
+                ribbon.addLine(to: CGPoint(x: w * 0.50, y: h * 0.66))
+                ribbon.addLine(to: CGPoint(x: w * 0.24, y: h * 0.84))
+                ribbon.closeSubpath()
+                if filled {
+                    ctx.fill(ribbon, with: .color(tint))
+                } else {
+                    ctx.stroke(ribbon, with: .color(tint), style: style)
+                }
             }
         }
         .frame(width: size, height: size)
@@ -793,6 +892,178 @@ struct WordwayFlameIcon: View {
             )
             inner.closeSubpath()
             ctx.fill(inner, with: .color(active ? WordwayColors.sunGold : WordwayColors.surfaceMuted))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Crisp vector country flag badge matching Android `WordwayLanguageFlagIcon`.
+struct WordwayLanguageFlagIcon: View {
+    let isoCode: String
+    var width: CGFloat = 30
+    var height: CGFloat = 21
+
+    init(isoCode: String, width: CGFloat = 30, height: CGFloat = 21) {
+        self.isoCode = isoCode.lowercased()
+        self.width = width
+        self.height = height
+    }
+
+    init(onboardingLanguage: IosOnboardingLanguage, width: CGFloat = 30, height: CGFloat = 21) {
+        self.isoCode = onboardingLanguage.rawValue.lowercased()
+        self.width = width
+        self.height = height
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        Canvas { ctx, s in
+            let w = s.width
+            let h = s.height
+            switch isoCode {
+            case "en":
+                ctx.fill(Path(CGRect(origin: .zero, size: s)), with: .color(.white))
+                let stripeH = h / 7.0
+                for i in stride(from: 0, to: 7, by: 2) {
+                    ctx.fill(
+                        Path(CGRect(x: 0, y: Double(i) * stripeH, width: w, height: stripeH)),
+                        with: .color(Color(hex: 0xD9383A))
+                    )
+                }
+                ctx.fill(
+                    Path(CGRect(x: 0, y: 0, width: w * 0.46, height: stripeH * 4.0)),
+                    with: .color(Color(hex: 0x2855A5))
+                )
+                let sr = w * 0.045
+                for center in [
+                    CGPoint(x: w * 0.16, y: stripeH * 1.4),
+                    CGPoint(x: w * 0.31, y: stripeH * 1.4),
+                    CGPoint(x: w * 0.235, y: stripeH * 2.6),
+                ] {
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: center.x - sr, y: center.y - sr, width: sr * 2, height: sr * 2)),
+                        with: .color(.white)
+                    )
+                }
+
+            case "ja":
+                ctx.fill(Path(CGRect(origin: .zero, size: s)), with: .color(.white))
+                let r = h * 0.30
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: w * 0.50 - r, y: h * 0.50 - r, width: r * 2, height: r * 2)),
+                    with: .color(Color(hex: 0xD62839))
+                )
+
+            case "ko":
+                ctx.fill(Path(CGRect(origin: .zero, size: s)), with: .color(.white))
+                let r = h * 0.27
+                let cx = w * 0.50
+                let cy = h * 0.50
+                var topArc = Path()
+                topArc.move(to: CGPoint(x: cx, y: cy))
+                topArc.addArc(center: CGPoint(x: cx, y: cy), radius: r, startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
+                topArc.closeSubpath()
+                ctx.fill(topArc, with: .color(Color(hex: 0xCD2E3A)))
+                var bottomArc = Path()
+                bottomArc.move(to: CGPoint(x: cx, y: cy))
+                bottomArc.addArc(center: CGPoint(x: cx, y: cy), radius: r, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+                bottomArc.closeSubpath()
+                ctx.fill(bottomArc, with: .color(Color(hex: 0x1D4E9E)))
+                let barSw = max(1.2, h * 0.08)
+                var bars = Path()
+                bars.move(to: CGPoint(x: w * 0.14, y: h * 0.28)); bars.addLine(to: CGPoint(x: w * 0.26, y: h * 0.18))
+                bars.move(to: CGPoint(x: w * 0.74, y: h * 0.18)); bars.addLine(to: CGPoint(x: w * 0.86, y: h * 0.28))
+                bars.move(to: CGPoint(x: w * 0.14, y: h * 0.72)); bars.addLine(to: CGPoint(x: w * 0.26, y: h * 0.82))
+                bars.move(to: CGPoint(x: w * 0.74, y: h * 0.82)); bars.addLine(to: CGPoint(x: w * 0.86, y: h * 0.72))
+                ctx.stroke(bars, with: .color(Color(hex: 0x211B18)), style: StrokeStyle(lineWidth: barSw, lineCap: .butt))
+
+            case "fr":
+                ctx.fill(Path(CGRect(x: 0, y: 0, width: w / 3.0, height: h)), with: .color(Color(hex: 0x1E56A0)))
+                ctx.fill(Path(CGRect(x: w / 3.0, y: 0, width: w / 3.0, height: h)), with: .color(.white))
+                ctx.fill(Path(CGRect(x: w * 2.0 / 3.0, y: 0, width: w / 3.0, height: h)), with: .color(Color(hex: 0xD63230)))
+
+            default:
+                ctx.fill(Path(CGRect(origin: .zero, size: s)), with: .color(Color(hex: 0xD9383A)))
+                let r = h * 0.20
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: w * 0.28 - r, y: h * 0.36 - r, width: r * 2, height: r * 2)),
+                    with: .color(Color(hex: 0xFFCA3A))
+                )
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(shape)
+        .overlay(shape.stroke(WordwayColors.borderCrisp, lineWidth: 1))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Tactile AI-vision camera shutter emblem for the center navigation hero button (`WordwayAiCameraIcon`).
+struct WordwayAiCameraIcon: View {
+    var selected: Bool = false
+    var size: CGFloat = 28
+
+    var body: some View {
+        Canvas { ctx, s in
+            let w = s.width
+            let h = s.height
+            let sw = max(2.2, w * 0.088)
+            let stroke = StrokeStyle(lineWidth: sw, lineCap: .round, lineJoin: .round)
+            let margin = w * 0.12
+            let arm = w * 0.22
+            let ink = Color.white
+
+            var topLeft = Path()
+            topLeft.move(to: CGPoint(x: margin, y: margin + arm))
+            topLeft.addLine(to: CGPoint(x: margin, y: margin + sw * 0.4))
+            topLeft.addQuadCurve(to: CGPoint(x: margin + sw * 0.4, y: margin), control: CGPoint(x: margin, y: margin))
+            topLeft.addLine(to: CGPoint(x: margin + arm, y: margin))
+            ctx.stroke(topLeft, with: .color(ink), style: stroke)
+
+            var bottomLeft = Path()
+            bottomLeft.move(to: CGPoint(x: margin, y: h - margin - arm))
+            bottomLeft.addLine(to: CGPoint(x: margin, y: h - margin - sw * 0.4))
+            bottomLeft.addQuadCurve(to: CGPoint(x: margin + sw * 0.4, y: h - margin), control: CGPoint(x: margin, y: h - margin))
+            bottomLeft.addLine(to: CGPoint(x: margin + arm, y: h - margin))
+            ctx.stroke(bottomLeft, with: .color(ink), style: stroke)
+
+            var bottomRight = Path()
+            bottomRight.move(to: CGPoint(x: w - margin - arm, y: h - margin))
+            bottomRight.addLine(to: CGPoint(x: w - margin - sw * 0.4, y: h - margin))
+            bottomRight.addQuadCurve(to: CGPoint(x: w - margin, y: h - margin - sw * 0.4), control: CGPoint(x: w - margin, y: h - margin))
+            bottomRight.addLine(to: CGPoint(x: w - margin, y: h - margin - arm))
+            ctx.stroke(bottomRight, with: .color(ink), style: stroke)
+
+            let cx = w * 0.48
+            let cy = h * 0.52
+            let lensR = w * 0.22
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - lensR, y: cy - lensR, width: lensR * 2, height: lensR * 2)),
+                with: .color(ink),
+                style: stroke
+            )
+            let irisR = w * (selected ? 0.092 : 0.082)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - irisR, y: cy - irisR, width: irisR * 2, height: irisR * 2)),
+                with: .color(ink)
+            )
+
+            let sx = w * 0.80
+            let sy = h * 0.20
+            let sr = w * 0.155
+            let si = sr * 0.34
+            var spark = Path()
+            spark.move(to: CGPoint(x: sx, y: sy - sr))
+            spark.addLine(to: CGPoint(x: sx + si, y: sy - si))
+            spark.addLine(to: CGPoint(x: sx + sr, y: sy))
+            spark.addLine(to: CGPoint(x: sx + si, y: sy + si))
+            spark.addLine(to: CGPoint(x: sx, y: sy + sr))
+            spark.addLine(to: CGPoint(x: sx - si, y: sy + si))
+            spark.addLine(to: CGPoint(x: sx - sr, y: sy))
+            spark.addLine(to: CGPoint(x: sx - si, y: sy - si))
+            spark.closeSubpath()
+            ctx.fill(spark, with: .color(WordwayColors.sunGold))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)

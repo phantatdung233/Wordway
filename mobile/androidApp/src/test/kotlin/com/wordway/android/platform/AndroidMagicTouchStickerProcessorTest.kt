@@ -86,9 +86,20 @@ class AndroidMagicTouchStickerProcessorTest {
         assertTrue(
             MagicTouchStickerCompositor.isStickerPhotoUri("file:///data/user/0/files/photos/sticker-obj-123.png"),
         )
+        assertTrue(
+            MagicTouchStickerCompositor.isStickerPhotoUri("asset://stickers/sticker-obj-coffee-cup.png"),
+        )
         assertFalse(MagicTouchStickerCompositor.isStickerPhotoUri("file:///data/user/0/files/photos/card-obj-123.jpg"))
         assertFalse(MagicTouchStickerCompositor.isStickerPhotoUri("demo://photos/cup.jpg"))
         assertFalse(MagicTouchStickerCompositor.isStickerPhotoUri(null))
+
+        assertEquals(
+            "stickers/sticker-obj-coffee-cup.png",
+            AndroidBitmapLoader.extractAssetPath("asset://stickers/sticker-obj-coffee-cup.png"),
+        )
+        assertNull(AndroidBitmapLoader.extractAssetPath("asset://../secrets.txt"))
+        assertNull(AndroidBitmapLoader.extractAssetPath("file:///tmp/sticker-obj-cup.png"))
+        assertNull(TempMediaCachePruner.resolveLocalFile("asset://stickers/sticker-obj-coffee-cup.png"))
     }
 
     @Test

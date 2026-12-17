@@ -552,3 +552,103 @@ struct WordwaySectionStarBadge: View {
         }
     }
 }
+
+/// Speaker glyph with lightweight single-pass expanding sound wave ring while TTS is active.
+struct WordwaySpeakerGlyph: View {
+    let isActive: Bool
+    var tint: Color = WordwayColors.actionOrangePrimary
+    var iconSize: CGFloat = 19
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var ringProgress: CGFloat = 0
+
+    private var shouldAnimate: Bool {
+        isActive && !reduceMotion && scenePhase == .active
+    }
+
+    private func syncRingAnimation() {
+        if shouldAnimate {
+            ringProgress = 0
+            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                ringProgress = 1
+            }
+        } else {
+            ringProgress = 0
+        }
+    }
+
+    var body: some View {
+        if isActive {
+            let boxSize = iconSize + 10
+            ZStack {
+                Circle()
+                    .stroke(
+                        tint.opacity((shouldAnimate ? (1.0 - ringProgress) : 0.45) * 0.55),
+                        lineWidth: 2
+                    )
+                    .frame(
+                        width: boxSize * (0.68 + (shouldAnimate ? ringProgress : 0.25) * 0.48),
+                        height: boxSize * (0.68 + (shouldAnimate ? ringProgress : 0.25) * 0.48)
+                    )
+                WordwayIcon(glyph: .speaker, tint: tint, size: iconSize, filled: true)
+            }
+            .frame(width: boxSize, height: boxSize)
+            .onAppear { syncRingAnimation() }
+            .onDisappear { ringProgress = 0 }
+            .onChange(of: shouldAnimate) { _, _ in syncRingAnimation() }
+        } else {
+            WordwayIcon(glyph: .speaker, tint: tint, size: iconSize)
+        }
+    }
+}
+
+/// Rolling 15-bar live voice waveform shared by Camera Ask (`Nói`) and `SayTheWord` minigame.
+struct WordwayLiveVoiceWaveformBar: View {
+    let amplitude: Float
+    var height: CGFloat = 34
+    var activeColor: Color = WordwayColors.brandTangerine
+    var idleColor: Color = Color.white.opacity(0.72)
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bars: [CGFloat] = Array(repeating: 0.14, count: 15)
+
+    var body: some View {
+        Canvas { ctx, s in
+            let w = s.width
+            let h = s.height
+            let count = bars.count
+            let step = w / CGFloat(max(1, count))
+            let centerY = h * 0.5
+            let stroke = StrokeStyle(lineWidth: 3.2, lineCap: .round)
+            for idx in 0..<count {
+                let lvl = bars[idx]
+                let halfH = max(3.0, h * 0.44 * lvl)
+                let x = step * (CGFloat(idx) + 0.5)
+                var bar = Path()
+                bar.move(to: CGPoint(x: x, y: centerY - halfH))
+                bar.addLine(to: CGPoint(x: x, y: centerY + halfH))
+                ctx.stroke(
+                    bar,
+                    with: .color(lvl > 0.25 ? activeColor : idleColor),
+                    style: stroke
+                )
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
+        .task(id: reduceMotion) {
+            if reduceMotion {
+                let level = CGFloat(min(1.0, max(0.12, amplitude)))
+                bars = Array(repeating: level, count: 15)
+                return
+            }
+            while !Task.isCancelled {
+                let clamped = CGFloat(min(1.0, max(0.12, amplitude)))
+                bars.removeFirst()
+                bars.append(clamped)
+                try? await Task.sleep(for: .milliseconds(55))
+            }
+        }
+    }
+}

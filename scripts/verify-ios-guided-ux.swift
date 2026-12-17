@@ -51,9 +51,7 @@ struct VerifyIosGuidedUx {
         let offlineSteps: [IosOnboardingStep] = [
             .welcome,
             .language,
-            .level,
             .persona,
-            .dailyGoal,
             .permissions,
             .aiSetup,
         ]
@@ -62,27 +60,27 @@ struct VerifyIosGuidedUx {
         assertEqual(
             IosOnboardingStep.steps(enableMoments: false),
             offlineSteps,
-            "Onboarding steps with enableMoments == false must be 7 steps"
+            "Onboarding steps with enableMoments == false must be 5 steps"
         )
         assertEqual(
             IosOnboardingStep.totalSteps(enableMoments: false),
-            7,
-            "Onboarding totalSteps(enableMoments: false) must be 7"
+            5,
+            "Onboarding totalSteps(enableMoments: false) must be 5"
         )
         assertEqual(
             IosOnboardingStep.steps(enableMoments: true),
             momentsSteps,
-            "Onboarding steps with enableMoments == true must be 8 steps ending with .accountChoice"
+            "Onboarding steps with enableMoments == true must be 6 steps ending with .accountChoice"
         )
         assertEqual(
             IosOnboardingStep.allCases,
             momentsSteps,
-            "IosOnboardingStep.allCases must cover all 8 canonical steps"
+            "IosOnboardingStep.allCases must cover all 6 canonical steps"
         )
         assertEqual(
             IosOnboardingStep.totalSteps(enableMoments: true),
-            8,
-            "Onboarding totalSteps(enableMoments: true) must be 8"
+            6,
+            "Onboarding totalSteps(enableMoments: true) must be 6"
         )
         assertEqual(
             IosOnboardingLanguage.allCases,
@@ -104,7 +102,7 @@ struct VerifyIosGuidedUx {
             assertEqual(step.stepNumber, idx + 1, "stepNumber for \(step)")
             assertAlmostEqual(
                 step.progressFraction(enableMoments: false),
-                Double(idx + 1) / 7.0,
+                Double(idx + 1) / 5.0,
                 "progressFraction(enableMoments: false) for \(step)"
             )
         }
@@ -112,7 +110,7 @@ struct VerifyIosGuidedUx {
             assertEqual(step.stepNumber, idx + 1, "stepNumber (Moments) for \(step)")
             assertAlmostEqual(
                 step.progressFraction(enableMoments: true),
-                Double(idx + 1) / 8.0,
+                Double(idx + 1) / 6.0,
                 "progressFraction(enableMoments: true) for \(step)"
             )
         }
@@ -144,8 +142,8 @@ struct VerifyIosGuidedUx {
         assertEqual(draft.persona, .buddy, "Default persona is BUDDY")
         assertEqual(draft.dailyGoalMinutes, 10, "Default daily goal is 10 minutes")
         assertFalse(draft.enableMoments, "Default draft enableMoments is false")
-        assertEqual(draft.totalSteps, 7, "Default draft totalSteps is 7")
-        assertAlmostEqual(draft.progressFraction, 1.0 / 7.0, "Default welcome progressFraction is 1/7")
+        assertEqual(draft.totalSteps, 5, "Default draft totalSteps is 5")
+        assertAlmostEqual(draft.progressFraction, 1.0 / 5.0, "Default welcome progressFraction is 1/5")
         assertFalse(draft.canGoBack, "Cannot go back from welcome")
         assertFalse(draft.isFinalStep, "Welcome is not final step")
         assertTrue(draft.canAdvance, "Welcome can advance")
@@ -163,12 +161,12 @@ struct VerifyIosGuidedUx {
                 draft.dailyGoalMinutes,
                 "selectingDailyGoal must reject \(invalidMinutes)"
             )
-            let invalidDraft = IosOnboardingDraft(step: .dailyGoal, dailyGoalMinutes: invalidMinutes)
+            let invalidDraft = IosOnboardingDraft(step: .aiSetup, dailyGoalMinutes: invalidMinutes)
             assertFalse(invalidDraft.isValidDailyGoal, "isValidDailyGoal false for \(invalidMinutes)")
-            assertFalse(invalidDraft.canAdvance, "canAdvance false on dailyGoal for \(invalidMinutes)")
+            assertFalse(invalidDraft.canAdvance, "canAdvance false on aiSetup for \(invalidMinutes)")
             assertEqual(
                 invalidDraft.advance().step,
-                .dailyGoal,
+                .aiSetup,
                 "advance() must block invalid dailyGoal \(invalidMinutes)"
             )
         }
@@ -187,7 +185,7 @@ struct VerifyIosGuidedUx {
         )
         assertFalse(invalidAccountFinal.canAdvance, "accountChoice rejects invalid dailyGoalMinutes=7")
 
-        // Walk forward via advance() across all 7 offline steps and clamp at aiSetup.
+        // Walk forward via advance() across all 5 offline steps and clamp at aiSetup.
         draft = draft
             .selectingLanguage(.ja)
             .selectingLevel(.b1)
@@ -198,7 +196,7 @@ struct VerifyIosGuidedUx {
             assertEqual(draft.step, expected, "advance() reaches \(expected)")
             assertAlmostEqual(
                 draft.progressFraction,
-                Double(offset + 2) / 7.0,
+                Double(offset + 2) / 5.0,
                 "draft.progressFraction on \(expected)"
             )
             assertTrue(draft.canGoBack, "canGoBack true on \(expected)")
@@ -214,16 +212,16 @@ struct VerifyIosGuidedUx {
         assertFalse(draft.canGoBack, "canGoBack false back at welcome")
         assertEqual(draft.back().step, .welcome, "back() clamps at welcome")
 
-        // Walk forward via advance() across all 8 Moments-enabled steps and clamp at accountChoice.
+        // Walk forward via advance() across all 6 Moments-enabled steps and clamp at accountChoice.
         var momentsDraft = IosOnboardingDraft(enableMoments: true)
-        assertEqual(momentsDraft.totalSteps, 8, "Moments-enabled draft totalSteps is 8")
-        assertAlmostEqual(momentsDraft.progressFraction, 1.0 / 8.0, "Moments welcome progressFraction is 1/8")
+        assertEqual(momentsDraft.totalSteps, 6, "Moments-enabled draft totalSteps is 6")
+        assertAlmostEqual(momentsDraft.progressFraction, 1.0 / 6.0, "Moments welcome progressFraction is 1/6")
         for (offset, expected) in momentsSteps.dropFirst().enumerated() {
             momentsDraft = momentsDraft.advance()
             assertEqual(momentsDraft.step, expected, "Moments advance() reaches \(expected)")
             assertAlmostEqual(
                 momentsDraft.progressFraction,
-                Double(offset + 2) / 8.0,
+                Double(offset + 2) / 6.0,
                 "Moments draft.progressFraction on \(expected)"
             )
             if expected == .aiSetup {
@@ -697,5 +695,39 @@ struct VerifyIosGuidedUx {
             reducedFront.radius > reducedBack.radius && reducedFront.alpha > reducedBack.alpha,
             "Reduce Motion projection preserves front-larger/front-brighter depth shading"
         )
+
+        // Low-overhead projection uses 96 dots and quantizes small time steps (< angle quantum).
+        assertEqual(
+            IosFibonacciSphereProjector.lowOverheadPointCount,
+            96,
+            "Low-overhead sphere uses 96 points"
+        )
+        let lowPoints = IosFibonacciSphereProjector.unitPoints(
+            count: IosFibonacciSphereProjector.lowOverheadPointCount
+        )
+        assertEqual(lowPoints.count, 96, "lowPoints count == 96")
+        let lowA = IosFibonacciSphereProjector.project(
+            unitPoints: lowPoints,
+            centerX: 120.0,
+            centerY: 120.0,
+            sphereRadius: 92.0,
+            elapsedSeconds: 1.0,
+            animateMotion: true,
+            lowOverheadAnimation: true
+        )
+        let lowB = IosFibonacciSphereProjector.project(
+            unitPoints: lowPoints,
+            centerX: 120.0,
+            centerY: 120.0,
+            sphereRadius: 92.0,
+            elapsedSeconds: 1.01,
+            animateMotion: true,
+            lowOverheadAnimation: true
+        )
+        assertEqual(lowA.count, 96, "Low-overhead projection preserves 96 dots")
+        for idx in 0..<lowA.count {
+            assertAlmostEqual(lowA[idx].x, lowB[idx].x, "Low-overhead quantization stabilizes sub-quantum x")
+            assertAlmostEqual(lowA[idx].y, lowB[idx].y, "Low-overhead quantization stabilizes sub-quantum y")
+        }
     }
 }

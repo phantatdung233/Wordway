@@ -172,6 +172,8 @@ def _clone_ios_release_tree(tmp_path: Path) -> Path:
         "mobile/iosApp/WordwayApp/Fonts",
         "mobile/iosApp/WordwayApp/Assets",
         "mobile/iosApp/WordwayApp/Assets.xcassets",
+        "mobile/iosApp/WordwayApp/Resources/Stickers",
+        "mobile/androidApp/src/main/assets/stickers",
     ):
         src_dir = REPO_ROOT / rel_dir
         if src_dir.is_dir():
@@ -302,6 +304,11 @@ def test_ios_bundle_and_store_metadata_rejects_regressions(tmp_path: Path) -> No
     runbook_doc = root / "docs/release/v1.0-launch-runbook.md"
     runbook_doc.write_text("draining mediaHardDeleteQueue", encoding="utf-8")
 
+    # 10. Regress bundled iOS sticker parity
+    sticker_path = root / "mobile/iosApp/WordwayApp/Resources/Stickers/sticker-obj-backpack.png"
+    assert sticker_path.is_file(), "Expected cloned iOS sticker missing"
+    sticker_path.unlink()
+
     errors = verifier.verify_ios_store_metadata(root)
     assert any("1024x1024 PNG" in err for err in errors)
     assert any("opaque RGB PNG" in err for err in errors)
@@ -310,6 +317,10 @@ def test_ios_bundle_and_store_metadata_rejects_regressions(tmp_path: Path) -> No
     assert any("ITSAppUsesNonExemptEncryption" in err for err in errors)
     assert any("WordwayApp/Fonts must use flat" in err for err in errors)
     assert any("WordwayApp/Assets must use flat" in err for err in errors)
+    assert any("WordwayApp/Resources/Stickers must use flat" in err for err in errors)
+    assert any(
+        "Missing or empty iOS bundled sticker 'sticker-obj-backpack.png'" in err for err in errors
+    )
     assert any(".containerBackground" in err for err in errors)
     assert any("payload.phonetic" in err for err in errors)
     assert any("NSPrivacyCollectedDataTypeName" in err for err in errors)
@@ -994,6 +1005,7 @@ def _clone_guided_ux_tree(tmp_path: Path) -> Path:
         "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift",
         "mobile/iosApp/WordwayApp/WordwayCompletionCelebrationView.swift",
         "mobile/iosApp/WordwayApp/WordwayTabsView.swift",
+        "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift",
         "mobile/iosApp/WordwayApp/WordwayAskTabView.swift",
     ]
     for rel in rel_paths:
@@ -1033,6 +1045,7 @@ def test_guided_ux_and_audio_parity_passes_repo_and_fails_closed_on_missing_tree
     )
     assert any("PacksAndSettingsScreen.kt" in err for err in missing_errors), missing_errors
     assert any("WordwayTabsView.swift" in err for err in missing_errors), missing_errors
+    assert any("WordwaySettingsTabView.swift" in err for err in missing_errors), missing_errors
     assert any("AskScreen.kt" in err for err in missing_errors), missing_errors
     assert any("WordwayAskTabView.swift" in err for err in missing_errors), missing_errors
 
@@ -1156,27 +1169,28 @@ def test_guided_ux_and_audio_parity_rejects_settings_5group_regressions(tmp_path
     root = _clone_guided_ux_tree(tmp_path)
 
     # Regress iOS Settings: drop withdrawCloudConsent, section heading, recommended badge,
-    # updateTrackLevel, setAudioPreferences, and inject stock SwiftUI Link(
-    tabs_swift = root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
-    tabs_text = tabs_swift.read_text(encoding="utf-8")
-    tabs_text = tabs_text.replace("withdrawCloudConsent", "removedWithdraw")
-    tabs_text = tabs_text.replace("Âm thanh & Trải nghiệm", "Âm thanh cũ")
-    tabs_text = tabs_text.replace("Khuyên dùng cho máy này", "Gợi ý")
-    tabs_text = tabs_text.replace("updateTrackLevel", "removedTrackLevel")
-    tabs_text = tabs_text.replace("setAudioPreferences", "removedAudioPrefs")
-    privacy_anchor = 'WordwayGhostButton(text: "Chính sách bảo mật", icon: .forward) {'
-    assert privacy_anchor in tabs_text, "Expected privacy button anchor in WordwayTabsView.swift"
-    tabs_text = tabs_text.replace(
+    # setAudioPreferences, and inject stock SwiftUI Link(
+    settings_swift = root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    settings_swift_text = settings_swift.read_text(encoding="utf-8")
+    settings_swift_text = settings_swift_text.replace("withdrawCloudConsent", "removedWithdraw")
+    settings_swift_text = settings_swift_text.replace("Âm thanh & Trải nghiệm", "Âm thanh cũ")
+    settings_swift_text = settings_swift_text.replace("Khuyên dùng cho máy này", "Gợi ý")
+    settings_swift_text = settings_swift_text.replace("setAudioPreferences", "removedAudioPrefs")
+    privacy_anchor = 'LegalLinkRow(text: "Chính sách bảo mật") {'
+    assert privacy_anchor in settings_swift_text, (
+        "Expected privacy button anchor in WordwaySettingsTabView.swift"
+    )
+    settings_swift_text = settings_swift_text.replace(
         privacy_anchor,
         f'Link("Chính sách bảo mật", destination: privacyUrl)\n{privacy_anchor}',
     )
-    assert 'Link("Chính sách bảo mật"' in tabs_text, (
-        "Synthetic Link( regression must be injected into WordwayTabsView.swift"
+    assert 'Link("Chính sách bảo mật"' in settings_swift_text, (
+        "Synthetic Link( regression must be injected into WordwaySettingsTabView.swift"
     )
-    tabs_swift.write_text(tabs_text, encoding="utf-8")
+    settings_swift.write_text(settings_swift_text, encoding="utf-8")
 
     # Regress Android Settings: drop section heading, recommended badge, withdrawCloudConsent,
-    # setAudioPreferences (Level/updateTrackLevel was removed on Android while kept on iOS)
+    # setAudioPreferences
     settings_kt = (
         root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt"
     )
@@ -1189,21 +1203,18 @@ def test_guided_ux_and_audio_parity_rejects_settings_5group_regressions(tmp_path
 
     errors = verifier.verify_guided_ux_and_audio_parity(root)
     assert any(
-        "WordwayTabsView.swift" in err and "withdrawCloudConsent" in err for err in errors
+        "WordwaySettingsTabView.swift" in err and "withdrawCloudConsent" in err for err in errors
     ), errors
     assert any(
-        "WordwayTabsView.swift" in err and "Âm thanh & Trải nghiệm" in err for err in errors
+        "WordwaySettingsTabView.swift" in err and "Âm thanh & Trải nghiệm" in err for err in errors
     ), errors
     assert any(
-        "WordwayTabsView.swift" in err and "Khuyên dùng cho máy này" in err for err in errors
+        "WordwaySettingsTabView.swift" in err and "Khuyên dùng cho máy này" in err for err in errors
     ), errors
-    assert any("WordwayTabsView.swift" in err and "updateTrackLevel" in err for err in errors), (
-        errors
-    )
-    assert any("WordwayTabsView.swift" in err and "setAudioPreferences" in err for err in errors), (
-        errors
-    )
-    assert any("WordwayTabsView.swift" in err and "Link(" in err for err in errors), errors
+    assert any(
+        "WordwaySettingsTabView.swift" in err and "setAudioPreferences" in err for err in errors
+    ), errors
+    assert any("WordwaySettingsTabView.swift" in err and "Link(" in err for err in errors), errors
 
     assert any("PacksAndSettingsScreen.kt" in err and "Quyền riêng tư" in err for err in errors), (
         errors
@@ -1294,7 +1305,8 @@ def _clone_onnx_speech_tree(tmp_path: Path) -> Path:
         "mobile/iosApp/WordwayApp/IosOnnxSpeechRuntime.swift",
         "mobile/iosApp/WordwayApp/IosPlatformAdapters.swift",
         "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift",
-        "mobile/iosApp/WordwayApp/WordwayTabsView.swift",
+        "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift",
+        "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift",
         "mobile/iosApp/WordwayApp/THIRD_PARTY_NOTICE.txt",
         "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/WordwayCore.kt",
         "mobile/shared/src/jvmMain/kotlin/com/wordway/shared/db/DatabaseDriverFactory.jvm.kt",
@@ -1333,7 +1345,8 @@ def test_onnx_speech_compliance_passes_repo_and_fails_closed_on_missing_tree(
     assert any("OnboardingFlowScreen.kt" in err for err in missing_errors), missing_errors
     assert any("WordwayOnboardingView.swift" in err for err in missing_errors), missing_errors
     assert any("PacksAndSettingsScreen.kt" in err for err in missing_errors), missing_errors
-    assert any("WordwayTabsView.swift" in err for err in missing_errors), missing_errors
+    assert any("WordwaySettingsTabView.swift" in err for err in missing_errors), missing_errors
+    assert any("WordwayPlayTabView.swift" in err for err in missing_errors), missing_errors
     assert any("THIRD_PARTY_NOTICE.txt" in err for err in missing_errors), missing_errors
     assert any("third-party-licenses.md" in err for err in missing_errors), missing_errors
 
@@ -1530,13 +1543,21 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
         encoding="utf-8",
     )
 
-    # Remove speechPackItems, section title, and speechRecognizer.isAvailable( from iOS Tabs
-    tabs_swift = root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
-    tabs_swift.write_text(
-        tabs_swift.read_text(encoding="utf-8")
+    # Remove speechPackItems, section title, and ONNX runtime link gate from iOS Settings,
+    # and speechRecognizer.isAvailable( from iOS Play view
+    settings_swift = root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    settings_swift.write_text(
+        settings_swift.read_text(encoding="utf-8")
         .replace("speechPackItems", "removedSpeechPacks")
-        .replace("Giọng nói ngoại tuyến", "Gói cũ")
-        .replace("speechRecognizer.isAvailable(", "legacyOsAsrCheck("),
+        .replace("IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked", "true")
+        .replace("Giọng nói ngoại tuyến", "Gói cũ"),
+        encoding="utf-8",
+    )
+    play_swift = root / "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift"
+    play_swift.write_text(
+        play_swift.read_text(encoding="utf-8").replace(
+            "speechRecognizer.isAvailable(", "legacyOsAsrCheck("
+        ),
         encoding="utf-8",
     )
 
@@ -1580,14 +1601,19 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
     assert any("PacksAndSettingsScreen.kt" in err and "Giọng đọc (TTS)" in err for err in errors), (
         errors
     )
-    assert any("WordwayTabsView.swift" in err and "speechPackItems" in err for err in errors), (
-        errors
-    )
     assert any(
-        "WordwayTabsView.swift" in err and "Giọng nói ngoại tuyến" in err for err in errors
+        "WordwaySettingsTabView.swift" in err and "speechPackItems" in err for err in errors
     ), errors
     assert any(
-        "WordwayTabsView.swift" in err and "speechRecognizer.isAvailable(" in err for err in errors
+        "WordwaySettingsTabView.swift" in err and "isNativeOnnxRuntimeLinked" in err
+        for err in errors
+    ), errors
+    assert any(
+        "WordwaySettingsTabView.swift" in err and "Giọng nói ngoại tuyến" in err for err in errors
+    ), errors
+    assert any(
+        "WordwayPlayTabView.swift" in err and "speechRecognizer.isAvailable(" in err
+        for err in errors
     ), errors
     assert any("THIRD_PARTY_NOTICE.txt" in err and "Open RAIL-M" in err for err in errors), errors
     assert any("androidApp" in err and "Open RAIL-M" in err for err in errors), errors
@@ -1638,9 +1664,9 @@ def test_onnx_speech_compliance_rejects_missing_pipes_silent_catch_and_mobile_vi
         onboarding_kt.read_text(encoding="utf-8").replace("Nhận diện giọng nói (ASR)", "Âm thanh"),
         encoding="utf-8",
     )
-    tabs_swift = root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
-    tabs_swift.write_text(
-        tabs_swift.read_text(encoding="utf-8").replace('"Nghe thử"', '"Phát"'),
+    settings_swift = root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    settings_swift.write_text(
+        settings_swift.read_text(encoding="utf-8").replace('"Nghe thử"', '"Phát"'),
         encoding="utf-8",
     )
     onboarding_swift = root / "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift"
@@ -1676,7 +1702,9 @@ def test_onnx_speech_compliance_rejects_missing_pipes_silent_catch_and_mobile_vi
         errors
     )
     assert any("PacksAndSettingsScreen.kt" in err and "Nghe thử" in err for err in errors), errors
-    assert any("WordwayTabsView.swift" in err and "Nghe thử" in err for err in errors), errors
+    assert any("WordwaySettingsTabView.swift" in err and "Nghe thử" in err for err in errors), (
+        errors
+    )
     assert any(
         "OnboardingFlowScreen.kt" in err and "Nhận diện giọng nói (ASR)" in err for err in errors
     ), errors
@@ -1709,6 +1737,7 @@ def _clone_direct_hf_duolingo_ux_tree(tmp_path: Path) -> Path:
         "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift",
         "mobile/iosApp/WordwayApp/WordwayAskTabView.swift",
         "mobile/iosApp/WordwayApp/WordwayTabsView.swift",
+        "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift",
     ]
     for rel in rel_paths:
         src = REPO_ROOT / rel
@@ -1746,6 +1775,7 @@ def test_direct_hf_audio_and_duolingo_ux_passes_repo_and_fails_closed_on_missing
         "WordwayAskTabView.swift",
         "ProgressAndPlayScreen.kt",
         "WordwayTabsView.swift",
+        "WordwayPlayTabView.swift",
     ):
         assert any(expected_file in err for err in missing_errors), (expected_file, missing_errors)
 
@@ -1981,8 +2011,12 @@ def test_duolingo_ux_and_navigation_rejects_missing_google_logo_bottom_bar_and_c
     tabs_swift = root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
     tabs_swift.write_text(
         tabs_swift.read_text(encoding="utf-8")
-        + '\nprivate let leakedScenario = "Hội thoại tình huống"\n'
-        + "private var showScenarioSheet = false\n",
+        + '\nprivate let leakedScenario = "Hội thoại tình huống"\n',
+        encoding="utf-8",
+    )
+    play_swift = root / "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift"
+    play_swift.write_text(
+        play_swift.read_text(encoding="utf-8") + "\nprivate var showScenarioSheet = false\n",
         encoding="utf-8",
     )
 
@@ -2033,9 +2067,9 @@ def test_duolingo_ux_and_navigation_rejects_missing_google_logo_bottom_bar_and_c
     assert any(
         "WordwayTabsView.swift" in err and "Hội thoại tình huống" in err for err in errors
     ), errors
-    assert any("WordwayTabsView.swift" in err and "showScenarioSheet" in err for err in errors), (
-        errors
-    )
+    assert any(
+        "WordwayPlayTabView.swift" in err and "showScenarioSheet" in err for err in errors
+    ), errors
 
 
 def test_moments_auth_rejects_reintroduced_age_gate_and_missing_unified_ui(tmp_path: Path) -> None:
@@ -2113,6 +2147,8 @@ def _clone_unified_ux_tree(tmp_path: Path) -> Path:
         "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/WordwayLivingKit.kt",
         "mobile/iosApp/WordwayApp/WordwayTheme.swift",
         "mobile/iosApp/WordwayApp/WordwayTabsView.swift",
+        "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift",
+        "mobile/iosApp/WordwayApp/WordwayCollectionTabView.swift",
         "mobile/iosApp/WordwayApp/WordwayPhotoCropSheet.swift",
         "mobile/iosApp/WordwayApp/IosGuidedUxState.swift",
     ]
@@ -2141,6 +2177,8 @@ def test_unified_ux_parity_passes_repo_and_fails_closed_on_missing_tree(tmp_path
         "WordwayLivingKit.kt",
         "WordwayTheme.swift",
         "WordwayTabsView.swift",
+        "WordwaySettingsTabView.swift",
+        "WordwayCollectionTabView.swift",
         "WordwayPhotoCropSheet.swift",
         "IosGuidedUxState.swift",
     ):
@@ -2224,11 +2262,20 @@ def test_unified_ux_parity_rejects_migration_and_nav_detail_regressions(tmp_path
     tabs_swift.write_text(
         tabs_swift.read_text(encoding="utf-8")
         .replace('"Học tập"', '"Ôn tập"')
-        .replace('"Cài đặt"', '"Khác"')
-        .replace('"Gửi bạn"', '"Chia sẻ"')
-        .replace('"Đổi ảnh"', '"Ảnh cũ"')
         .replace("WordwayPhotoZoomLightbox", "RemovedLightbox")
         .replace("IosPreOnboardingAuthFlow", "RemovedFlow"),
+        encoding="utf-8",
+    )
+    settings_swift = root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    settings_swift.write_text(
+        settings_swift.read_text(encoding="utf-8").replace('"Cài đặt"', '"Khác"'),
+        encoding="utf-8",
+    )
+    collection_swift = root / "mobile/iosApp/WordwayApp/WordwayCollectionTabView.swift"
+    collection_swift.write_text(
+        collection_swift.read_text(encoding="utf-8")
+        .replace('"Gửi bạn"', '"Chia sẻ"')
+        .replace('"Đổi ảnh"', '"Ảnh cũ"'),
         encoding="utf-8",
     )
 
@@ -2289,11 +2336,9 @@ def test_unified_ux_parity_rejects_migration_and_nav_detail_regressions(tmp_path
     assert any(
         "WordwayTheme.swift" in err and "WordwayHeroCameraButtonStyle" in err for err in errors
     ), errors
-    assert any("WordwayTabsView.swift" in err and "Gửi bạn" in err for err in errors), errors
-    assert any("WordwayTabsView.swift" in err and "Đổi ảnh" in err for err in errors), errors
-    assert any(
-        "WordwayTabsView.swift" in err and "IosPreOnboardingAuthFlow" in err for err in errors
-    ), errors
+    assert any('missing UI parity token: "Gửi bạn"' in err for err in errors), errors
+    assert any('missing UI parity token: "Đổi ảnh"' in err for err in errors), errors
+    assert any("missing UI parity token: IosPreOnboardingAuthFlow" in err for err in errors), errors
     assert any(
         "WordwayPhotoCropSheet.swift" in err and "Tách nhãn dán vật thể" in err for err in errors
     ), errors
@@ -2339,7 +2384,7 @@ def _clone_adr0014_tree(tmp_path: Path) -> Path:
         "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt",
         "mobile/iosApp/WordwayApp/IosGuidedUxState.swift",
         "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift",
-        "mobile/iosApp/WordwayApp/WordwayTabsView.swift",
+        "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift",
     ]
     for rel in rel_paths:
         src = REPO_ROOT / rel
@@ -2367,7 +2412,7 @@ def test_adr0014_parity_passes_repo_and_fails_closed_on_missing_tree(tmp_path: P
         "PacksAndSettingsScreen.kt",
         "IosGuidedUxState.swift",
         "WordwayOnboardingView.swift",
-        "WordwayTabsView.swift",
+        "WordwaySettingsTabView.swift",
     ):
         assert any(expected_file in err for err in missing_errors), (expected_file, missing_errors)
 
@@ -2564,9 +2609,9 @@ def test_adr0014_rejects_zh_exposure_in_android_and_ios_language_pickers(tmp_pat
         encoding="utf-8",
     )
 
-    tabs_swift = root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
-    tabs_swift.write_text(
-        tabs_swift.read_text(encoding="utf-8").replace(
+    settings_swift = root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    settings_swift.write_text(
+        settings_swift.read_text(encoding="utf-8").replace(
             "WordwayDisplayLabels.shared.supportedV1TargetLanguages",
             "[.en, .ja, .ko, .zh, .fr]",
         ),
@@ -2592,9 +2637,10 @@ def test_adr0014_rejects_zh_exposure_in_android_and_ios_language_pickers(tmp_pat
     ), errors
     assert any("WordwayOnboardingView.swift" in err and "allCases" in err for err in errors), errors
     assert any(
-        "WordwayTabsView.swift" in err and "supportedV1TargetLanguages" in err for err in errors
+        "WordwaySettingsTabView.swift" in err and "supportedV1TargetLanguages" in err
+        for err in errors
     ), errors
-    assert any("WordwayTabsView.swift" in err and ".zh" in err for err in errors), errors
+    assert any("WordwaySettingsTabView.swift" in err and ".zh" in err for err in errors), errors
 
 
 def _clone_adr0015_tree(tmp_path: Path) -> Path:
@@ -2615,7 +2661,7 @@ def _clone_adr0015_tree(tmp_path: Path) -> Path:
         "docs/release/third-party-licenses.md",
         "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/ask/AskSession.kt",
         "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt",
-        "mobile/iosApp/WordwayApp/WordwayTabsView.swift",
+        "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift",
         "mobile/shared/src/commonMain/sqldelight/com/wordway/shared/db/7.sqm",
     ]
     for rel in rel_paths:
@@ -2645,7 +2691,7 @@ def test_adr0015_missing_fails(tmp_path: Path) -> None:
         "mobile/iosApp/WordwayApp",
         "AskSession.kt",
         "PacksAndSettingsScreen.kt",
-        "WordwayTabsView.swift",
+        "WordwaySettingsTabView.swift",
         "7.sqm",
     ):
         assert any(expected in err for err in missing_errors), (expected, missing_errors)
@@ -2826,9 +2872,9 @@ def test_adr0015_tts_and_copy(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    tabs_swift = root / "mobile/iosApp/WordwayApp/WordwayTabsView.swift"
-    tabs_swift.write_text(
-        tabs_swift.read_text(encoding="utf-8").replace("setTtsAutoPlay(", "setTtsPreferences(")
+    settings_swift = root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
+    settings_swift.write_text(
+        settings_swift.read_text(encoding="utf-8").replace("setTtsAutoPlay(", "setTtsPreferences(")
         + '\nprivate let legacySpeed = "Tốc độ đọc TTS"\n'
         + "private struct WordwayTurtleSlowButton {}\n"
         + "private struct WordwayTurtleGlyph {}\n"
@@ -2854,7 +2900,7 @@ def test_adr0015_tts_and_copy(tmp_path: Path) -> None:
             token,
             errors,
         )
-        assert any("WordwayTabsView.swift" in err and token in err for err in errors), (
+        assert any("WordwaySettingsTabView.swift" in err and token in err for err in errors), (
             token,
             errors,
         )
@@ -2862,11 +2908,13 @@ def test_adr0015_tts_and_copy(tmp_path: Path) -> None:
         "PacksAndSettingsScreen.kt" in err and "ONNX Supertonic 3" in err for err in errors
     ), errors
     assert any("AskSession.kt" in err and "sticker MagicTouch" in err for err in errors), errors
-    assert any("WordwayTabsView.swift" in err and "Tiến độ ôn tập FSRS" in err for err in errors), (
-        errors
-    )
+    assert any(
+        "WordwaySettingsTabView.swift" in err and "Tiến độ ôn tập FSRS" in err for err in errors
+    ), errors
     assert any("PacksAndSettingsScreen.kt" in err and "setTtsAutoPlay" in err for err in errors), (
         errors
     )
-    assert any("WordwayTabsView.swift" in err and "setTtsAutoPlay" in err for err in errors), errors
+    assert any(
+        "WordwaySettingsTabView.swift" in err and "setTtsAutoPlay" in err for err in errors
+    ), errors
     assert any("7.sqm" in err and "tts_speech_rate" in err for err in errors), errors

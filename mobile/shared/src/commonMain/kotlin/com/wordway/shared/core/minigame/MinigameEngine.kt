@@ -627,12 +627,12 @@ internal class MinigameEngine(
 
         val chosen = candidates.take(maxQuestions.coerceIn(1, 6))
         val starterDistractors =
-            StarterCardCatalog.cardsFor(targetLanguage).mapIndexed { sIdx, starter ->
+            StarterCardCatalog.seedsFor(targetLanguage).mapIndexed { sIdx, seed ->
                 MinigameChoice(
                     cardId = "starter-${targetLanguage.isoCode}-$sIdx",
-                    term = starter.term,
-                    sense = starter.sense,
-                    photoUri = null,
+                    term = seed.candidate.term,
+                    sense = seed.candidate.sense,
+                    photoUri = seed.stickerUri,
                 )
             }
         val questions =
@@ -682,7 +682,7 @@ internal class MinigameEngine(
         roundSeed: Int = 0,
     ): MinigameRound {
         val today = LocalDateCodec.localDateString(clock)
-        val starterCards = StarterCardCatalog.cardsFor(targetLanguage)
+        val starterSeeds = StarterCardCatalog.seedsFor(targetLanguage)
         val prioritizedReal =
             eligibleCards.sortedWith(
                 compareBy<Card> { it.mastery == Mastery.MASTERED }
@@ -700,12 +700,12 @@ internal class MinigameEngine(
                 )
             }
         val starterChoices =
-            starterCards.mapIndexed { idx, c ->
+            starterSeeds.mapIndexed { idx, seed ->
                 MinigameChoice(
                     cardId = "starter-${targetLanguage.isoCode}-$idx",
-                    term = c.term,
-                    sense = c.sense,
-                    photoUri = null,
+                    term = seed.candidate.term,
+                    sense = seed.candidate.sense,
+                    photoUri = seed.stickerUri,
                 )
             }
         val combinedPool =
@@ -740,11 +740,19 @@ internal class MinigameEngine(
         if (prioritizedReal.size < 4) {
             val realTermsLower = prioritizedReal.map { it.term.trim().lowercase() }.toSet()
             val unusedStarter =
-                starterCards.mapIndexedNotNull { starterIdx, c ->
-                    if (c.term.trim().lowercase() in realTermsLower) null else starterIdx to c
+                starterSeeds.mapIndexedNotNull { starterIdx, seed ->
+                    if (seed.candidate.term
+                            .trim()
+                            .lowercase() in realTermsLower
+                    ) {
+                        null
+                    } else {
+                        starterIdx to seed
+                    }
                 }
-            for ((starterIdx, c) in rotateList(unusedStarter, roundSeed)) {
+            for ((starterIdx, seed) in rotateList(unusedStarter, roundSeed)) {
                 if (questions.size >= targetCount) break
+                val c = seed.candidate
                 val selfId = "starter-${targetLanguage.isoCode}-$starterIdx"
                 val distractors =
                     combinedPool.filter { it.cardId != selfId && !it.term.equals(c.term, ignoreCase = true) }
@@ -754,7 +762,7 @@ internal class MinigameEngine(
                         targetId = selfId,
                         targetTerm = c.term,
                         targetSense = c.sense,
-                        photoUri = null,
+                        photoUri = seed.stickerUri,
                         exampleTarget = c.example.target,
                         distractorPool = rotateList(distractors, idx + roundSeed),
                         seedIndex = idx + roundSeed,
@@ -795,22 +803,23 @@ internal class MinigameEngine(
         maxQuestions: Int = 4,
         roundSeed: Int = 0,
     ): MinigameRound {
-        val starterCards = StarterCardCatalog.cardsFor(targetLanguage)
+        val starterSeeds = StarterCardCatalog.seedsFor(targetLanguage)
         val demoChoices =
-            starterCards.mapIndexed { idx, c ->
+            starterSeeds.mapIndexed { idx, seed ->
                 MinigameChoice(
                     cardId = "starter-${targetLanguage.isoCode}-$idx",
-                    term = c.term,
-                    sense = c.sense,
-                    photoUri = null,
+                    term = seed.candidate.term,
+                    sense = seed.candidate.sense,
+                    photoUri = seed.stickerUri,
                 )
             }
         val selectedStarterIndices =
-            rotateList(starterCards.indices.toList(), roundSeed)
+            rotateList(starterSeeds.indices.toList(), roundSeed)
                 .take(maxQuestions.coerceIn(1, demoChoices.size))
         val questions =
             selectedStarterIndices.mapIndexed { stepIdx, origIdx ->
-                val c = starterCards[origIdx]
+                val seed = starterSeeds[origIdx]
+                val c = seed.candidate
                 val selfId = "starter-${targetLanguage.isoCode}-$origIdx"
                 val distractors =
                     demoChoices
@@ -821,7 +830,7 @@ internal class MinigameEngine(
                     targetId = selfId,
                     targetTerm = c.term,
                     targetSense = c.sense,
-                    photoUri = null,
+                    photoUri = seed.stickerUri,
                     exampleTarget = c.example.target,
                     distractorPool = distractors,
                     seedIndex = stepIdx + roundSeed,

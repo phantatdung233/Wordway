@@ -422,9 +422,17 @@ class WordwaySpec116CoreTest {
         val englishDemoTerms = OfflineDemoBundle.demoCards.map { it.term.trim().lowercase() }.toSet()
 
         for (lang in WordwayDisplayLabels.supportedV1TargetLanguages) {
+            val seeds = StarterCardCatalog.seedsFor(lang)
             val starters = StarterCardCatalog.cardsFor(lang)
             assertEquals(4, starters.size, "Expected 4 starter cards for $lang")
             assertEquals(4, starters.map { it.canonicalTerm }.toSet().size)
+            seeds.forEach { seed ->
+                assertTrue(
+                    seed.stickerUri.startsWith("asset://stickers/sticker-obj-") &&
+                        seed.stickerUri.endsWith(".png"),
+                    "Starter card '${seed.candidate.term}' must ship with a concrete sticker asset URI",
+                )
+            }
             starters.forEach { card ->
                 assertEquals(lang, card.targetLanguage)
                 assertTrue(card.term.isNotBlank())

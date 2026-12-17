@@ -102,6 +102,7 @@ internal object TempMediaCachePruner {
         val trimmed = uriString?.trim().orEmpty()
         if (trimmed.isEmpty() || trimmed.startsWith("demo://", ignoreCase = true)) return null
         if (trimmed.startsWith("content:", ignoreCase = true) ||
+            trimmed.startsWith("asset://", ignoreCase = true) ||
             trimmed.startsWith("http:", ignoreCase = true) ||
             trimmed.startsWith("https:", ignoreCase = true)
         ) {
@@ -125,6 +126,14 @@ internal object TempMediaCachePruner {
  * normalization supporting `content://`, `file://`, and direct filesystem paths.
  */
 internal object AndroidBitmapLoader {
+    internal fun extractAssetPath(sourceUriString: String?): String? {
+        val trimmed = sourceUriString?.trim().orEmpty()
+        if (!trimmed.startsWith("asset://", ignoreCase = true)) return null
+        val path = trimmed.substring("asset://".length).trimStart('/')
+        if (path.isEmpty() || path.contains("..") || path.contains('\\')) return null
+        return path
+    }
+
     fun decodeDownsampledUpright(
         context: Context,
         sourceUriString: String?,
@@ -137,22 +146,27 @@ internal object AndroidBitmapLoader {
         val trimmed = sourceUriString?.trim().orEmpty()
         if (trimmed.isEmpty() || trimmed.startsWith("demo://", ignoreCase = true)) return null
 
-        val isContentUri = trimmed.startsWith("content:", ignoreCase = true)
+        val assetPath = extractAssetPath(trimmed)
+        val isContentUri = assetPath == null && trimmed.startsWith("content:", ignoreCase = true)
         val contentUri = if (isContentUri) runCatching { Uri.parse(trimmed) }.getOrNull() else null
-        val localFile = if (!isContentUri) TempMediaCachePruner.resolveLocalFile(trimmed) else null
+        val localFile = if (assetPath == null && !isContentUri) TempMediaCachePruner.resolveLocalFile(trimmed) else null
 
-        if (!isContentUri && (localFile == null || !localFile.isFile || !localFile.canRead())) {
+        if (assetPath == null && !isContentUri && (localFile == null || !localFile.isFile || !localFile.canRead())) {
             return null
         }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching {
-            if (isContentUri && contentUri != null) {
-                context.contentResolver.openInputStream(contentUri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, bounds)
-                }
-            } else if (localFile != null) {
-                BitmapFactory.decodeFile(localFile.absolutePath, bounds)
+            when {
+                assetPath != null ->
+                    context.assets.open(assetPath).use { stream ->
+                        BitmapFactory.decodeStream(stream, null, bounds)
+                    }
+                isContentUri && contentUri != null ->
+                    context.contentResolver.openInputStream(contentUri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, bounds)
+                    }
+                localFile != null -> BitmapFactory.decodeFile(localFile.absolutePath, bounds)
             }
         }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -167,16 +181,21 @@ internal object AndroidBitmapLoader {
 
         val decoded =
             runCatching {
-                if (isContentUri && contentUri != null) {
-                    context.contentResolver.openInputStream(contentUri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream, null, decodeOpts)
-                    }
-                } else if (localFile != null) {
-                    BitmapFactory.decodeFile(localFile.absolutePath, decodeOpts)
-                } else {
-                    null
+                when {
+                    assetPath != null ->
+                        context.assets.open(assetPath).use { stream ->
+                            BitmapFactory.decodeStream(stream, null, decodeOpts)
+                        }
+                    isContentUri && contentUri != null ->
+                        context.contentResolver.openInputStream(contentUri)?.use { stream ->
+                            BitmapFactory.decodeStream(stream, null, decodeOpts)
+                        }
+                    localFile != null -> BitmapFactory.decodeFile(localFile.absolutePath, decodeOpts)
+                    else -> null
                 }
             }.getOrNull() ?: return null
+
+        if (assetPath != null) return decoded
 
         val orientation =
             readExifOrientation(

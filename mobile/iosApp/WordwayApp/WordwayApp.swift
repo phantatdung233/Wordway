@@ -13,8 +13,10 @@ struct WordwayApp: App {
                     switch nextPhase {
                     case .active:
                         store.setAppForeground(true)
-                    case .inactive, .background:
+                    case .inactive:
                         store.setAppForeground(false)
+                    case .background:
+                        store.setAppForeground(false, isBackground: true)
                     @unknown default:
                         store.setAppForeground(false)
                     }

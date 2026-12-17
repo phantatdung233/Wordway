@@ -72,7 +72,6 @@ final class IosCameraController: NSObject {
     #endif
     @ObservationIgnored private var isConfigured: Bool = false
     @ObservationIgnored private var pendingContinuation: CheckedContinuation<String?, Never>?
-    @ObservationIgnored private var pendingBatterySaver: Bool = false
     @ObservationIgnored private var captureTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var notificationTokens: [NSObjectProtocol] = []
 
@@ -200,7 +199,7 @@ final class IosCameraController: NSObject {
     }
     #endif
 
-    func capturePhoto(batterySaver: Bool = false) async -> String? {
+    func capturePhoto() async -> String? {
         #if targetEnvironment(simulator) || !canImport(UIKit)
         return nil
         #else
@@ -208,7 +207,6 @@ final class IosCameraController: NSObject {
             return nil
         }
         isCapturing = true
-        pendingBatterySaver = batterySaver
         return await withCheckedContinuation { continuation in
             self.pendingContinuation = continuation
             self.captureTimeoutTask?.cancel()
@@ -233,6 +231,10 @@ final class IosCameraController: NSObject {
                 }
                 guard let self else { return }
                 let settings = AVCapturePhotoSettings()
+                if #available(iOS 16.0, *) {
+                    settings.maxPhotoDimensions = output.maxPhotoDimensions
+                }
+                settings.photoQualityPrioritization = .speed
                 output.capturePhoto(with: settings, delegate: self)
             }
         }
@@ -316,6 +318,16 @@ final class IosCameraController: NSObject {
                         return
                     }
                     captureSession.addOutput(output)
+                    if #available(iOS 16.0, *) {
+                        let supported = device.activeFormat.supportedMaxPhotoDimensions
+                        let bestDim = supported
+                            .filter { $0.width >= 1280 && $0.height >= 960 }
+                            .min { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }
+                            ?? supported.max { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }
+                        if let bestDim {
+                            output.maxPhotoDimensions = bestDim
+                        }
+                    }
 
                     previewVideoOutput.alwaysDiscardsLateVideoFrames = true
                     previewVideoOutput.videoSettings = [
@@ -384,17 +396,13 @@ extension IosCameraController: AVCapturePhotoCaptureDelegate {
         let rawData = (error == nil) ? photo.fileDataRepresentation() : nil
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let batterySaver = self.pendingBatterySaver
             guard let data = rawData else {
                 self.resumePendingCapture(nil)
                 return
             }
             let capturedUri: String? = await Task.detached(priority: .userInitiated) {
                 guard let image = UIImage(data: data),
-                      let savedUrl = IosPhotoCompressor.compressAndStripExif(
-                          image: image,
-                          batterySaver: batterySaver
-                      ) else {
+                      let savedUrl = IosPhotoCompressor.compressAndStripExif(image: image) else {
                     return nil
                 }
                 return savedUrl.absoluteString

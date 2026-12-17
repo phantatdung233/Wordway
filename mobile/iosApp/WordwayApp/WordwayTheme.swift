@@ -288,14 +288,15 @@ struct WordwayIconButton: View {
     var lipColor: Color = WordwayColors.lipNeutral
     var tint: Color = WordwayColors.inkPrimary
     var isActive: Bool = false
+    var enabled: Bool = true
     var accessibilityLabelText: String? = nil
     let action: () -> Void
 
     var body: some View {
         let hitSize = max(44, size)
-        let resolvedFace = isActive ? WordwayColors.surfaceWarmActive : faceColor
-        let resolvedBorder = isActive ? WordwayColors.actionOrangePrimary : borderColor
-        let resolvedTint = isActive ? WordwayColors.actionOrangePrimary : tint
+        let resolvedFace = !enabled ? WordwayColors.surfaceMuted : (isActive ? WordwayColors.surfaceWarmActive : faceColor)
+        let resolvedBorder = !enabled ? WordwayColors.borderCrisp : (isActive ? WordwayColors.actionOrangePrimary : borderColor)
+        let resolvedTint = !enabled ? WordwayColors.inkTertiary : (isActive ? WordwayColors.actionOrangePrimary : tint)
         Button {
             WordwayHaptics.impact(.light)
             action()
@@ -326,6 +327,8 @@ struct WordwayIconButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1.0 : 0.6)
         .accessibilityLabel(accessibilityLabelText ?? glyph.defaultAccessibilityLabelVi)
     }
 }
@@ -388,10 +391,13 @@ struct WordwayGhostButton: View {
     let text: String
     var icon: WordwayIconGlyph? = nil
     var isDanger: Bool = false
+    var enabled: Bool = true
     let action: () -> Void
 
     var body: some View {
-        let fg = isDanger ? WordwayColors.dangerInk : WordwayColors.actionOrangePrimary
+        let fg = !enabled
+            ? WordwayColors.inkTertiary.opacity(0.6)
+            : (isDanger ? WordwayColors.dangerInk : WordwayColors.actionOrangePrimary)
         Button(action: action) {
             HStack(spacing: 6) {
                 if let icon {
@@ -405,6 +411,7 @@ struct WordwayGhostButton: View {
             .frame(minHeight: 44)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 }
 
@@ -710,9 +717,28 @@ struct WordwayBottomSheetOverlay<BodyContent: View, FooterContent: View>: View {
     @ViewBuilder let footerContent: () -> FooterContent
 
     @State private var dragOffset: CGFloat = 0
+    @State private var openProgress: CGFloat = 0
+    @State private var scrimOpacity: Double = 0
+    @State private var isClosing: Bool = false
+
+    private func dismissSmoothly(remainingFraction: Double = 1.0) {
+        guard !isClosing else { return }
+        isClosing = true
+        let clampedFraction = max(0.2, min(1.0, remainingFraction))
+        let exitDuration = max(0.09, min(0.21, 0.21 * clampedFraction))
+        withAnimation(.timingCurve(0.4, 0.0, 1.0, 1.0, duration: exitDuration)) {
+            openProgress = 0
+            scrimOpacity = 0
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(exitDuration * 1000) + 16))
+            onDismiss()
+        }
+    }
 
     var body: some View {
         GeometryReader { proxy in
+            let sheetTravel = max(360, proxy.size.height * 0.72)
             let maxBodyHeight = max(280, proxy.size.height * 0.62)
             let sheetScrollBody = VStack(alignment: .leading, spacing: 14) {
                 bodyContent()
@@ -721,9 +747,9 @@ struct WordwayBottomSheetOverlay<BodyContent: View, FooterContent: View>: View {
             .padding(.vertical, 18)
 
             ZStack(alignment: .bottom) {
-                Color(hex: 0x1F1610).opacity(0.48)
+                Color(hex: 0x1F1610).opacity(0.48 * scrimOpacity)
                     .ignoresSafeArea()
-                    .onTapGesture(perform: onDismiss)
+                    .onTapGesture { dismissSmoothly() }
 
                 VStack(spacing: 0) {
                     VStack(spacing: 12) {
@@ -760,7 +786,7 @@ struct WordwayBottomSheetOverlay<BodyContent: View, FooterContent: View>: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            WordwaySheetCloseButton(action: onDismiss)
+                            WordwaySheetCloseButton { dismissSmoothly() }
                         }
                     }
                     .padding(.horizontal, 18)
@@ -770,13 +796,16 @@ struct WordwayBottomSheetOverlay<BodyContent: View, FooterContent: View>: View {
                     .gesture(
                         DragGesture()
                             .onChanged { value in
+                                guard !isClosing else { return }
                                 dragOffset = max(0, value.translation.height)
                             }
                             .onEnded { value in
+                                guard !isClosing else { return }
                                 if value.translation.height > 110 || value.predictedEndTranslation.height > 200 {
-                                    onDismiss()
+                                    let visible = 1.0 - Double(min(1.0, dragOffset / sheetTravel))
+                                    dismissSmoothly(remainingFraction: visible)
                                 } else {
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
                                         dragOffset = 0
                                     }
                                 }
@@ -822,11 +851,22 @@ struct WordwayBottomSheetOverlay<BodyContent: View, FooterContent: View>: View {
                         .ignoresSafeArea(edges: .bottom)
                         .padding(.top, 32)
                 )
-                .offset(y: dragOffset)
+                .offset(y: (1.0 - openProgress) * sheetTravel + dragOffset)
+                .opacity(Double(min(1.0, max(0.0, openProgress * 2.2))))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .onAppear {
+                openProgress = 0
+                scrimOpacity = 0
+                isClosing = false
+                withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
+                    openProgress = 1.0
+                }
+                withAnimation(.easeOut(duration: 0.20)) {
+                    scrimOpacity = 1.0
+                }
+            }
         }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 
@@ -848,11 +888,28 @@ struct WordwayDialogOverlay: View {
     let onConfirm: () -> Void
     let onDismiss: () -> Void
 
+    @State private var dialogScale: CGFloat = 0.92
+    @State private var dialogOpacity: Double = 0
+    @State private var isClosing: Bool = false
+
+    private func closeDialogThen(_ action: @escaping () -> Void) {
+        guard !isClosing else { return }
+        isClosing = true
+        withAnimation(.easeIn(duration: 0.13)) {
+            dialogScale = 0.94
+            dialogOpacity = 0
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(135))
+            action()
+        }
+    }
+
     var body: some View {
         ZStack {
-            WordwayColors.cameraDark.opacity(0.52)
+            WordwayColors.cameraDark.opacity(0.52 * dialogOpacity)
                 .ignoresSafeArea()
-                .onTapGesture(perform: onDismiss)
+                .onTapGesture { closeDialogThen(onDismiss) }
 
             let cardShape = RoundedRectangle(cornerRadius: 28, style: .continuous)
             VStack(spacing: 0) {
@@ -880,7 +937,7 @@ struct WordwayDialogOverlay: View {
                     .padding(.top, 8)
                     .padding(.horizontal, 20)
 
-                    WordwaySheetCloseButton(action: onDismiss)
+                    WordwaySheetCloseButton { closeDialogThen(onDismiss) }
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 18)
@@ -913,11 +970,17 @@ struct WordwayDialogOverlay: View {
 
                     if let secondaryText = secondaryActionText, let onSecondary = onSecondaryAction {
                         VStack(spacing: 8) {
-                            WordwayPrimaryButton(text: confirmText, tone: confirmTone, compact: true, action: onConfirm)
-                            WordwaySecondaryButton(text: secondaryText, compact: true, action: onSecondary)
+                            WordwayPrimaryButton(text: confirmText, tone: confirmTone, compact: true) {
+                                closeDialogThen(onConfirm)
+                            }
+                            WordwaySecondaryButton(text: secondaryText, compact: true) {
+                                closeDialogThen(onSecondary)
+                            }
                             if let dismissText, !dismissText.isEmpty {
-                                WordwayGhostButton(text: dismissText, action: onDismiss)
-                                    .frame(maxWidth: .infinity)
+                                WordwayGhostButton(text: dismissText) {
+                                    closeDialogThen(onDismiss)
+                                }
+                                .frame(maxWidth: .infinity)
                             }
                         }
                         .padding(.top, 2)
@@ -925,20 +988,30 @@ struct WordwayDialogOverlay: View {
                         let useHorizontal = confirmText.count <= 18 && dismissText.count <= 18
                         if useHorizontal {
                             HStack(spacing: 10) {
-                                WordwaySecondaryButton(text: dismissText, compact: true, action: onDismiss)
-                                WordwayPrimaryButton(text: confirmText, tone: confirmTone, compact: true, action: onConfirm)
+                                WordwaySecondaryButton(text: dismissText, compact: true) {
+                                    closeDialogThen(onDismiss)
+                                }
+                                WordwayPrimaryButton(text: confirmText, tone: confirmTone, compact: true) {
+                                    closeDialogThen(onConfirm)
+                                }
                             }
                             .padding(.top, 2)
                         } else {
                             VStack(spacing: 8) {
-                                WordwayPrimaryButton(text: confirmText, tone: confirmTone, compact: true, action: onConfirm)
-                                WordwaySecondaryButton(text: dismissText, compact: true, action: onDismiss)
+                                WordwayPrimaryButton(text: confirmText, tone: confirmTone, compact: true) {
+                                    closeDialogThen(onConfirm)
+                                }
+                                WordwaySecondaryButton(text: dismissText, compact: true) {
+                                    closeDialogThen(onDismiss)
+                                }
                             }
                             .padding(.top, 2)
                         }
                     } else {
-                        WordwayPrimaryButton(text: confirmText, tone: confirmTone, compact: true, action: onConfirm)
-                            .padding(.top, 2)
+                        WordwayPrimaryButton(text: confirmText, tone: confirmTone, compact: true) {
+                            closeDialogThen(onConfirm)
+                        }
+                        .padding(.top, 2)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -950,8 +1023,20 @@ struct WordwayDialogOverlay: View {
             .background(cardShape.fill(WordwayColors.lipNeutral).offset(y: 5))
             .padding(.bottom, 5)
             .padding(.horizontal, 22)
+            .scaleEffect(dialogScale)
+            .opacity(dialogOpacity)
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+        .onAppear {
+            dialogScale = 0.92
+            dialogOpacity = 0
+            isClosing = false
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.68)) {
+                dialogScale = 1.0
+            }
+            withAnimation(.easeOut(duration: 0.17)) {
+                dialogOpacity = 1.0
+            }
+        }
     }
 }
 
@@ -1179,6 +1264,88 @@ struct WordwayNoticeBanner: View {
     }
 }
 
+struct WordwayToastPayload: Equatable {
+    let text: String
+    let isError: Bool
+    let actionLabel: String?
+}
+
+/// Top-aligned floating dark capsule toast matching Android `WordwayToastHost`.
+struct WordwayToastOverlay: View {
+    let payload: WordwayToastPayload?
+    var onAction: (() -> Void)? = nil
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack {
+            if let payload {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(
+                            payload.isError
+                                ? WordwayColors.dangerPrimary
+                                : WordwayColors.actionGreenPrimary
+                        )
+                        .frame(width: 22, height: 22)
+                        .overlay(
+                            WordwayIcon(
+                                glyph: payload.isError ? .close : .check,
+                                tint: WordwayColors.inkOnDark,
+                                size: 12,
+                                strokeWidth: 2.4
+                            )
+                        )
+
+                    Text(payload.text)
+                        .font(WordwayFonts.bodySmall)
+                        .foregroundColor(WordwayColors.inkOnDark)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let actionLabel = payload.actionLabel, let onAction {
+                        Button {
+                            onDismiss()
+                            onAction()
+                        } label: {
+                            Text(actionLabel)
+                                .font(WordwayFonts.labelChip)
+                                .foregroundColor(WordwayColors.brandTangerine)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .frame(maxWidth: 520)
+                .background(Color(hex: 0x231A14).opacity(0.95))
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .onTapGesture(perform: onDismiss)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(.spring(response: 0.30, dampingFraction: 0.82), value: payload)
+        .task(id: payload) {
+            guard let payload else { return }
+            let delayMs = (payload.isError || payload.actionLabel != nil) ? 4200 : 2600
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            if !Task.isCancelled {
+                onDismiss()
+            }
+        }
+    }
+}
+
 struct WordwayMascotBadge: View {
     var size: CGFloat = 60
 
@@ -1210,6 +1377,51 @@ struct WordwayMascotBadge: View {
     }
 }
 
+/// Resolves bundled `asset://` URIs safely from the iOS app bundle (Rejects `..` and `\`).
+enum IosAssetBundleResolver {
+    static func extractAssetPath(uriString: String?) -> String? {
+        guard let raw = uriString?.trimmingCharacters(in: .whitespacesAndNewlines),
+              raw.lowercased().hasPrefix("asset://") else {
+            return nil
+        }
+        var rel = String(raw.dropFirst("asset://".count))
+        while rel.hasPrefix("/") {
+            rel.removeFirst()
+        }
+        guard !rel.isEmpty,
+              !rel.contains(".."),
+              !rel.contains("\\") else {
+            return nil
+        }
+        return rel
+    }
+
+    static func resolveBundledAssetPath(uriString: String?) -> String? {
+        guard let rel = extractAssetPath(uriString: uriString) else { return nil }
+        let ns = rel as NSString
+        let fileName = ns.lastPathComponent
+        let subdir = ns.deletingLastPathComponent
+        let stem = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension
+        guard !stem.isEmpty else { return nil }
+        let extArg = ext.isEmpty ? nil : ext
+        if !subdir.isEmpty,
+           let direct = Bundle.main.path(forResource: stem, ofType: extArg, inDirectory: subdir) {
+            return direct
+        }
+        if !subdir.isEmpty {
+            let capitalizedSubdir = subdir.prefix(1).uppercased() + subdir.dropFirst()
+            if let capDirect = Bundle.main.path(forResource: stem, ofType: extArg, inDirectory: capitalizedSubdir) {
+                return capDirect
+            }
+            if let resDirect = Bundle.main.path(forResource: stem, ofType: extArg, inDirectory: "Resources/\(capitalizedSubdir)") {
+                return resDirect
+            }
+        }
+        return Bundle.main.path(forResource: stem, ofType: extArg)
+    }
+}
+
 #if canImport(UIKit)
 /// Bounded memory cache + off-main-thread file decoder for local Card photos & ObjectStickers.
 final class IosAsyncImageCache {
@@ -1230,6 +1442,9 @@ final class IosAsyncImageCache {
             return nil
         }
         let lower = raw.lowercased()
+        if lower.hasPrefix("asset://") {
+            return IosAssetBundleResolver.resolveBundledAssetPath(uriString: raw)
+        }
         guard !lower.hasPrefix("demo://"),
               !lower.hasPrefix("http://"),
               !lower.hasPrefix("https://") else {
@@ -1454,7 +1669,7 @@ struct WordwayBottomTabBar: View {
 
     var body: some View {
         let barBackground = isDarkStage
-            ? Color(red: 0.08, green: 0.06, blue: 0.05).opacity(0.92)
+            ? Color(hex: 0x14100D, alpha: 0.90)
             : WordwayColors.surfaceElevated
         let topDividerColor = isDarkStage
             ? Color.white.opacity(0.14)
@@ -1493,13 +1708,14 @@ struct WordwayBottomTabBar: View {
     @ViewBuilder
     private func cameraHeroTabButton(isSelected: Bool) -> some View {
         let ringColor: Color = isDarkStage
-            ? Color.white.opacity(isSelected ? 0.94 : 0.72)
-            : WordwayColors.surfaceElevated
+            ? Color(hex: 0x14100D)
+            : Color.white
+        let innerBorderColor = Color.white.opacity(isSelected ? 0.42 : 0.24)
         let labelColor: Color = {
             if isDarkStage {
-                return isSelected ? WordwayColors.brandTangerine : Color.white.opacity(0.92)
+                return isSelected ? WordwayColors.brandTangerine : Color(hex: 0xFAF5EE, alpha: 0.80)
             }
-            return isSelected ? WordwayColors.actionOrangePrimary : WordwayColors.inkPrimary
+            return isSelected ? WordwayColors.actionOrangeInk : WordwayColors.inkPrimary
         }()
 
         Button {
@@ -1510,24 +1726,18 @@ struct WordwayBottomTabBar: View {
         } label: {
             VStack(spacing: 2.5) {
                 ZStack {
-                    // Subtle warm glow halo behind the elevated hero button
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(WordwayColors.brandTangerine.opacity(isSelected ? 0.36 : 0.22))
-                        .frame(width: 58, height: 58)
-                        .blur(radius: 7)
-
-                    // Tactile 3D bottom lip
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    // Tactile 3D circular bottom lip
+                    Circle()
                         .fill(WordwayColors.actionOrangeLip)
                         .frame(width: 54, height: 54)
-                        .offset(y: 3.5)
+                        .offset(y: 3)
 
-                    // Main 54×54pt burnt-orange gradient button face
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    // Main 54×54pt burnt-orange circular lens shutter button face
+                    Circle()
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    WordwayColors.brandTangerine,
+                                    Color(hex: 0xFF8F36),
                                     WordwayColors.actionOrangePrimary,
                                 ],
                                 startPoint: .topLeading,
@@ -1536,24 +1746,16 @@ struct WordwayBottomTabBar: View {
                         )
                         .frame(width: 54, height: 54)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            Circle()
                                 .stroke(ringColor, lineWidth: 2.5)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                .stroke(
-                                    isSelected ? WordwayColors.brandTangerineBorder : Color.clear,
-                                    lineWidth: 1
-                                )
-                                .padding(-1.5)
+                            Circle()
+                                .stroke(innerBorderColor, lineWidth: 1)
+                                .padding(3)
                         )
 
-                    WordwayIcon(
-                        glyph: .camera,
-                        tint: WordwayColors.inkOnDark,
-                        size: 28,
-                        strokeWidth: 2.4
-                    )
+                    WordwayAiCameraIcon(selected: isSelected, size: 28)
                 }
                 .frame(width: 54, height: 57)
                 .scaleEffect(isSelected ? 1.04 : 1.0)
@@ -1579,16 +1781,16 @@ struct WordwayBottomTabBar: View {
     private func standardTabButton(for tab: WordwayNavTab, isSelected: Bool) -> some View {
         let labelColor: Color = {
             if isDarkStage {
-                return isSelected ? WordwayColors.brandTangerine : Color.white.opacity(0.74)
+                return isSelected ? WordwayColors.brandTangerine : Color(hex: 0xFAF5EE, alpha: 0.80)
             }
             return isSelected ? WordwayColors.actionOrangeInk : WordwayColors.inkSecondary
         }()
         let activeTileFill: Color = isDarkStage
             ? WordwayColors.brandTangerine.opacity(0.18)
-            : WordwayColors.surfaceWarmActive
+            : WordwayColors.surfaceWarmActive.opacity(0.85)
         let activeTileBorder: Color = isDarkStage
-            ? WordwayColors.brandTangerine.opacity(0.88)
-            : WordwayColors.actionOrangePrimary
+            ? WordwayColors.brandTangerine.opacity(0.65)
+            : WordwayColors.actionOrangePrimary.opacity(0.55)
 
         Button {
             WordwayHaptics.selection()
@@ -1714,12 +1916,17 @@ struct WordwayWrapLayout: Layout {
 struct WordwayPhotoZoomLightbox: View {
     let photoUri: String
     let label: String
+    var subtitle: String? = nil
     let onDismiss: () -> Void
 
     #if canImport(UIKit)
     @State private var loadedLocalImage: UIImage? = nil
     @State private var loadedLocalUri: String? = nil
     #endif
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var lastZoomScale: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var lastPanOffset: CGSize = .zero
 
     private var remoteImageUrl: URL? {
         let trimmed = photoUri.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1737,7 +1944,18 @@ struct WordwayPhotoZoomLightbox: View {
         ZStack {
             Color.black.opacity(0.92)
                 .ignoresSafeArea()
-                .onTapGesture(perform: onDismiss)
+                .onTapGesture {
+                    if zoomScale <= 1.02 {
+                        onDismiss()
+                    } else {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            zoomScale = 1.0
+                            lastZoomScale = 1.0
+                            panOffset = .zero
+                            lastPanOffset = .zero
+                        }
+                    }
+                }
 
             VStack(spacing: 16) {
                 HStack {
@@ -1786,20 +2004,73 @@ struct WordwayPhotoZoomLightbox: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .onTapGesture(perform: onDismiss)
+                .scaleEffect(zoomScale)
+                .offset(panOffset)
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            zoomScale = max(1.0, min(4.0, lastZoomScale * value))
+                        }
+                        .onEnded { _ in
+                            lastZoomScale = zoomScale
+                            if zoomScale <= 1.02 {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                    zoomScale = 1.0
+                                    lastZoomScale = 1.0
+                                    panOffset = .zero
+                                    lastPanOffset = .zero
+                                }
+                            }
+                        }
+                        .simultaneously(
+                            with: DragGesture()
+                                .onChanged { value in
+                                    guard zoomScale > 1.02 else { return }
+                                    panOffset = CGSize(
+                                        width: lastPanOffset.width + value.translation.width,
+                                        height: lastPanOffset.height + value.translation.height
+                                    )
+                                }
+                                .onEnded { _ in
+                                    lastPanOffset = panOffset
+                                }
+                        )
+                )
+                .onTapGesture(count: 2) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                        if zoomScale > 1.2 {
+                            zoomScale = 1.0
+                            lastZoomScale = 1.0
+                            panOffset = .zero
+                            lastPanOffset = .zero
+                        } else {
+                            zoomScale = 2.2
+                            lastZoomScale = 2.2
+                        }
+                    }
+                }
 
                 Spacer()
 
-                if !label.isEmpty {
-                    Text(label)
-                        .font(WordwayFonts.titleMedium)
-                        .foregroundColor(WordwayColors.inkOnDark)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(WordwayColors.cameraGlass)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(WordwayColors.cameraGlassStroke, lineWidth: 1.2))
-                        .padding(.bottom, 28)
+                if !label.isEmpty || (subtitle?.isEmpty == false) {
+                    VStack(spacing: 3) {
+                        if !label.isEmpty {
+                            Text(label)
+                                .font(WordwayFonts.titleMedium)
+                                .foregroundColor(WordwayColors.inkOnDark)
+                        }
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(WordwayFonts.bodySmall)
+                                .foregroundColor(WordwayColors.inkOnDark.opacity(0.82))
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(WordwayColors.cameraGlass)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(WordwayColors.cameraGlassStroke, lineWidth: 1.2))
+                    .padding(.bottom, 28)
                 }
             }
         }
@@ -1825,13 +2096,15 @@ struct WordwayPhotoZoomLightbox: View {
 }
 
 /// Lightweight 3D Fibonacci dotted-sphere particle thinking orb + centered live `ThinkingStage`
-/// overlay (`ADR-0013`, `ADR-0014`). Projects ~144 warm-palette particles back-to-front via
-/// `IosFibonacciSphereProjector` using shader-free two-pass flat alpha glow discs + pinpoint cores
-/// (zero per-dot `Gradient` allocations at 60–120 Hz), honoring Reduce Motion and scene-phase pausing.
+/// overlay (`ADR-0013`, `ADR-0014`). Projects ~144 (or 96 in low-overhead animation) warm-palette
+/// particles back-to-front via `IosFibonacciSphereProjector` using shader-free two-pass flat alpha
+/// glow discs + pinpoint cores (zero per-dot `Gradient` allocations at 60–120 Hz), honoring Reduce
+/// Motion and scene-phase pausing.
 struct WordwayThinkingSphereOverlay: View {
     let stage: ThinkingStage
     let hasPhoto: Bool
     let detectedObject: DetectedObjectPreview?
+    var lowOverheadAnimation: Bool = false
     let onCancel: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1839,6 +2112,8 @@ struct WordwayThinkingSphereOverlay: View {
 
     private static let spherePoints: [IosSphereUnitPoint] =
         IosFibonacciSphereProjector.unitPoints(count: IosFibonacciSphereProjector.defaultPointCount)
+    private static let lowOverheadSpherePoints: [IosSphereUnitPoint] =
+        IosFibonacciSphereProjector.unitPoints(count: IosFibonacciSphereProjector.lowOverheadPointCount)
 
     private static let ambientAuraGradient = Gradient(colors: [
         Color(hex: 0xF59E0B).opacity(0.16),
@@ -1923,12 +2198,13 @@ struct WordwayThinkingSphereOverlay: View {
                             )
 
                             let projectedDots = IosFibonacciSphereProjector.project(
-                                unitPoints: Self.spherePoints,
+                                unitPoints: lowOverheadAnimation ? Self.lowOverheadSpherePoints : Self.spherePoints,
                                 centerX: cx,
                                 centerY: cy,
                                 sphereRadius: sphereRadius,
                                 elapsedSeconds: elapsed,
-                                animateMotion: shouldAnimate
+                                animateMotion: shouldAnimate,
+                                lowOverheadAnimation: lowOverheadAnimation
                             )
 
                             for dot in projectedDots {
@@ -1938,17 +2214,19 @@ struct WordwayThinkingSphereOverlay: View {
                                 if dot.depth > 0.45 {
                                     let frontFactor = (dot.depth - 0.45) / 0.55
                                     let haloOpacity = min(0.18, dot.alpha * frontFactor * 0.18)
-                                    let haloRadius = dot.radius * 1.95
-                                    let haloRect = CGRect(
-                                        x: dot.x - haloRadius,
-                                        y: dot.y - haloRadius,
-                                        width: haloRadius * 2.0,
-                                        height: haloRadius * 2.0
-                                    )
-                                    context.fill(
-                                        Path(ellipseIn: haloRect),
-                                        with: .color(baseColor.opacity(haloOpacity))
-                                    )
+                                    if haloOpacity > 0.04 {
+                                        let haloRadius = dot.radius * 1.95
+                                        let haloRect = CGRect(
+                                            x: dot.x - haloRadius,
+                                            y: dot.y - haloRadius,
+                                            width: haloRadius * 2.0,
+                                            height: haloRadius * 2.0
+                                        )
+                                        context.fill(
+                                            Path(ellipseIn: haloRect),
+                                            with: .color(baseColor.opacity(haloOpacity))
+                                        )
+                                    }
                                 }
 
                                 // Pass 2: luminous pinpoint core
@@ -1997,7 +2275,7 @@ struct WordwayThinkingSphereOverlay: View {
                         let phoneticPart = detected.phonetic?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                         let cueLine = phoneticPart.isEmpty
                             ? detected.senseVi
-                            : "\(detected.senseVi) · \(phoneticPart)"
+                            : "\(detected.senseVi) — \(phoneticPart)"
                         Text(cueLine)
                             .font(WordwayFonts.bodyMedium)
                             .foregroundColor(WordwayColors.inkOnDark.opacity(0.90))

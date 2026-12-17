@@ -41,9 +41,103 @@ extension IosOnboardingDraft {
     var domainPersona: Persona { persona.domainPersona }
 }
 
-/// Duolingo-inspired single-decision first-run onboarding wizard (CanvasCream, glossy 3D progress bar,
-/// Bé Cam poses + speech bubbles, split Level/Persona steps, Camera/Mic permission pre-primers,
-/// non-blocking AI setup, and optional Moments vs. Offline choice gated by `enableMoments`).
+private enum SpeechBubbleTailPosition {
+    case left
+    case bottom
+}
+
+private struct OnboardingSpeechRequirementStatus {
+    let hasInstalledTts: Bool
+    let hasInstalledAsr: Bool
+    let isDownloadingTts: Bool
+    let isDownloadingAsr: Bool
+    let recommendedTtsToDownloadId: String?
+    let recommendedAsrToDownloadId: String?
+
+    var isSatisfied: Bool { hasInstalledTts && hasInstalledAsr }
+
+    var hasStartedOrInstalled: Bool {
+        (hasInstalledTts || isDownloadingTts) && (hasInstalledAsr || isDownloadingAsr)
+    }
+
+    var pendingDownloadPackIds: [String] {
+        [recommendedTtsToDownloadId, recommendedAsrToDownloadId].compactMap { $0 }
+    }
+
+    var missingSummaryVi: String {
+        if isSatisfied { return "" }
+        if hasStartedOrInstalled {
+            return "Đang tải nền gói TTS và ASR. Cần tải xong mới dùng được tính năng."
+        }
+        if !hasInstalledTts && !hasInstalledAsr {
+            return "Gói TTS & ASR sẽ tải nền khi vào app, và cần tải đủ mới dùng được."
+        }
+        if !hasInstalledTts {
+            return isDownloadingTts
+                ? "Đang tải nền gói Giọng đọc (TTS)."
+                : "Cần tải gói Giọng đọc (TTS) để phát âm."
+        }
+        return isDownloadingAsr
+            ? "Đang tải nền gói Nhận diện giọng nói (ASR)."
+            : "Cần tải gói Nhận diện giọng nói (ASR) để dùng micro."
+    }
+
+    static func evaluate(
+        ttsItems: [ModelPackItemUi],
+        asrItems: [ModelPackItemUi]
+    ) -> OnboardingSpeechRequirementStatus {
+        let actionableTts = ttsItems.filter {
+            if case .mirrorUnavailable = onEnum(of: $0.stage) { return false }
+            return true
+        }
+        let actionableAsr = asrItems.filter {
+            if case .mirrorUnavailable = onEnum(of: $0.stage) { return false }
+            return true
+        }
+
+        let hasInstalledTts = actionableTts.isEmpty || actionableTts.contains {
+            if case .installed = onEnum(of: $0.stage) { return true }
+            return false
+        }
+        let hasInstalledAsr = actionableAsr.isEmpty || actionableAsr.contains {
+            if case .installed = onEnum(of: $0.stage) { return true }
+            return false
+        }
+
+        let isDownloadingTts = actionableTts.contains {
+            switch onEnum(of: $0.stage) {
+            case .downloading, .verifying: return true
+            default: return false
+            }
+        }
+        let isDownloadingAsr = actionableAsr.contains {
+            switch onEnum(of: $0.stage) {
+            case .downloading, .verifying: return true
+            default: return false
+            }
+        }
+
+        let recommendedTtsId = (!hasInstalledTts && !isDownloadingTts)
+            ? actionableTts.first?.descriptor.id
+            : nil
+        let recommendedAsrId = (!hasInstalledAsr && !isDownloadingAsr)
+            ? actionableAsr.first?.descriptor.id
+            : nil
+
+        return OnboardingSpeechRequirementStatus(
+            hasInstalledTts: hasInstalledTts,
+            hasInstalledAsr: hasInstalledAsr,
+            isDownloadingTts: isDownloadingTts,
+            isDownloadingAsr: isDownloadingAsr,
+            recommendedTtsToDownloadId: recommendedTtsId,
+            recommendedAsrToDownloadId: recommendedAsrId
+        )
+    }
+}
+
+/// Duolingo-inspired single-decision first-run onboarding wizard matching Android
+/// `OnboardingFlowScreen.kt` 1:1 (6/5 steps, CanvasCream background, PointedSpeechBubble,
+/// Apple Speech built-in ready card when native ONNX runtime is not linked, and non-blocking AI setup).
 struct WordwayOnboardingView: View {
     var store: WordwayStore
     @Binding var draft: IosOnboardingDraft
@@ -54,6 +148,7 @@ struct WordwayOnboardingView: View {
 
     @State private var didPlayWelcomeAudio: Bool = false
     @State private var showCloudConsentDialog: Bool = false
+    @State private var showProcessingSheet: Bool = false
 
     init(
         store: WordwayStore,
@@ -105,9 +200,9 @@ struct WordwayOnboardingView: View {
         store.setBackgroundMusicActive(false)
         let ok = store.completeOnboarding(
             targetLanguage: draft.domainTargetLanguage,
-            level: draft.domainLevel,
+            level: .a1,
             persona: draft.domainPersona,
-            dailyGoalMinutes: draft.dailyGoalMinutes
+            dailyGoalMinutes: 10
         )
         guard ok else { return }
         store.playSoundEffect(.lessonFanfare)
@@ -122,73 +217,173 @@ struct WordwayOnboardingView: View {
         onOpenPreOnboardingAuth()
     }
 
+    private func resolveOnboardingSpeechCategories() -> (tts: [ModelPackItemUi], asr: [ModelPackItemUi]) {
+        let onboardingSpeechIds = store.core.modelPacks.onboardingSpeechPackIds(
+            targetLanguage: draft.domainTargetLanguage
+        )
+        let speechItems = store.modelPacksState.speechPackItems
+        let byId = Dictionary(uniqueKeysWithValues: speechItems.map { ($0.descriptor.id, $0) })
+        let onboardingItems = onboardingSpeechIds.compactMap { byId[$0] }
+        let optionalAsrPackId = ModelPackCatalog.shared.optionalOnboardingAsrPackId(
+            targetLanguage: draft.domainTargetLanguage
+        )
+        let optionalAsrItem: ModelPackItemUi? = {
+            guard let optId = optionalAsrPackId, !onboardingSpeechIds.contains(optId) else {
+                return nil
+            }
+            return speechItems.first { $0.descriptor.id == optId }
+        }()
+
+        let pickedTts = onboardingItems.filter { $0.descriptor.packRole == ModelPackRole.speechTts }
+        let ttsItems = pickedTts.isEmpty
+            ? speechItems.filter { $0.descriptor.packRole == ModelPackRole.speechTts }
+            : pickedTts
+
+        let baseAsr = onboardingItems.filter { $0.descriptor.packRole == ModelPackRole.speechAsr }
+        let mergedAsr: [ModelPackItemUi] = {
+            if let optionalAsrItem, !baseAsr.contains(where: { $0.descriptor.id == optionalAsrItem.descriptor.id }) {
+                return baseAsr + [optionalAsrItem]
+            }
+            return baseAsr
+        }()
+        let asrItems = mergedAsr.isEmpty
+            ? speechItems.filter { $0.descriptor.packRole == ModelPackRole.speechAsr }
+            : mergedAsr
+        return (ttsItems, asrItems)
+    }
+
+    private func triggerPackDownload(_ packId: String) {
+        switch onEnum(of: store.core.modelPacks.downloadPack(packId: packId, allowCellularOverride: nil)) {
+        case .started, .alreadyInstalled, .alreadyDownloading, .promptRequired:
+            break
+        case .failed(let failed):
+            store.lastErrorMessage = failed.messageVi
+        }
+    }
+
     var body: some View {
+        let isCloudActive = store.endpointConfig.isCloudEnabled
+            && store.learnerState.processingMode == ProcessingMode.cloud
+
         ZStack {
             WordwayColors.canvasCream.ignoresSafeArea()
-            if draft.step == .welcome {
-                WordwaySceneryBackdrop(showMeadowHills: true, showCornerBlobs: true, showSparkles: true)
-            } else {
-                WordwaySceneryBackdrop(showMeadowHills: false, showCornerBlobs: true, showSparkles: false)
-            }
 
             VStack(spacing: 0) {
-                // Top progress bar header
-                HStack(spacing: 12) {
-                    if draft.canGoBack {
-                        WordwayIconButton(
-                            glyph: .back,
-                            size: 44,
-                            cornerRadius: 14,
-                            accessibilityLabelText: "Quay lại",
-                            action: goBack
+                if draft.step != .welcome {
+                    HStack(spacing: 12) {
+                        if draft.canGoBack {
+                            WordwayIconButton(
+                                glyph: .back,
+                                size: 44,
+                                cornerRadius: 14,
+                                accessibilityLabelText: "Quay lại bước trước",
+                                action: goBack
+                            )
+                        } else {
+                            Spacer().frame(width: 44, height: 44)
+                        }
+
+                        WordwayProgressBar(
+                            progress: draft.progressFraction,
+                            fillColor: WordwayColors.actionGreenPrimary,
+                            height: 14
                         )
-                    } else {
-                        Spacer().frame(width: 44, height: 44)
+
+                        Text("\(draft.step.stepNumber)/\(draft.totalSteps)")
+                            .font(WordwayFonts.labelChip)
+                            .monospacedDigit()
+                            .foregroundColor(WordwayColors.inkSecondary)
+                            .frame(minWidth: 34, alignment: .trailing)
                     }
-
-                    WordwayProgressBar(
-                        progress: draft.progressFraction,
-                        fillColor: WordwayColors.actionGreenPrimary,
-                        height: 14
-                    )
-
-                    Text("\(draft.step.stepNumber)/\(draft.totalSteps)")
-                        .font(WordwayFonts.labelChip)
-                        .monospacedDigit()
-                        .foregroundColor(WordwayColors.inkSecondary)
-                        .frame(minWidth: 34, alignment: .trailing)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                } else {
+                    Spacer().frame(height: 20)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 14) {
                         switch draft.step {
                         case .welcome:
                             welcomeStepContent()
                         case .language:
                             languageStepContent()
-                        case .level:
-                            levelStepContent()
                         case .persona:
                             personaStepContent()
-                        case .dailyGoal:
-                            dailyGoalStepContent()
                         case .permissions:
                             permissionsStepContent()
                         case .aiSetup:
-                            aiSetupStepContent()
+                            aiSetupStepContent(isCloudActive: isCloudActive)
                         case .accountChoice:
                             accountChoiceStepContent()
                         }
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 16)
                 }
 
                 bottomActionFooter()
+            }
+
+            if showProcessingSheet {
+                WordwayBottomSheetOverlay(
+                    title: "Chọn chế độ AI",
+                    badgeIcon: .sparkle,
+                    headerTint: WordwayColors.heroPeachBg,
+                    onDismiss: { showProcessingSheet = false }
+                ) {
+                    VStack(spacing: 10) {
+                        OnboardingProcessingOptionRow(
+                            title: "AI ngoại tuyến (Local)",
+                            subtitle: "Chạy trực tiếp trên máy, không cần mạng",
+                            selected: !isCloudActive,
+                            enabled: true
+                        ) {
+                            store.playSoundEffect(.tap)
+                            WordwayHaptics.selection(enabled: hapticsEnabled)
+                            switch onEnum(of: store.core.learner.setProcessingMode(mode: ProcessingMode.offline)) {
+                            case .succeeded:
+                                break
+                            case .failed(let failed):
+                                store.lastErrorMessage = failed.messageVi
+                            }
+                            if store.learnerState.isCloudConsentActive {
+                                Task {
+                                    _ = try? await store.core.learner.withdrawCloudConsent(
+                                        policyVersion: WordwayCore.companion.DEFAULT_CONSENT_POLICY_VERSION
+                                    )
+                                }
+                            }
+                            showProcessingSheet = false
+                        }
+
+                        OnboardingProcessingOptionRow(
+                            title: "AI đám mây (Cloud)",
+                            subtitle: store.endpointConfig.isCloudEnabled
+                                ? "Phản hồi nhanh khi có mạng, không cần tải AI nặng"
+                                : "Chưa cấu hình máy chủ đám mây trên bản dựng này",
+                            selected: isCloudActive,
+                            enabled: store.endpointConfig.isCloudEnabled
+                        ) {
+                            store.playSoundEffect(.tap)
+                            WordwayHaptics.selection(enabled: hapticsEnabled)
+                            showProcessingSheet = false
+                            if store.learnerState.isCloudConsentActive {
+                                switch onEnum(of: store.core.learner.setProcessingMode(mode: ProcessingMode.cloud)) {
+                                case .succeeded:
+                                    break
+                                case .failed(let failed):
+                                    store.lastErrorMessage = failed.messageVi
+                                }
+                            } else {
+                                showCloudConsentDialog = true
+                            }
+                        }
+                    }
+                } footerContent: {
+                    EmptyView()
+                }
             }
 
             if showCloudConsentDialog {
@@ -239,33 +434,24 @@ struct WordwayOnboardingView: View {
 
     @ViewBuilder
     private func welcomeStepContent() -> some View {
-        VStack(spacing: 16) {
-            Spacer().frame(height: 8)
-            WordwayWordmark(fontSize: 30, showRays: true, showOrangeEmblem: true)
-            WordwayMascotView(pose: .celebrate, height: 164, animated: true, showShadow: true, showSparkles: true)
-
-            OnboardingSpeechBubble(
-                text: "Chào bạn! Mình là Bé Cam. Học ngoại ngữ ngay từ đồ vật quanh bạn nhé!"
+        VStack(spacing: 20) {
+            WordwayWordmark(fontSize: 30, showRays: false, showOrangeEmblem: true)
+            Spacer().frame(height: 6)
+            PointedSpeechBubble(
+                text: "Chào bạn! Mình là Bé Cam. Học ngoại ngữ ngay từ đồ vật quanh bạn nhé!",
+                tailPosition: .bottom
             )
-
-            HStack(spacing: 10) {
-                WordwayPillTag(
-                    text: "Chụp & hỏi ngay",
-                    icon: .camera,
-                    background: WordwayColors.heroPeachBg,
-                    foreground: WordwayColors.actionOrangeInk,
-                    borderColor: WordwayColors.borderTonal
-                )
-                WordwayPillTag(
-                    text: "Học ngoại tuyến",
-                    icon: .check,
-                    background: WordwayColors.actionGreenSoft,
-                    foreground: WordwayColors.pamGoodInk,
-                    borderColor: WordwayColors.actionGreenPrimary.opacity(0.35)
-                )
-            }
+            WordwayMascotView(
+                pose: .celebrate,
+                height: 184,
+                animated: true,
+                showShadow: true,
+                showSparkles: false
+            )
         }
         .frame(maxWidth: .infinity)
+        .padding(.top, 36)
+        .padding(.bottom, 16)
     }
 
     // MARK: - Step 2: Target Language
@@ -274,198 +460,113 @@ struct WordwayOnboardingView: View {
     private func languageStepContent() -> some View {
         mascotSpeechHeader(
             pose: .explore,
-            message: "Bạn muốn học ngôn ngữ nào?"
+            message: "Bạn muốn học ngôn ngữ nào cùng Bé Cam?"
         )
 
-        WordwayPillTag(
-            text: "Ngôn ngữ gốc: Tiếng Việt",
-            icon: .check,
-            background: WordwayColors.actionGreenSoft,
-            foreground: WordwayColors.pamGoodInk,
-            borderColor: nil
-        )
+        Text("Dành cho người nói Tiếng Việt")
+            .font(WordwayFonts.labelChip)
+            .foregroundColor(WordwayColors.inkSecondary)
 
         VStack(spacing: 10) {
             ForEach(IosOnboardingLanguage.supportedV1Languages) { item in
                 let selected = draft.targetLanguage == item
-                OnboardingSelectionCard(selected: selected) {
+                OnboardingSelectableTile(selected: selected) {
                     store.playSoundEffect(.tap)
                     WordwayHaptics.selection(enabled: hapticsEnabled)
                     draft = draft.selectingLanguage(item)
                 } content: {
-                    HStack(spacing: 12) {
-                        Text(item.badgeText)
-                            .font(WordwayFonts.labelButton)
-                            .foregroundColor(selected ? WordwayColors.actionOrangeInk : WordwayColors.inkSecondary)
-                            .frame(width: 44, height: 44)
-                            .background(selected ? WordwayColors.surfaceWarmActive : WordwayColors.surfaceTonal)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.titleVi)
-                                .font(WordwayFonts.titleMedium)
-                                .foregroundColor(WordwayColors.inkPrimary)
-                            Text(item.subtitleVi)
-                                .font(WordwayFonts.bodySmall)
-                                .foregroundColor(WordwayColors.inkSecondary)
-                        }
+                    WordwayLanguageFlagIcon(onboardingLanguage: item, width: 34, height: 24)
+                    Text(item.titleVi)
+                        .font(WordwayFonts.titleMedium.weight(.bold))
+                        .foregroundColor(WordwayColors.inkPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if selected {
+                        WordwayIcon(glyph: .check, tint: WordwayColors.actionOrangePrimary, size: 20)
                     }
                 }
             }
         }
     }
 
-    // MARK: - Step 3: Level
-
-    @ViewBuilder
-    private func levelStepContent() -> some View {
-        let scaleName = IosProficiencyScale.levelScaleName(for: draft.targetLanguage)
-        mascotSpeechHeader(
-            pose: .book,
-            message: "Trình độ hiện tại của bạn?"
-        )
-
-        WordwayPillTag(
-            text: "Thang \(scaleName) · \(draft.targetLanguage.titleVi)",
-            icon: .star,
-            background: WordwayColors.surfaceTonal,
-            foreground: WordwayColors.actionOrangeInk,
-            borderColor: WordwayColors.borderTonal
-        )
-
-        VStack(spacing: 10) {
-            ForEach(IosOnboardingLevel.allCases) { item in
-                let selected = draft.level == item
-                OnboardingSelectionCard(selected: selected) {
-                    store.playSoundEffect(.tap)
-                    WordwayHaptics.selection(enabled: hapticsEnabled)
-                    draft = draft.selectingLevel(item)
-                } content: {
-                    HStack(spacing: 12) {
-                        OnboardingSignalBars(filledBars: item.signalBars, active: selected)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.titleVi(for: draft.targetLanguage))
-                                .font(WordwayFonts.titleSmall)
-                                .monospacedDigit()
-                                .foregroundColor(WordwayColors.inkPrimary)
-                            Text(item.subtitleVi)
-                                .font(WordwayFonts.bodySmall)
-                                .foregroundColor(WordwayColors.inkSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Step 4: Tutor Persona
+    // MARK: - Step 3: Tutor Persona
 
     @ViewBuilder
     private func personaStepContent() -> some View {
         mascotSpeechHeader(
-            pose: .thinking,
-            message: "Chọn phong cách gia sư"
+            pose: .friends,
+            message: "Bạn thích gia sư Bé Cam trò chuyện theo phong cách nào?"
         )
 
         VStack(spacing: 10) {
             ForEach(IosOnboardingPersona.allCases) { item in
                 let persona = item.domainPersona
                 let selected = draft.persona == item
-                OnboardingSelectionCard(selected: selected) {
+                let glyph: WordwayIconGlyph = {
+                    switch item {
+                    case .buddy: return .heart
+                    case .coach: return .library
+                    case .traveler: return .flag
+                    }
+                }()
+
+                OnboardingSelectableTile(selected: selected) {
                     store.playSoundEffect(.tap)
                     WordwayHaptics.selection(enabled: hapticsEnabled)
                     draft = draft.selectingPersona(item)
                 } content: {
+                    ZStack {
+                        Circle()
+                            .fill(selected ? WordwayColors.actionOrangePrimary : WordwayColors.surfaceTonal)
+                            .frame(width: 44, height: 44)
+                        WordwayIcon(
+                            glyph: glyph,
+                            tint: selected ? WordwayColors.inkOnDark : WordwayColors.actionOrangeInk,
+                            size: 20
+                        )
+                    }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(persona.displayNameVi)
                             .font(WordwayFonts.titleMedium)
-                            .foregroundColor(WordwayColors.inkPrimary)
+                            .foregroundColor(selected ? WordwayColors.actionOrangePrimary : WordwayColors.inkPrimary)
                         Text(persona.descriptionVi)
                             .font(WordwayFonts.bodySmall)
                             .foregroundColor(WordwayColors.inkSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-    }
-
-    // MARK: - Step 4: Daily Goal
-
-    @ViewBuilder
-    private func dailyGoalStepContent() -> some View {
-        let goals: [(minutes: Int, title: String, subtitle: String, recommended: Bool)] = [
-            (5, "5 phút / ngày", "Thư giãn", false),
-            (10, "10 phút / ngày", "Đều đặn", true),
-            (15, "15 phút / ngày", "Nghiêm túc", false),
-            (20, "20 phút / ngày", "Tăng tốc", false),
-        ]
-
-        mascotSpeechHeader(
-            pose: .arcade,
-            message: "Mục tiêu mỗi ngày?"
-        )
-
-        VStack(spacing: 10) {
-            ForEach(goals, id: \.minutes) { goal in
-                let selected = draft.dailyGoalMinutes == goal.minutes
-                OnboardingSelectionCard(selected: selected) {
-                    store.playSoundEffect(.tap)
-                    WordwayHaptics.selection(enabled: hapticsEnabled)
-                    draft = draft.selectingDailyGoal(goal.minutes)
-                } content: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 8) {
-                                Text(goal.title)
-                                    .font(WordwayFonts.titleMedium)
-                                    .monospacedDigit()
-                                    .foregroundColor(WordwayColors.inkPrimary)
-                                if goal.recommended {
-                                    WordwayPillTag(
-                                        text: "Khuyên dùng",
-                                        background: WordwayColors.actionGreenSoft,
-                                        foreground: WordwayColors.pamGoodInk,
-                                        borderColor: nil
-                                    )
-                                }
-                            }
-                            Text(goal.subtitle)
-                                .font(WordwayFonts.bodySmall)
-                                .foregroundColor(WordwayColors.inkSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if selected {
+                        WordwayIcon(glyph: .check, tint: WordwayColors.actionOrangePrimary, size: 18)
                     }
                 }
             }
         }
     }
 
-    // MARK: - Step 5: Camera & Mic Permission Pre-Primers
+    // MARK: - Step 4: Permissions
 
     @ViewBuilder
     private func permissionsStepContent() -> some View {
         mascotSpeechHeader(
-            pose: .mic,
-            message: "Cấp quyền Camera và Micro để chụp vật và hỏi bằng giọng nói."
+            pose: .camera,
+            message: "Cho phép Camera và Micro để Bé Cam nhìn và nghe cùng bạn nhé!"
         )
 
-        WordwayCard(cornerRadius: 22, padding: 16, showBottomLip: true) {
+        WordwayCard(
+            cornerRadius: 20,
+            padding: 16,
+            background: WordwayColors.surfaceElevated,
+            borderColor: WordwayColors.borderCrisp,
+            showBottomLip: false
+        ) {
             HStack(spacing: 12) {
                 ZStack {
-                    Circle()
-                        .fill(isCameraGranted ? WordwayColors.actionGreenSoft : WordwayColors.heroPeachBg)
-                        .frame(width: 46, height: 46)
-                    WordwayIcon(
-                        glyph: isCameraGranted ? .check : .camera,
-                        tint: isCameraGranted ? WordwayColors.pamGoodInk : WordwayColors.actionOrangePrimary,
-                        size: 22
-                    )
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(WordwayColors.heroPeachBg)
+                        .frame(width: 44, height: 44)
+                    WordwayIcon(glyph: .camera, tint: WordwayColors.actionOrangePrimary, size: 22)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Camera")
-                        .font(WordwayFonts.titleMedium)
+                    Text("Camera để học từ vật thật")
+                        .font(WordwayFonts.titleSmall)
                         .foregroundColor(WordwayColors.inkPrimary)
                     Text("Chụp đồ vật quanh bạn ngay trên máy.")
                         .font(WordwayFonts.bodySmall)
@@ -474,43 +575,31 @@ struct WordwayOnboardingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if isCameraGranted {
-                WordwayPillTag(
-                    text: "Đã cấp quyền Camera",
-                    icon: .check,
-                    background: WordwayColors.actionGreenSoft,
-                    foreground: WordwayColors.pamGoodInk,
-                    borderColor: nil
-                )
-            } else {
-                WordwaySecondaryButton(
-                    text: store.cameraController.availability == .permissionDenied
-                        ? "Đã từ chối — mở Cài đặt sau"
-                        : "Cấp quyền Camera",
-                    icon: .camera,
-                    compact: true
-                ) {
-                    store.playSoundEffect(.tap)
-                    store.cameraController.requestPermission()
-                }
+            OnboardingPermissionActionButton(
+                granted: isCameraGranted,
+                grantLabel: store.cameraController.availability == .permissionDenied
+                    ? "Đã từ chối — mở Cài đặt sau"
+                    : "Cấp quyền Camera",
+                grantedLabel: "Đã cấp quyền Camera",
+                icon: .camera
+            ) {
+                store.playSoundEffect(.tap)
+                WordwayHaptics.selection(enabled: hapticsEnabled)
+                store.cameraController.requestPermission()
             }
-        }
 
-        WordwayCard(cornerRadius: 22, padding: 16, showBottomLip: true) {
+            WordwayDivider()
+
             HStack(spacing: 12) {
                 ZStack {
-                    Circle()
-                        .fill(isMicAndSpeechGranted ? WordwayColors.actionGreenSoft : WordwayColors.heroPeachBg)
-                        .frame(width: 46, height: 46)
-                    WordwayIcon(
-                        glyph: isMicAndSpeechGranted ? .check : .mic,
-                        tint: isMicAndSpeechGranted ? WordwayColors.pamGoodInk : WordwayColors.actionOrangePrimary,
-                        size: 22
-                    )
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(WordwayColors.heroMintBg)
+                        .frame(width: 44, height: 44)
+                    WordwayIcon(glyph: .mic, tint: WordwayColors.actionGreenPrimary, size: 22)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Micro & Giọng nói")
-                        .font(WordwayFonts.titleMedium)
+                    Text("Micro để hỏi & luyện phát âm")
+                        .font(WordwayFonts.titleSmall)
                         .foregroundColor(WordwayColors.inkPrimary)
                     Text("Hỏi bằng giọng nói và luyện phát âm.")
                         .font(WordwayFonts.bodySmall)
@@ -519,288 +608,774 @@ struct WordwayOnboardingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if isMicAndSpeechGranted {
-                WordwayPillTag(
-                    text: "Đã cấp quyền Micro",
-                    icon: .check,
-                    background: WordwayColors.actionGreenSoft,
-                    foreground: WordwayColors.pamGoodInk,
-                    borderColor: nil
-                )
-            } else {
-                WordwaySecondaryButton(text: "Cấp quyền Micro & Giọng nói", icon: .mic, compact: true) {
-                    store.playSoundEffect(.tap)
-                    store.audioRecorder.requestPermission { _ in
-                        store.speechRecognizer.requestAuthorization()
-                    }
+            OnboardingPermissionActionButton(
+                granted: isMicAndSpeechGranted,
+                grantLabel: "Cấp quyền Micro",
+                grantedLabel: "Đã cấp quyền Micro",
+                icon: .mic
+            ) {
+                store.playSoundEffect(.tap)
+                WordwayHaptics.selection(enabled: hapticsEnabled)
+                store.audioRecorder.requestPermission { _ in
+                    store.speechRecognizer.requestAuthorization()
                 }
             }
+        }
+
+        HStack {
+            Spacer()
+            WordwayGhostButton(text: "Để sau", action: goNext)
+            Spacer()
         }
     }
 
-    // MARK: - Step 6: Non-Blocking AI Setup
+    // MARK: - Step 5: AI Setup
 
     @ViewBuilder
-    private func aiSetupStepContent() -> some View {
+    private func aiSetupStepContent(isCloudActive: Bool) -> some View {
         let recommendedId = store.learnerState.recommendedOfflinePackId
-        let matchedPack = store.modelPacksState.visibleV1Items.first { $0.descriptor.id == recommendedId }
-            ?? store.modelPacksState.visibleV1Items.first
-        let packId = matchedPack?.descriptor.id ?? recommendedId
-        let packTitle = WordwayDisplayLabels.shared.offlinePackFriendlyTitleVi(packId: packId)
-        let packSubtitle = WordwayDisplayLabels.shared.offlinePackFriendlySubtitleVi(packId: packId)
-        let packSize = matchedPack.map {
-            WordwayDisplayLabels.shared.formatBytesVi(bytes: $0.descriptor.sizeBytes)
-        } ?? "2.4 GB"
+        let allCoreItems = store.modelPacksState.visibleV1Items
+        let orderedCoreItems = allCoreItems.filter { $0.descriptor.id == recommendedId }
+            + allCoreItems.filter { $0.descriptor.id != recommendedId }
+        let processingLabel = isCloudActive ? "AI đám mây (Cloud)" : "AI ngoại tuyến (Local)"
 
         mascotSpeechHeader(
-            pose: .thinking,
-            message: "Tải chạy nền qua Wi-Fi — bạn có thể vào học ngay."
+            pose: .celebrate,
+            message: "Chọn chế độ AI và tải gói cần dùng. Tải xong mới dùng được tính năng."
         )
 
-        WordwayCard(
-            cornerRadius: 24,
-            padding: 18,
-            background: WordwayColors.heroPeachBg,
-            borderColor: WordwayColors.borderTonal,
-            showBottomLip: true,
-            lipColor: WordwayColors.blobPeach
-        ) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    WordwayPillTag(
-                        text: "Khuyên dùng cho máy này",
-                        icon: .star,
-                        background: WordwayColors.actionGreenSoft,
-                        foreground: WordwayColors.pamGoodInk,
-                        borderColor: WordwayColors.actionGreenPrimary.opacity(0.35)
-                    )
-                    Text(packTitle)
-                        .font(WordwayFonts.titleLarge)
-                        .foregroundColor(WordwayColors.inkPrimary)
-                    Text("~\(packSize) · \(packSubtitle)")
-                        .font(WordwayFonts.bodySmall)
-                        .monospacedDigit()
+        Button {
+            store.playSoundEffect(.tap)
+            WordwayHaptics.selection(enabled: hapticsEnabled)
+            showProcessingSheet = true
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Chế độ xử lý AI")
+                        .font(WordwayFonts.labelNav)
                         .foregroundColor(WordwayColors.inkSecondary)
-                }
-                Spacer()
-            }
-
-            if let item = matchedPack {
-                switch onEnum(of: item.stage) {
-                case .installed:
-                    WordwayPillTag(
-                        text: "Đã cài sẵn trên máy",
-                        icon: .check,
-                        background: WordwayColors.actionGreenSoft,
-                        foreground: WordwayColors.pamGoodInk,
-                        borderColor: nil
-                    )
-                case .downloading(let dl):
-                    let downloaded = WordwayDisplayLabels.shared.formatBytesVi(bytes: dl.downloadedBytes)
-                    let total = WordwayDisplayLabels.shared.formatBytesVi(bytes: dl.totalBytes)
-                    let statusTail = WordwayUiTextFormatters.shared.formatPackDownloadStatusVi(
-                        statusDetailVi: dl.statusDetailVi ?? item.statusDetailVi,
-                        speedBytesPerSec: dl.speedBytesPerSec,
-                        etaSeconds: dl.etaSeconds
-                    )
-                    WordwayProgressBar(
-                        progress: min(1.0, max(0.0, Double(item.progressFraction))),
-                        fillColor: WordwayColors.actionOrangePrimary
-                    )
-                    Text("\(item.percent)% · \(downloaded) / \(total) · \(statusTail)")
-                        .font(WordwayFonts.labelChip)
-                        .monospacedDigit()
-                        .foregroundColor(WordwayColors.inkSecondary)
-                case .verifying(let verifying):
-                    let verifyLine = WordwayUiTextFormatters.shared.formatPackVerifyStatusVi(
-                        statusDetailVi: verifying.statusDetailVi ?? item.statusDetailVi
-                    )
-                    WordwayProgressBar(progress: 1.0, fillColor: WordwayColors.actionGreenPrimary)
-                    Text(verifyLine)
-                        .font(WordwayFonts.labelChip)
-                        .monospacedDigit()
-                        .foregroundColor(WordwayColors.pamGoodInk)
-                case .paused(let paused):
-                    let downloaded = WordwayDisplayLabels.shared.formatBytesVi(bytes: paused.downloadedBytes)
-                    WordwaySecondaryButton(text: "Tiếp tục tải (\(downloaded))", compact: true) {
-                        _ = store.core.modelPacks.downloadPack(packId: packId, allowCellularOverride: nil)
-                    }
-                case .failed(let failed):
-                    Text(failed.messageVi)
-                        .font(WordwayFonts.bodySmall)
-                        .foregroundColor(WordwayColors.dangerInk)
-                    WordwaySecondaryButton(text: "Thử tải ngầm qua Wi-Fi", compact: true) {
-                        _ = store.core.modelPacks.downloadPack(packId: packId, allowCellularOverride: nil)
-                    }
-                case .notDownloaded, .mirrorUnavailable:
-                    WordwaySecondaryButton(text: "Tải ngầm qua Wi-Fi (~\(packSize))", compact: true) {
-                        store.playSoundEffect(.tap)
-                        _ = store.core.modelPacks.downloadPack(packId: packId, allowCellularOverride: nil)
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(isCloudActive ? WordwayColors.brandTangerine : WordwayColors.actionGreenPrimary)
+                            .frame(width: 8, height: 8)
+                        Text(processingLabel)
+                            .font(WordwayFonts.titleSmall)
+                            .foregroundColor(WordwayColors.inkPrimary)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                WordwayIcon(glyph: .chevronDown, tint: WordwayColors.inkSecondary, size: 18)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(WordwayColors.surfaceElevated)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(WordwayColors.borderCrisp, lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(.plain)
+
+        if !orderedCoreItems.isEmpty {
+            OnboardingPackCategoryCard(
+                title: "Trợ lý AI",
+                badgeText: isCloudActive ? "Tùy chọn" : "Trên máy",
+                badgeBg: isCloudActive ? WordwayColors.surfaceTonal : WordwayColors.actionGreenSoft,
+                badgeInk: isCloudActive ? WordwayColors.inkSecondary : WordwayColors.pamGoodInk,
+                items: orderedCoreItems,
+                recommendedIds: Set([recommendedId]),
+                recommendedLabel: "Khuyên dùng cho máy này",
+                onDownload: triggerPackDownload,
+                onPause: { packId in _ = store.core.modelPacks.pauseDownload(packId: packId) }
+            )
+        }
+
+        if IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked {
+            let (recommendedTtsItems, recommendedAsrItems) = resolveOnboardingSpeechCategories()
+            let speechItems = store.modelPacksState.speechPackItems
+            let ttsPriorityIds = Set(recommendedTtsItems.map { $0.descriptor.id })
+            let allTtsItems = recommendedTtsItems + speechItems.filter {
+                $0.descriptor.packRole == ModelPackRole.speechTts && !ttsPriorityIds.contains($0.descriptor.id)
+            }
+            let asrPriorityIds = Set(recommendedAsrItems.map { $0.descriptor.id })
+            let allAsrItems = recommendedAsrItems + speechItems.filter {
+                $0.descriptor.packRole == ModelPackRole.speechAsr && !asrPriorityIds.contains($0.descriptor.id)
             }
 
-            Text("Tải chạy nền · Đổi lại bất cứ lúc nào trong Cài đặt.")
-                .font(WordwayFonts.labelNav)
-                .foregroundColor(WordwayColors.inkTertiary)
-        }
+            if !allTtsItems.isEmpty || !allAsrItems.isEmpty {
+                Text("Giọng nói ngoại tuyến")
+                    .font(WordwayFonts.labelChip)
+                    .foregroundColor(WordwayColors.inkSecondary)
+            }
 
-        let onboardingSpeechIds = store.core.modelPacks.onboardingSpeechPackIds(
-            targetLanguage: draft.domainTargetLanguage
-        )
-        let optionalAsrPackId = ModelPackCatalog.shared.optionalOnboardingAsrPackId(
-            targetLanguage: draft.domainTargetLanguage
-        )
-        let speechById = Dictionary(
-            uniqueKeysWithValues: store.modelPacksState.speechPackItems.map { ($0.descriptor.id, $0) }
-        )
-        let displaySpeechItems = onboardingSpeechIds.compactMap { speechById[$0] }
-        let optionalAsrItem: ModelPackItemUi? = optionalAsrPackId.flatMap { optId in
-            onboardingSpeechIds.contains(optId) ? nil : speechById[optId]
-        }
+            if !allTtsItems.isEmpty {
+                let isInstalled = allTtsItems.contains {
+                    if case .installed = onEnum(of: $0.stage) { return true }
+                    return false
+                }
+                let isDownloading = allTtsItems.contains {
+                    switch onEnum(of: $0.stage) {
+                    case .downloading, .verifying: return true
+                    default: return false
+                    }
+                }
+                OnboardingPackCategoryCard(
+                    title: "Giọng đọc (TTS)",
+                    badgeText: isInstalled ? "Đã cài" : (isDownloading ? "Đang tải" : "Bắt buộc"),
+                    badgeBg: isInstalled ? WordwayColors.actionGreenSoft : (isDownloading ? WordwayColors.heroPeachBg : WordwayColors.surfaceWarmActive),
+                    badgeInk: isInstalled ? WordwayColors.pamGoodInk : WordwayColors.actionOrangeInk,
+                    items: allTtsItems,
+                    recommendedIds: ttsPriorityIds,
+                    recommendedLabel: allTtsItems.count > 1 ? "Khuyên dùng" : nil,
+                    onDownload: triggerPackDownload,
+                    onPause: { packId in _ = store.core.modelPacks.pauseDownload(packId: packId) }
+                )
+            }
 
-        if !displaySpeechItems.isEmpty || optionalAsrItem != nil {
-            WordwayCard(cornerRadius: 22, padding: 16, showBottomLip: true) {
-                VStack(alignment: .leading, spacing: 4) {
+            if !allAsrItems.isEmpty {
+                let isInstalled = allAsrItems.contains {
+                    if case .installed = onEnum(of: $0.stage) { return true }
+                    return false
+                }
+                let isDownloading = allAsrItems.contains {
+                    switch onEnum(of: $0.stage) {
+                    case .downloading, .verifying: return true
+                    default: return false
+                    }
+                }
+                OnboardingPackCategoryCard(
+                    title: "Nhận diện giọng nói (ASR)",
+                    badgeText: isInstalled ? "Đã cài" : (isDownloading ? "Đang tải" : "Bắt buộc"),
+                    badgeBg: isInstalled ? WordwayColors.actionGreenSoft : (isDownloading ? WordwayColors.heroPeachBg : WordwayColors.surfaceWarmActive),
+                    badgeInk: isInstalled ? WordwayColors.pamGoodInk : WordwayColors.actionOrangeInk,
+                    items: allAsrItems,
+                    recommendedIds: Set(recommendedAsrItems.prefix(1).map { $0.descriptor.id }),
+                    recommendedLabel: "Khuyên dùng",
+                    onDownload: triggerPackDownload,
+                    onPause: { packId in _ = store.core.modelPacks.pauseDownload(packId: packId) }
+                )
+            }
+        } else {
+            WordwayCard(
+                cornerRadius: 20,
+                padding: 16,
+                background: WordwayColors.surfaceElevated,
+                borderColor: WordwayColors.borderCrisp,
+                showBottomLip: false
+            ) {
+                HStack(spacing: 10) {
                     Text("Giọng nói ngoại tuyến")
                         .font(WordwayFonts.titleMedium)
                         .foregroundColor(WordwayColors.inkPrimary)
-                    Text("Nghe và luyện nói không cần mạng.")
-                        .font(WordwayFonts.bodySmall)
-                        .foregroundColor(WordwayColors.inkSecondary)
-                }
-
-                VStack(spacing: 10) {
-                    ForEach(displaySpeechItems, id: \.descriptor.id) { speechItem in
-                        onboardingSpeechPackRow(item: speechItem, isOptionalExtra: false)
-                    }
-                    if let optionalAsrItem {
-                        onboardingSpeechPackRow(item: optionalAsrItem, isOptionalExtra: true)
-                    }
-                }
-            }
-        }
-
-        if store.endpointConfig.isCloudEnabled {
-            let isCloudSelected = store.learnerState.processingMode == ProcessingMode.cloud
-            WordwayCard(cornerRadius: 20, padding: 14) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Dùng ngay với AI đám mây")
-                            .font(WordwayFonts.titleSmall)
-                            .foregroundColor(WordwayColors.inkPrimary)
-                        Text("Không cần tải gói nặng · không lưu ảnh.")
-                            .font(WordwayFonts.bodySmall)
-                            .foregroundColor(WordwayColors.inkSecondary)
-                    }
-                    Spacer()
-                }
-                if isCloudSelected {
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     WordwayPillTag(
-                        text: "Đang bật AI đám mây",
+                        text: "Sẵn sàng",
                         icon: .check,
                         background: WordwayColors.actionGreenSoft,
                         foreground: WordwayColors.pamGoodInk,
                         borderColor: nil
                     )
-                } else {
-                    WordwaySecondaryButton(text: "Dùng ngay bằng AI đám mây", compact: true) {
-                        store.playSoundEffect(.tap)
-                        if store.learnerState.isCloudConsentActive {
-                            switch onEnum(of: store.core.learner.setProcessingMode(mode: ProcessingMode.cloud)) {
-                            case .succeeded:
-                                break
-                            case .failed(let failed):
-                                store.lastErrorMessage = failed.messageVi
-                            }
-                        } else {
-                            showCloudConsentDialog = true
-                        }
-                    }
                 }
+                Text("iPhone sử dụng giọng đọc và nhận dạng Apple tích hợp sẵn, không cần tải thêm.")
+                    .font(WordwayFonts.bodySmall)
+                    .foregroundColor(WordwayColors.inkSecondary)
             }
         }
     }
 
+    // MARK: - Step 6: Account Choice
+
     @ViewBuilder
-    private func onboardingSpeechPackRow(
-        item: ModelPackItemUi,
-        isOptionalExtra: Bool = false
-    ) -> some View {
+    private func accountChoiceStepContent() -> some View {
+        VStack(spacing: 12) {
+            WordwayMascotView(
+                pose: .celebrate,
+                height: 160,
+                animated: true,
+                showShadow: true,
+                showSparkles: false
+            )
+            Text("Mọi thứ đã sẵn sàng!")
+                .font(WordwayFonts.headlineLarge)
+                .foregroundColor(WordwayColors.inkPrimary)
+                .multilineTextAlignment(.center)
+            Text("Học ngay trên máy hoặc kết nối Moments cùng bạn bè.")
+                .font(WordwayFonts.bodyMedium)
+                .foregroundColor(WordwayColors.inkSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+
+        WordwayCard(
+            cornerRadius: 20,
+            padding: 16,
+            background: WordwayColors.surfaceElevated,
+            borderColor: WordwayColors.borderCrisp,
+            showBottomLip: false
+        ) {
+            OnboardingFinishHighlightRow(
+                icon: .camera,
+                iconTint: WordwayColors.actionGreenPrimary,
+                iconBg: WordwayColors.heroMintBg,
+                title: "Học ngoại tuyến ngay trên máy",
+                subtitle: "Chụp ảnh, tạo thẻ và ôn tập không cần tài khoản."
+            )
+            WordwayDivider()
+            OnboardingFinishHighlightRow(
+                icon: .heart,
+                iconTint: WordwayColors.actionOrangePrimary,
+                iconBg: WordwayColors.heroPeachBg,
+                title: "Kết nối Moments với bạn bè",
+                subtitle: "Chia sẻ thẻ mới, tạo vòng bạn thân và giữ lửa cùng nhau."
+            )
+        }
+    }
+
+    // MARK: - Shared Onboarding Building Blocks
+
+    @ViewBuilder
+    private func mascotSpeechHeader(pose: WordwayMascotPose, message: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            WordwayMascotView(pose: pose, height: 92, animated: true, showShadow: false)
+            PointedSpeechBubble(text: message, tailPosition: .left)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func bottomActionFooter() -> some View {
+        if draft.step == .accountChoice {
+            VStack(spacing: 10) {
+                WordwayPrimaryButton(
+                    text: "Chạy ngoại tuyến ngay",
+                    icon: .camera,
+                    tone: .success,
+                    action: finishOnboarding
+                )
+                if enableMoments {
+                    WordwaySecondaryButton(
+                        text: "Đăng nhập hoặc tạo Moments",
+                        icon: .heart,
+                        action: openPreOnboardingAuth
+                    )
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(WordwayColors.canvasCream)
+        } else {
+            let speechGate: OnboardingSpeechRequirementStatus? = {
+                guard draft.step == .aiSetup, IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked else {
+                    return nil
+                }
+                let (ttsItems, asrItems) = resolveOnboardingSpeechCategories()
+                return OnboardingSpeechRequirementStatus.evaluate(ttsItems: ttsItems, asrItems: asrItems)
+            }()
+            let pendingSpeechIds = speechGate?.pendingDownloadPackIds ?? []
+            let needsSpeechDownloadStart = !pendingSpeechIds.isEmpty
+
+            let primaryText: String = {
+                if needsSpeechDownloadStart {
+                    return draft.isFinalStep ? "Tải nền & Vào học" : "Tải nền & Tiếp tục"
+                }
+                if draft.step == .welcome { return "Bắt đầu" }
+                if draft.step == .aiSetup {
+                    return draft.isFinalStep ? "Bắt đầu học ngay" : "Tiếp tục"
+                }
+                return "Tiếp tục"
+            }()
+
+            let primaryIcon: WordwayIconGlyph = {
+                if needsSpeechDownloadStart { return .download }
+                if draft.isFinalStep { return .check }
+                return .forward
+            }()
+
+            let primaryTone: WordwayButtonTone = {
+                if needsSpeechDownloadStart { return .tangerine }
+                if draft.isFinalStep { return .success }
+                if draft.step == .welcome { return .tangerine }
+                return .burntOrange
+            }()
+
+            let advanceAfterAiStep: () -> Void = {
+                if draft.isFinalStep {
+                    finishOnboarding()
+                } else {
+                    goNext()
+                }
+            }
+
+            VStack(spacing: 6) {
+                if let speechGate, !speechGate.isSatisfied {
+                    Text(speechGate.missingSummaryVi)
+                        .font(WordwayFonts.labelNav)
+                        .foregroundColor(WordwayColors.inkSecondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                WordwayPrimaryButton(
+                    text: primaryText,
+                    icon: primaryIcon,
+                    tone: primaryTone,
+                    enabled: draft.canAdvance
+                ) {
+                    if needsSpeechDownloadStart {
+                        store.playSoundEffect(.tap)
+                        WordwayHaptics.selection(enabled: hapticsEnabled)
+                        var waitingForPromptOrError = false
+                        for packId in pendingSpeechIds {
+                            switch onEnum(of: store.core.modelPacks.downloadPack(packId: packId, allowCellularOverride: nil)) {
+                            case .failed(let failed):
+                                waitingForPromptOrError = true
+                                store.lastErrorMessage = failed.messageVi
+                            case .promptRequired:
+                                waitingForPromptOrError = true
+                            case .started, .alreadyInstalled, .alreadyDownloading:
+                                break
+                            }
+                            if waitingForPromptOrError { break }
+                        }
+                        if !waitingForPromptOrError {
+                            advanceAfterAiStep()
+                        }
+                    } else if draft.isFinalStep {
+                        finishOnboarding()
+                    } else {
+                        goNext()
+                    }
+                }
+
+                if draft.step == .aiSetup,
+                   let speechGate,
+                   !speechGate.isSatisfied,
+                   needsSpeechDownloadStart {
+                    WordwayGhostButton(text: "Tải sau trong Cài đặt") {
+                        store.playSoundEffect(.tap)
+                        WordwayHaptics.selection(enabled: hapticsEnabled)
+                        advanceAfterAiStep()
+                    }
+                }
+
+                if draft.step == .welcome && enableMoments {
+                    WordwayGhostButton(text: "Đã có tài khoản? Đăng nhập", action: openPreOnboardingAuth)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(WordwayColors.canvasCream)
+        }
+    }
+}
+
+/// Shared 40x40 rounded-12 tactile action icon button used by Onboarding and Settings ModelPack cards.
+struct PackActionIconButton: View {
+    let glyph: WordwayIconGlyph
+    let tint: Color
+    let background: Color
+    let border: Color
+    let accessibilityLabelText: String
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            WordwayHaptics.selection()
+            action()
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(background)
+                    .frame(width: 40, height: 40)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(border, lineWidth: 1.4)
+                    )
+                WordwayIcon(glyph: glyph, tint: tint, size: 18)
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabelText)
+    }
+}
+
+private struct PointedSpeechBubble: View {
+    let text: String
+    let tailPosition: SpeechBubbleTailPosition
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        if tailPosition == .bottom {
+            VStack(spacing: 0) {
+                Text(text)
+                    .font(WordwayFonts.titleMedium)
+                    .foregroundColor(WordwayColors.inkPrimary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(WordwayColors.surfaceElevated)
+                    .clipShape(shape)
+                    .overlay(shape.stroke(WordwayColors.borderCrisp, lineWidth: 1.8))
+
+                Canvas { ctx, size in
+                    var triangle = Path()
+                    triangle.move(to: .zero)
+                    triangle.addLine(to: CGPoint(x: size.width * 0.5, y: size.height))
+                    triangle.addLine(to: CGPoint(x: size.width, y: 0))
+                    triangle.closeSubpath()
+                    ctx.fill(triangle, with: .color(WordwayColors.surfaceElevated))
+
+                    var edges = Path()
+                    edges.move(to: .zero)
+                    edges.addLine(to: CGPoint(x: size.width * 0.5, y: size.height))
+                    edges.addLine(to: CGPoint(x: size.width, y: 0))
+                    ctx.stroke(
+                        edges,
+                        with: .color(WordwayColors.borderCrisp),
+                        style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+                    )
+                }
+                .frame(width: 22, height: 10)
+                .offset(y: -2)
+            }
+        } else {
+            HStack(spacing: 0) {
+                Canvas { ctx, size in
+                    var triangle = Path()
+                    triangle.move(to: CGPoint(x: size.width, y: 0))
+                    triangle.addLine(to: CGPoint(x: 0, y: size.height * 0.5))
+                    triangle.addLine(to: CGPoint(x: size.width, y: size.height))
+                    triangle.closeSubpath()
+                    ctx.fill(triangle, with: .color(WordwayColors.surfaceElevated))
+
+                    var edges = Path()
+                    edges.move(to: CGPoint(x: size.width, y: 0))
+                    edges.addLine(to: CGPoint(x: 0, y: size.height * 0.5))
+                    edges.addLine(to: CGPoint(x: size.width, y: size.height))
+                    ctx.stroke(
+                        edges,
+                        with: .color(WordwayColors.borderCrisp),
+                        style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+                    )
+                }
+                .frame(width: 10, height: 18)
+                .offset(x: 2)
+                .zIndex(1)
+
+                Text(text)
+                    .font(WordwayFonts.titleSmall)
+                    .foregroundColor(WordwayColors.inkPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(WordwayColors.surfaceElevated)
+                    .clipShape(shape)
+                    .overlay(shape.stroke(WordwayColors.borderCrisp, lineWidth: 1.8))
+            }
+        }
+    }
+}
+
+private struct OnboardingSelectableTileStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let faceColor = selected ? WordwayColors.heroPeachBg : WordwayColors.surfaceElevated
+        let borderColor = selected ? WordwayColors.actionOrangePrimary : WordwayColors.borderCrisp
+        let lipColor = selected ? WordwayColors.brandTangerineLip : WordwayColors.lipNeutral
+
+        ZStack(alignment: .top) {
+            shape
+                .fill(lipColor)
+                .padding(.top, 3.5)
+            configuration.label
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(faceColor)
+                .clipShape(shape)
+                .overlay(shape.stroke(borderColor, lineWidth: selected ? 2.0 : 1.5))
+                .offset(y: configuration.isPressed ? 2.0 : 0)
+                .padding(.bottom, 3.5)
+                .animation(.spring(response: 0.22, dampingFraction: 0.60), value: configuration.isPressed)
+        }
+    }
+}
+
+private struct OnboardingSelectableTile<Content: View>: View {
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                content()
+            }
+        }
+        .buttonStyle(OnboardingSelectableTileStyle(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct OnboardingPermissionActionButton: View {
+    let granted: Bool
+    let grantLabel: String
+    let grantedLabel: String
+    let icon: WordwayIconGlyph
+    let action: () -> Void
+
+    var body: some View {
+        if granted {
+            HStack(spacing: 8) {
+                WordwayIcon(
+                    glyph: .check,
+                    tint: WordwayColors.pamGoodInk,
+                    size: 16,
+                    strokeWidth: 2.6
+                )
+                Text(grantedLabel)
+                    .font(WordwayFonts.labelButton)
+                    .foregroundColor(WordwayColors.pamGoodInk)
+            }
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(WordwayColors.heroMintBg)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(WordwayColors.actionGreenPrimary, lineWidth: 1.5)
+            )
+        } else {
+            WordwaySecondaryButton(
+                text: grantLabel,
+                icon: icon,
+                compact: true,
+                action: action
+            )
+        }
+    }
+}
+
+private struct OnboardingFinishHighlightRow: View {
+    let icon: WordwayIconGlyph
+    let iconTint: Color
+    let iconBg: Color
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(iconBg)
+                    .frame(width: 40, height: 40)
+                WordwayIcon(glyph: icon, tint: iconTint, size: 20)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(WordwayFonts.titleSmall)
+                    .foregroundColor(WordwayColors.inkPrimary)
+                Text(subtitle)
+                    .font(WordwayFonts.bodySmall)
+                    .foregroundColor(WordwayColors.inkSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct OnboardingProcessingOptionRow: View {
+    let title: String
+    let subtitle: String
+    let selected: Bool
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let bg: Color = {
+            if selected { return WordwayColors.heroMintBg }
+            if !enabled { return WordwayColors.surfaceMuted }
+            return WordwayColors.canvasCream
+        }()
+        let border = selected ? WordwayColors.actionGreenPrimary : WordwayColors.borderCrisp
+        let titleColor: Color = {
+            if !enabled { return WordwayColors.inkTertiary }
+            if selected { return WordwayColors.pamGoodInk }
+            return WordwayColors.inkPrimary
+        }()
+
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(WordwayFonts.titleSmall)
+                        .foregroundColor(titleColor)
+                    Text(subtitle)
+                        .font(WordwayFonts.bodySmall)
+                        .foregroundColor(enabled ? WordwayColors.inkSecondary : WordwayColors.inkTertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if selected {
+                    ZStack {
+                        Circle()
+                            .fill(WordwayColors.actionGreenPrimary)
+                            .frame(width: 26, height: 26)
+                        WordwayIcon(glyph: .check, tint: .white, size: 15)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(bg)
+            .clipShape(shape)
+            .overlay(shape.stroke(border, lineWidth: selected ? 1.8 : 1.2))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
+
+private struct OnboardingPackCategoryCard: View {
+    let title: String
+    let badgeText: String
+    let badgeBg: Color
+    let badgeInk: Color
+    let items: [ModelPackItemUi]
+    let recommendedIds: Set<String>
+    let recommendedLabel: String?
+    let onDownload: (String) -> Void
+    let onPause: (String) -> Void
+
+    var body: some View {
+        WordwayCard(
+            cornerRadius: 20,
+            padding: 16,
+            background: WordwayColors.surfaceElevated,
+            borderColor: WordwayColors.borderCrisp,
+            showBottomLip: false
+        ) {
+            HStack {
+                Text(title)
+                    .font(WordwayFonts.titleMedium)
+                    .foregroundColor(WordwayColors.inkPrimary)
+                Spacer()
+                WordwayPillTag(
+                    text: badgeText,
+                    icon: badgeText == "Đã cài" ? .check : nil,
+                    background: badgeBg,
+                    foreground: badgeInk,
+                    borderColor: nil
+                )
+            }
+
+            ForEach(items, id: \.descriptor.id) { packItem in
+                WordwayDivider()
+                OnboardingCompactPackRow(
+                    item: packItem,
+                    recommendedTag: recommendedIds.contains(packItem.descriptor.id) ? recommendedLabel : nil,
+                    onDownload: { onDownload(packItem.descriptor.id) },
+                    onPause: { onPause(packItem.descriptor.id) }
+                )
+            }
+        }
+    }
+}
+
+private struct OnboardingCompactPackRow: View {
+    let item: ModelPackItemUi
+    let recommendedTag: String?
+    let onDownload: () -> Void
+    let onPause: () -> Void
+
+    var body: some View {
         let desc = item.descriptor
+        let sizeLabel = WordwayDisplayLabels.shared.formatBytesVi(bytes: desc.sizeBytes)
         let title = WordwayDisplayLabels.shared.offlinePackFriendlyTitleVi(packId: desc.id)
-        let subtitle = WordwayDisplayLabels.shared.offlinePackFriendlySubtitleVi(packId: desc.id)
-        let sizeText = WordwayDisplayLabels.shared.formatBytesVi(bytes: desc.sizeBytes)
+        let cleanTag = recommendedTag?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let metaLine = cleanTag.isEmpty ? sizeLabel : "\(sizeLabel) — \(cleanTag)"
 
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    if isOptionalExtra {
-                        WordwayPillTag(
-                            text: "Tùy chọn · Luyện nói đa ngôn ngữ",
-                            background: WordwayColors.surfaceTonal,
-                            foreground: WordwayColors.actionOrangeInk,
-                            borderColor: WordwayColors.borderTonal
-                        )
-                    }
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(WordwayFonts.titleSmall)
                         .foregroundColor(WordwayColors.inkPrimary)
-                    Text("\(sizeText) · \(subtitle)")
+                        .lineLimit(1)
+                    Text(metaLine)
                         .font(WordwayFonts.labelNav)
                         .monospacedDigit()
-                        .foregroundColor(WordwayColors.inkSecondary)
+                        .foregroundColor(cleanTag.isEmpty ? WordwayColors.inkSecondary : WordwayColors.pamGoodInk)
+                        .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 switch onEnum(of: item.stage) {
                 case .installed:
-                    WordwayPillTag(
-                        text: "Đã cài",
-                        icon: .check,
-                        background: WordwayColors.actionGreenSoft,
-                        foreground: WordwayColors.pamGoodInk,
-                        borderColor: nil
-                    )
-                case .downloading:
-                    WordwayPillTag(
-                        text: "\(item.percent)%",
+                    ZStack {
+                        Circle()
+                            .fill(WordwayColors.actionGreenSoft)
+                            .frame(width: 34, height: 34)
+                        WordwayIcon(glyph: .check, tint: WordwayColors.pamGoodInk, size: 16)
+                    }
+                    .accessibilityLabel("Đã cài")
+                case .downloading, .verifying:
+                    PackActionIconButton(
+                        glyph: .pause,
+                        tint: WordwayColors.inkPrimary,
                         background: WordwayColors.surfaceTonal,
-                        foreground: WordwayColors.actionOrangeInk,
-                        borderColor: WordwayColors.borderTonal
-                    )
-                case .verifying:
-                    WordwayPillTag(
-                        text: "Xác minh",
-                        background: WordwayColors.surfaceTonal,
-                        foreground: WordwayColors.pamGoodInk,
-                        borderColor: nil
+                        border: WordwayColors.borderTonal,
+                        accessibilityLabelText: "Tạm dừng tải",
+                        action: onPause
                     )
                 case .paused:
-                    WordwayPillTag(
-                        text: "Tạm dừng",
-                        background: WordwayColors.surfaceTonal,
-                        foreground: WordwayColors.actionOrangeInk,
-                        borderColor: nil
+                    PackActionIconButton(
+                        glyph: .download,
+                        tint: WordwayColors.actionOrangePrimary,
+                        background: WordwayColors.heroPeachBg,
+                        border: WordwayColors.actionOrangePrimary,
+                        accessibilityLabelText: "Tiếp tục tải",
+                        action: onDownload
+                    )
+                case .notDownloaded:
+                    PackActionIconButton(
+                        glyph: .download,
+                        tint: WordwayColors.actionOrangePrimary,
+                        background: WordwayColors.heroPeachBg,
+                        border: WordwayColors.actionOrangePrimary,
+                        accessibilityLabelText: "Tải về",
+                        action: onDownload
                     )
                 case .failed:
-                    WordwayPillTag(
-                        text: "Lỗi tải",
+                    PackActionIconButton(
+                        glyph: .refresh,
+                        tint: WordwayColors.dangerInk,
                         background: WordwayColors.dangerSoft,
-                        foreground: WordwayColors.dangerInk,
-                        borderColor: nil
+                        border: WordwayColors.dangerInk,
+                        accessibilityLabelText: "Thử tải lại",
+                        action: onDownload
                     )
-                case .notDownloaded, .mirrorUnavailable:
-                    EmptyView()
+                case .mirrorUnavailable:
+                    ZStack {
+                        Circle()
+                            .fill(WordwayColors.surfaceMuted)
+                            .frame(width: 34, height: 34)
+                        WordwayIcon(glyph: .close, tint: WordwayColors.inkTertiary, size: 14)
+                    }
+                    .accessibilityLabel("Chưa có")
                 }
             }
 
             switch onEnum(of: item.stage) {
-            case .installed:
-                EmptyView()
             case .downloading(let dl):
-                let downloaded = WordwayDisplayLabels.shared.formatBytesVi(bytes: dl.downloadedBytes)
-                let total = WordwayDisplayLabels.shared.formatBytesVi(bytes: dl.totalBytes)
                 let statusTail = WordwayUiTextFormatters.shared.formatPackDownloadStatusVi(
                     statusDetailVi: dl.statusDetailVi ?? item.statusDetailVi,
                     speedBytesPerSec: dl.speedBytesPerSec,
@@ -810,16 +1385,10 @@ struct WordwayOnboardingView: View {
                     progress: min(1.0, max(0.0, Double(item.progressFraction))),
                     fillColor: WordwayColors.brandTangerine
                 )
-                HStack(alignment: .center, spacing: 8) {
-                    Text("\(item.percent)% · \(downloaded) / \(total) · \(statusTail)")
-                        .font(WordwayFonts.labelNav)
-                        .monospacedDigit()
-                        .foregroundColor(WordwayColors.inkSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    WordwayGhostButton(text: "Tạm dừng") {
-                        _ = store.core.modelPacks.pauseDownload(packId: desc.id)
-                    }
-                }
+                Text("\(item.percent)% (\(statusTail))")
+                    .font(WordwayFonts.labelNav)
+                    .monospacedDigit()
+                    .foregroundColor(WordwayColors.actionOrangeInk)
             case .verifying(let verifying):
                 let verifyLine = WordwayUiTextFormatters.shared.formatPackVerifyStatusVi(
                     statusDetailVi: verifying.statusDetailVi ?? item.statusDetailVi
@@ -829,317 +1398,25 @@ struct WordwayOnboardingView: View {
                     .font(WordwayFonts.labelNav)
                     .monospacedDigit()
                     .foregroundColor(WordwayColors.pamGoodInk)
-            case .paused(let paused):
-                let downloaded = WordwayDisplayLabels.shared.formatBytesVi(bytes: paused.downloadedBytes)
-                WordwayProgressBar(
-                    progress: min(1.0, max(0.0, Double(item.progressFraction))),
-                    fillColor: WordwayColors.brandTangerine
-                )
-                WordwaySecondaryButton(text: "Tiếp tục tải (\(downloaded))", compact: true) {
-                    store.playSoundEffect(.tap)
-                    _ = store.core.modelPacks.downloadPack(packId: desc.id, allowCellularOverride: nil)
+            case .paused:
+                if item.downloadedBytes > 0 && item.totalBytes > 0 {
+                    WordwayProgressBar(
+                        progress: min(1.0, max(0.0, Double(item.progressFraction))),
+                        fillColor: WordwayColors.brandTangerine
+                    )
+                    Text("Tạm dừng \(item.percent)%")
+                        .font(WordwayFonts.labelNav)
+                        .monospacedDigit()
+                        .foregroundColor(WordwayColors.inkSecondary)
                 }
             case .failed(let failed):
-                Text(failed.messageVi)
+                Text(item.errorMessageVi ?? failed.messageVi)
                     .font(WordwayFonts.labelNav)
                     .foregroundColor(WordwayColors.dangerInk)
-                WordwaySecondaryButton(text: "Thử tải lại", compact: true) {
-                    store.playSoundEffect(.tap)
-                    _ = store.core.modelPacks.downloadPack(packId: desc.id, allowCellularOverride: nil)
-                }
-            case .notDownloaded:
-                WordwayPrimaryButton(text: "Tải về", tone: .tangerine, compact: true) {
-                    store.playSoundEffect(.tap)
-                    _ = store.core.modelPacks.downloadPack(packId: desc.id, allowCellularOverride: nil)
-                }
-            case .mirrorUnavailable(let unavailable):
-                Text(unavailable.noticeVi)
-                    .font(WordwayFonts.labelNav)
-                    .foregroundColor(WordwayColors.inkTertiary)
+            case .installed, .notDownloaded, .mirrorUnavailable:
+                EmptyView()
             }
         }
-        .padding(12)
-        .background(WordwayColors.canvasCream)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(WordwayColors.borderCrisp, lineWidth: 1.2)
-        )
-    }
-
-    // MARK: - Step 8: Offline vs. Moments Account Choice (only when enableMoments == true)
-
-    @ViewBuilder
-    private func accountChoiceStepContent() -> some View {
-        mascotSpeechHeader(
-            pose: .friends,
-            message: "Học ngay trên máy hay kết nối bạn bè?"
-        )
-
-        VStack(spacing: 12) {
-            OnboardingChoiceActionCard(
-                badgeText: "Khuyên dùng",
-                title: "Chạy ngoại tuyến ngay",
-                subtitle: "Học ngay trên máy, không cần tài khoản.",
-                icon: .camera,
-                palette: OnboardingChoicePalette(
-                    badgeBg: WordwayColors.actionGreenSoft,
-                    badgeInk: WordwayColors.pamGoodInk,
-                    accentBg: WordwayColors.heroMintBg,
-                    accentBorder: WordwayColors.actionGreenPrimary,
-                    accentLip: WordwayColors.actionGreenLip,
-                    iconTint: WordwayColors.actionGreenPrimary
-                )
-            ) {
-                finishOnboarding()
-            }
-
-            OnboardingChoiceActionCard(
-                badgeText: "Tùy chọn",
-                title: "Đăng nhập hoặc tạo Moments",
-                subtitle: "Chia sẻ thẻ từ vựng với nhóm bạn thân.",
-                icon: .heart,
-                palette: OnboardingChoicePalette(
-                    badgeBg: WordwayColors.surfaceWarmActive,
-                    badgeInk: WordwayColors.actionOrangeInk,
-                    accentBg: WordwayColors.heroPeachBg,
-                    accentBorder: WordwayColors.actionOrangePrimary,
-                    accentLip: WordwayColors.brandTangerineLip,
-                    iconTint: WordwayColors.actionOrangePrimary
-                )
-            ) {
-                openPreOnboardingAuth()
-            }
-        }
-    }
-
-    // MARK: - Shared Onboarding Building Blocks
-
-    @ViewBuilder
-    private func mascotSpeechHeader(pose: WordwayMascotPose, message: String) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            WordwayMascotView(pose: pose, height: 84, animated: false, showShadow: false)
-            OnboardingSpeechBubble(text: message)
-        }
-    }
-
-    @ViewBuilder
-    private func bottomActionFooter() -> some View {
-        VStack(spacing: 8) {
-            WordwayDivider()
-            VStack(spacing: 8) {
-                switch draft.step {
-                case .welcome:
-                    WordwayPrimaryButton(text: "Bắt đầu", icon: .forward, tone: .tangerine, action: goNext)
-                    if enableMoments {
-                        WordwayGhostButton(text: "Đã có tài khoản? Đăng nhập") {
-                            openPreOnboardingAuth()
-                        }
-                    }
-                case .dailyGoal:
-                    WordwayPrimaryButton(
-                        text: "Mình cam kết!",
-                        icon: .check,
-                        tone: .tangerine,
-                        enabled: draft.canAdvance,
-                        action: goNext
-                    )
-                case .permissions:
-                    WordwayPrimaryButton(text: "Tiếp tục", icon: .forward, tone: .tangerine, action: goNext)
-                    WordwayGhostButton(text: "Để sau", action: goNext)
-                case .aiSetup:
-                    if enableMoments {
-                        WordwayPrimaryButton(
-                            text: "Tiếp tục",
-                            icon: .forward,
-                            tone: .tangerine,
-                            enabled: draft.canAdvance,
-                            action: goNext
-                        )
-                    } else {
-                        WordwayPrimaryButton(
-                            text: "Bắt đầu học ngay",
-                            icon: .check,
-                            tone: .success,
-                            enabled: draft.canAdvance,
-                            action: finishOnboarding
-                        )
-                    }
-                case .accountChoice:
-                    WordwayGhostButton(text: "Đã có tài khoản? Đăng nhập") {
-                        openPreOnboardingAuth()
-                    }
-                default:
-                    WordwayPrimaryButton(
-                        text: "Tiếp tục",
-                        icon: .forward,
-                        tone: .tangerine,
-                        enabled: draft.canAdvance,
-                        action: goNext
-                    )
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
-        }
-        .background(WordwayColors.canvasCream)
-    }
-}
-
-private struct OnboardingChoicePalette {
-    let badgeBg: Color
-    let badgeInk: Color
-    let accentBg: Color
-    let accentBorder: Color
-    let accentLip: Color
-    let iconTint: Color
-}
-
-private struct OnboardingChoiceActionCard: View {
-    let badgeText: String
-    let title: String
-    let subtitle: String
-    let icon: WordwayIconGlyph
-    let palette: OnboardingChoicePalette
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(WordwayColors.surfaceElevated)
-                            .frame(width: 44, height: 44)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(palette.accentBorder.opacity(0.35), lineWidth: 1.5)
-                            )
-                        WordwayIcon(glyph: icon, tint: palette.iconTint, size: 22, filled: true)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        WordwayPillTag(
-                            text: badgeText,
-                            background: palette.badgeBg,
-                            foreground: palette.badgeInk,
-                            borderColor: nil
-                        )
-                        Text(title)
-                            .font(WordwayFonts.titleLarge)
-                            .foregroundColor(WordwayColors.inkPrimary)
-                    }
-                    Spacer()
-                    WordwayIcon(glyph: .forward, tint: palette.iconTint, size: 18)
-                }
-                Text(subtitle)
-                    .font(WordwayFonts.bodySmall)
-                    .foregroundColor(WordwayColors.inkSecondary)
-                    .multilineTextAlignment(.leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(palette.accentBg)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(palette.accentBorder, lineWidth: 2)
-            )
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(palette.accentLip)
-                    .offset(y: 4)
-            )
-            .padding(.bottom, 4)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct OnboardingSpeechBubble: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(WordwayFonts.bodyMedium)
-            .foregroundColor(WordwayColors.inkPrimary)
-            .lineSpacing(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(WordwayColors.surfaceElevated)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(WordwayColors.borderCrisp, lineWidth: 1.5)
-            )
-    }
-}
-
-private struct OnboardingSelectionCard<Content: View>: View {
-    let selected: Bool
-    let action: () -> Void
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                content()
-                ZStack {
-                    Circle()
-                        .fill(selected ? WordwayColors.actionGreenPrimary : WordwayColors.surfaceMuted)
-                        .frame(width: 26, height: 26)
-                        .overlay(
-                            Circle().stroke(
-                                selected ? WordwayColors.actionGreenPrimary : WordwayColors.borderInputRest,
-                                lineWidth: 1.5
-                            )
-                        )
-                    if selected {
-                        WordwayIcon(glyph: .check, tint: WordwayColors.inkOnDark, size: 14, strokeWidth: 2.6)
-                    }
-                }
-            }
-            .padding(14)
-            .background(selected ? WordwayColors.heroPeachBg : WordwayColors.surfaceElevated)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(
-                        selected ? WordwayColors.actionOrangePrimary : WordwayColors.borderCrisp,
-                        lineWidth: selected ? 2 : 1.5
-                    )
-            )
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(selected ? WordwayColors.brandTangerineLip : WordwayColors.lipNeutral)
-                    .offset(y: 3)
-            )
-            .padding(.bottom, 3)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private struct OnboardingSignalBars: View {
-    let filledBars: Int
-    let active: Bool
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            ForEach(1...5, id: \.self) { idx in
-                let barHeight = CGFloat(6 + idx * 4)
-                let filled = idx <= filledBars
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(
-                        filled
-                            ? (active ? WordwayColors.actionOrangePrimary : WordwayColors.actionGreenPrimary)
-                            : WordwayColors.borderCrisp
-                    )
-                    .frame(width: 5, height: barHeight)
-            }
-        }
-        .frame(width: 40, height: 28, alignment: .bottom)
+        .padding(.vertical, 2)
     }
 }

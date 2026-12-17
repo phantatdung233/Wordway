@@ -51,14 +51,15 @@ internal class CardManager(
                 .total_count
         if (existingCount > 0L) return 0
 
-        val starterCards = StarterCardCatalog.cardsFor(targetLanguage)
-        if (starterCards.isEmpty()) return 0
+        val starterSeeds = StarterCardCatalog.seedsFor(targetLanguage)
+        if (starterSeeds.isEmpty()) return 0
 
         val now = clock.utcMs
         val initialSchedule = CardSchedule.initial(todayLocalDay)
         var seededCount = 0
         database.transaction {
-            for (candidate in starterCards) {
+            for (seed in starterSeeds) {
+                val candidate = seed.candidate
                 val canonicalTerm =
                     TermNormalizer.normalizeCanonicalTerm(candidate.canonicalTerm, targetLanguage)
                 if (canonicalTerm.isEmpty()) continue
@@ -67,8 +68,9 @@ internal class CardManager(
                         .trim()
                         .takeIf { it.isNotEmpty() }
                         ?.let { ensureTopicId(it) }
+                val cardId = idGenerator.nextId()
                 database.cardsQueries.insertCard(
-                    id = idGenerator.nextId(),
+                    id = cardId,
                     track_id = trackId,
                     term = candidate.term.trim(),
                     canonical_term = canonicalTerm,
@@ -95,6 +97,20 @@ internal class CardManager(
                     created_at_utc_ms = now,
                     updated_at_utc_ms = now,
                 )
+                seed.stickerUri
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { uri ->
+                        database.cardPhotosQueries.insertCardPhoto(
+                            id = idGenerator.nextId(),
+                            card_id = cardId,
+                            uri = uri,
+                            is_cover = 1L,
+                            captured_at_utc_ms = now,
+                            last_shown_at_utc_ms = null,
+                            shown_count = 0L,
+                        )
+                    }
                 seededCount += 1
             }
         }

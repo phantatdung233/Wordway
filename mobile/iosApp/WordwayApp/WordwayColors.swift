@@ -3,8 +3,8 @@ import SwiftUI
 /// Shared Storybook Tactile color tokens compiled into both `WordwayApp` and
 /// `WordwayMomentWidgetExtension` (single source of truth matching `docs/design/wordway-ui-kit.md`).
 enum WordwayColors {
-    static let canvasCream = Color(hex: 0xFBF8F3)
-    static let surfaceElevated = Color(hex: 0xFFFDF9)
+    static let canvasCream = Color(hex: 0xF8F6F1)
+    static let surfaceElevated = Color(hex: 0xFFFFFF)
     static let surfaceTonal = Color(hex: 0xFFF4E8)
     static let surfaceWarmActive = Color(hex: 0xFFE6CF)
     static let surfaceTrack = Color(hex: 0xF2E9DF)
@@ -13,11 +13,11 @@ enum WordwayColors {
     static let stackPeekMid = Color(hex: 0xF5EDE3)
     static let stackPeekBack = Color(hex: 0xEDE3D6)
 
-    static let borderCrisp = Color(hex: 0xE5DDD2)
+    static let borderCrisp = Color(hex: 0xE5E0D8)
     static let borderTonal = Color(hex: 0xF2DFC8)
     static let borderInteractive = Color(hex: 0x8D8074)
     static let borderInputRest = Color(hex: 0xD9CFC4)
-    static let lipNeutral = Color(hex: 0xDDD2C5)
+    static let lipNeutral = Color(hex: 0xD6CFC5)
     static let lipInk = Color(hex: 0x050404)
 
     static let inkPrimary = Color(hex: 0x211B18)
@@ -57,7 +57,7 @@ enum WordwayColors {
     static let lavenderSoft = Color(hex: 0xF3EEFF)
     static let lavenderInk = Color(hex: 0x5D3FD3)
 
-    static let sunlitCream = Color(hex: 0xFFFBF2)
+    static let sunlitCream = Color(hex: 0xF8F6F1)
     static let heroPeachBg = Color(hex: 0xFFF4E3)
     static let heroMintBg = Color(hex: 0xEAF7EE)
     static let inkWarmBrown = Color(hex: 0x5A3716)

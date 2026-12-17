@@ -27,13 +27,12 @@ final class WordwayStore {
     private let soundEffectsAdapter: IosSoundEffectsBridgeAdapter
     private let speechRecognizerBridgeAdapter: IosSpeechRecognizerBridgeAdapter
     private let speechMemoryGate: SpeechMemoryGate
-    private let neuralTtsBridgeAdapter: IosNeuralTtsBridgeAdapter
-    private let neuralAsrBridgeAdapter: IosNeuralAsrBridgeAdapter
     let tts = IosTextToSpeechAdapter()
     let cameraController = IosCameraController()
     let audioRecorder = IosAudioRecorderAdapter()
     let speechRecognizer: IosSpeechRecognizerAdapter
     private let deviceProbe: IosDeviceCapabilityProbe
+    private let liteRtProfile: IosLiteRtDeviceProfile
 
     @ObservationIgnored private var learnerStateTask: Task<Void, Never>?
     @ObservationIgnored private var askStateTask: Task<Void, Never>?
@@ -45,12 +44,14 @@ final class WordwayStore {
     @ObservationIgnored private var asrEngineTask: Task<Void, Never>?
     @ObservationIgnored private var asrFallbackTask: Task<Void, Never>?
     @ObservationIgnored private var startupReconcileTask: Task<Void, Never>?
+    @ObservationIgnored private var foregroundPrewarmTask: Task<Void, Never>?
 
     var learnerState: LearnerSlice
     var askState: AskSessionState
     var cardsState: CardsSlice
     var modelPacksState: ModelPacksUiState
     var momentsState: MomentsSlice
+    var offlineAiWarmupState: IosOfflineAiWarmupState = .idle
     var lastTtsEngineUsed: String?
     var lastOnnxTtsFallbackReason: String?
     var lastAsrEngineUsed: String?
@@ -59,6 +60,10 @@ final class WordwayStore {
     var statusNotice: String?
     var lastErrorMessage: String?
     var isProcessingPrivacyBlur: Bool = false
+
+    var isLowOverheadThinkingUi: Bool {
+        liteRtProfile.lowOverheadThinkingUi || ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
 
     init(
         databaseName: String = "wordway.db",
@@ -83,7 +88,14 @@ final class WordwayStore {
         let probe = IosDeviceCapabilityProbe()
         let transferAdapter = IosModelPackTransferAdapter()
         let storageAdapter = IosModelPackStorageAdapter()
-        let runtimeAdapter = IosNativeLiteRtRuntimeAdapter()
+        let profile = IosLiteRtDeviceProfile.resolve()
+        var warmupCallback: (@Sendable (IosOfflineAiWarmupState) -> Void)? = nil
+        let runtimeAdapter = IosNativeLiteRtRuntimeAdapter(
+            deviceProfile: profile,
+            onWarmupStateChanged: { nextState in
+                warmupCallback?(nextState)
+            }
+        )
         let imageResizerAdapter = IosImageResizerAdapter()
         let speechAdapter = IosSpeechRecognizerAdapter()
         let soundBridge = IosSoundEffectsBridgeAdapter()
@@ -96,8 +108,6 @@ final class WordwayStore {
                 (coreRef?.learner.state.value.processingMode ?? ProcessingMode.offline) == ProcessingMode.offline
             }
         )
-        let neuralTtsBridge = IosNeuralTtsBridgeAdapter()
-        let neuralAsrBridge = IosNeuralAsrBridgeAdapter()
         let probedTotalRamMb = probe.probe().totalRamMb
         let speechMemoryGate = SpeechMemoryGate(isLowRamConstrained: {
             let assessedRamMb = coreRef?.learner.state.value.deviceAssessment?.capabilities.totalRamMb
@@ -108,10 +118,6 @@ final class WordwayStore {
                 )
             )
         })
-        speechMemoryGate.registerEvictionListener { [weak neuralTtsBridge, weak neuralAsrBridge] in
-            neuralTtsBridge?.evictSessions()
-            neuralAsrBridge?.evictSessions()
-        }
         weak var inferencePortRef: LiteRtOnDeviceInferencePort? = nil
         #if DEBUG
         let allowDemoMomentsFallback = true
@@ -152,11 +158,12 @@ final class WordwayStore {
             soundEffectsBridge: soundBridge,
             speechRecognizerBridge: speechBridge,
             speechMemoryGate: speechMemoryGate,
-            neuralTtsBridge: neuralTtsBridge,
-            neuralAsrBridge: neuralAsrBridge,
+            neuralTtsBridge: nil,
+            neuralAsrBridge: nil,
             preferredTtsPackIdProvider: { coreRef?.learner.current().preferredTtsPackId },
             onTtsFallbackDiagnostic: nil,
-            onAsrFallbackDiagnostic: nil
+            onAsrFallbackDiagnostic: nil,
+            visionMaxLongEdgeOverridePx: KotlinInt(value: Int32(profile.visionMaxLongEdgePx))
         )
         let core = handle.core
         coreRef = core
@@ -176,10 +183,9 @@ final class WordwayStore {
         self.soundEffectsAdapter = soundBridge
         self.speechRecognizerBridgeAdapter = speechBridge
         self.speechMemoryGate = speechMemoryGate
-        self.neuralTtsBridgeAdapter = neuralTtsBridge
-        self.neuralAsrBridgeAdapter = neuralAsrBridge
         self.speechRecognizer = speechAdapter
         self.deviceProbe = probe
+        self.liteRtProfile = profile
         self.core = core
 
         self.learnerState = core.learner.state.value
@@ -191,6 +197,11 @@ final class WordwayStore {
         self.lastOnnxTtsFallbackReason = core.lastOnnxTtsFallbackReason.value
         self.lastAsrEngineUsed = core.lastAsrEngineUsed.value
         self.lastOnnxAsrFallbackReason = core.lastOnnxAsrFallbackReason.value
+        warmupCallback = { [weak self] nextState in
+            Task { @MainActor [weak self] in
+                self?.offlineAiWarmupState = nextState
+            }
+        }
 
         if core.learner.state.value.learner.onboardingCompleted && core.learner.state.value.activeTrack == nil {
             _ = core.learner.createTrack(
@@ -222,6 +233,8 @@ final class WordwayStore {
         self.syncWidgetCache(core.moments.state.value.latestWidgetMoment)
 
         startupReconcileTask = Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
             core.modelPacks.reconcileOnStartup()
             if !Task.isCancelled &&
                 core.learner.state.value.processingMode == ProcessingMode.offline &&
@@ -290,11 +303,10 @@ final class WordwayStore {
 
     deinit {
         startupReconcileTask?.cancel()
+        foregroundPrewarmTask?.cancel()
         httpTransport.cancelAllAskStreams()
         soundEffectsAdapter.stopAll()
         speechMemoryGate.evictAll()
-        neuralTtsBridgeAdapter.evictSessions()
-        neuralAsrBridgeAdapter.evictSessions()
         tts.stop()
         cameraController.stopSessionImmediate()
         let cam = cameraController
@@ -421,8 +433,27 @@ final class WordwayStore {
         core.setBackgroundMusicActive(active: active)
     }
 
-    func setAppForeground(_ inForeground: Bool) {
+    func setAppForeground(_ inForeground: Bool, isBackground: Bool = false) {
         core.setAppForeground(inForeground: inForeground)
+        if inForeground {
+            if offlineAiWarmupState == .idle &&
+                learnerState.processingMode == ProcessingMode.offline &&
+                modelPacksState.isOfflineCoreReady {
+                foregroundPrewarmTask?.cancel()
+                let port = inferencePort
+                foregroundPrewarmTask = Task.detached(priority: .utility) {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled else { return }
+                    try? await port?.prewarmIfReady()
+                }
+            }
+        } else {
+            foregroundPrewarmTask?.cancel()
+            foregroundPrewarmTask = nil
+            if isBackground && liteRtProfile.tier != .flagship {
+                nativeLiteRtRuntimeAdapter.releaseIdleEngine()
+            }
+        }
     }
 
     func setMicrophoneDucking(_ active: Bool) {
@@ -450,6 +481,14 @@ final class WordwayStore {
         let iso = learnerState.activeTrack?.targetLanguage.isoCode ?? "en"
         let lang = LanguageCode.companion.fromIsoCode(isoCode: iso)
         core.ask.speakText(text: term, language: lang)
+    }
+
+    func stopSpeaking() {
+        core.ask.stopTts()
+    }
+
+    func autoClassifyCardTopic(cardId: String) async -> String? {
+        try? await core.cards.autoClassifyCardTopic(cardId: cardId)
     }
 
     func isUtteranceActive(text: String, language: LanguageCode) -> Bool {

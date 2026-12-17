@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import WordwayShared
 
 private enum MomentsFeedSection: String, CaseIterable, Identifiable {
@@ -20,6 +23,30 @@ private func senseAndPhoneticLine(sense: String, phonetic: String) -> String {
     return "\(cleanSense) · \(cleanPhonetic)"
 }
 
+private func interpolateColor(_ from: Color, _ to: Color, fraction: Double) -> Color {
+    let t = min(1.0, max(0.0, fraction))
+    #if canImport(UIKit)
+    var r1: CGFloat = 0
+    var g1: CGFloat = 0
+    var b1: CGFloat = 0
+    var a1: CGFloat = 0
+    var r2: CGFloat = 0
+    var g2: CGFloat = 0
+    var b2: CGFloat = 0
+    var a2: CGFloat = 0
+    if UIColor(from).getRed(&r1, green: &g1, blue: &b1, alpha: &a1),
+       UIColor(to).getRed(&r2, green: &g2, blue: &b2, alpha: &a2) {
+        return Color(
+            red: Double(r1 + (r2 - r1) * t),
+            green: Double(g1 + (g2 - g1) * t),
+            blue: Double(b1 + (b2 - b1) * t),
+            opacity: Double(a1 + (a2 - a1) * t)
+        )
+    }
+    #endif
+    return t >= 0.5 ? to : from
+}
+
 private enum MomentsActiveSheet {
     case none
     case send
@@ -33,19 +60,20 @@ private enum MomentsAuthProviderBadgeKind {
 }
 
 /// Photo-first, minimal-chrome Moments experience mirroring Android `MomentsScreen.kt` (ADR-0012):
-/// - Main screen focuses purely on visual vocabulary Moments & Discover card stack.
+/// - Main screen focuses purely on visual vocabulary Moments & Discover swipe decks.
 /// - Unified 1-screen canvas-first auth (Email OTP at top + `"— hoặc —"` + equal-prominence
 ///   white Google 4-color "G" & dark Apple buttons per Apple Guideline 4.8), reused both in
 ///   the Moments tab and as the non-destructive pre-onboarding full-screen overlay (`onBack`).
-/// - All composer, friend-invite, sent-history, Discover-toggle, and delete-account controls
-///   live inside 3 clean on-demand bottom sheets (`Gửi thẻ`, `Vòng bạn bè`, `Cài đặt Moments`).
+/// - Composer, friend-invite, sent-history, Discover-toggle, and delete-account controls
+///   live inside on-demand bottom sheets (`Gửi Moment`, `Vòng bạn bè`, `Cài đặt Moments`).
 struct MomentsTabView: View {
     var store: WordwayStore
-    var onBack: (() -> Void)? = nil
-    var onAuthSucceeded: () -> Void = {}
     var pendingShareCardId: String? = nil
     var onConsumedPendingShareCardId: () -> Void = {}
     var onOpenCamera: () -> Void = {}
+    var onOpenStreak: () -> Void = {}
+    var onBack: (() -> Void)? = nil
+    var onAuthSucceeded: (() -> Void)? = nil
     var onSheetPresentedChanged: (Bool) -> Void = { _ in }
 
     @State private var section: MomentsFeedSection = .circle
@@ -62,9 +90,12 @@ struct MomentsTabView: View {
     @State private var isAuthBusy: Bool = false
     @State private var authErrorMessage: String? = nil
 
-    // Filter + Composer + Safety
+    // Filter + Swipe Decks + Composer + Safety
     @State private var filterFriendId: String? = nil
+    @State private var skippedCircleIds: Set<String> = []
+    @State private var hasNudgedDiscover: Bool = false
     @State private var inviteCodeInput: String = ""
+    @State private var copiedInviteCode: String? = nil
     @State private var publishToDiscover: Bool = false
     @State private var selectedCardId: String? = nil
     @State private var selectedFriendIds: Set<String> = []
@@ -75,7 +106,10 @@ struct MomentsTabView: View {
     @State private var showDeleteAccountConfirm: Bool = false
 
     private var anySheetOpen: Bool {
-        activeSheet != .none || safetyActionMoment != nil || showDeleteAccountConfirm || store.momentsState.missingTrackRequirement != nil
+        activeSheet != .none
+            || safetyActionMoment != nil
+            || showDeleteAccountConfirm
+            || store.momentsState.missingTrackRequirement != nil
     }
 
     private func openPendingShareIfReady(account: MomentsAccountState) {
@@ -103,40 +137,63 @@ struct MomentsTabView: View {
             guard let fid = filterFriendId else { return store.momentsState.inboxMoments }
             return store.momentsState.inboxMoments.filter { $0.senderAccountId == fid }
         }()
+        let activeCircleDeck = visibleInbox.filter { !skippedCircleIds.contains($0.momentId) }
+        let todayIso = store.core.currentLocalDateIso()
+        let todayLearned = store.learnerState.streak.lastLearningDay == todayIso
+        let streakCount = Int(store.learnerState.streakCount)
 
         ZStack {
             (showUnifiedAuthCanvas ? WordwayColors.canvasCream : WordwayColors.sunlitCream).ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    // 1. Compact Header (signed-in Moments feed; auth canvas brings its own hero header)
+                    // 1. Compact Header (signed-in Moments feed)
                     if !showUnifiedAuthCanvas {
-                        HStack {
-                            Text("Moments")
-                                .font(WordwayFonts.headlineLarge)
-                                .foregroundColor(WordwayColors.inkPrimary)
-                            Spacer()
+                        HStack(spacing: 10) {
                             HStack(spacing: 8) {
-                                Button {
-                                    WordwayHaptics.selection()
-                                    activeSheet = .friends
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        WordwayIcon(glyph: .plus, tint: WordwayColors.actionOrangePrimary, size: 14)
-                                        Text("\(account.circleCount)/\(account.circleLimit) bạn")
-                                            .font(WordwayFonts.labelChip)
-                                            .monospacedDigit()
-                                            .foregroundColor(WordwayColors.inkPrimary)
+                                Text("Moments")
+                                    .font(.custom("Nunito-ExtraBold", size: 28, relativeTo: .largeTitle))
+                                    .foregroundColor(WordwayColors.inkPrimary)
+                                WordwayStreakPill(
+                                    streakCount: streakCount,
+                                    todayLearned: todayLearned,
+                                    compact: true,
+                                    action: onOpenStreak
+                                )
+                            }
+
+                            Spacer()
+
+                            HStack(spacing: 8) {
+                                if !store.momentsState.circleFriends.isEmpty {
+                                    Button {
+                                        WordwayHaptics.selection()
+                                        activeSheet = .friends
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            WordwayIcon(
+                                                glyph: .heart,
+                                                tint: WordwayColors.actionOrangePrimary,
+                                                size: 15
+                                            )
+                                            Text("\(account.circleCount)/\(account.circleLimit) bạn")
+                                                .font(WordwayFonts.labelChip)
+                                                .monospacedDigit()
+                                                .foregroundColor(WordwayColors.inkPrimary)
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .frame(minHeight: 44)
+                                        .background(WordwayColors.surfaceElevated)
+                                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                                .stroke(WordwayColors.borderCrisp, lineWidth: 1.5)
+                                        )
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .frame(minHeight: 44)
-                                    .background(WordwayColors.surfaceElevated)
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(WordwayColors.borderCrisp, lineWidth: 1.5))
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Quản lý vòng bạn bè")
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Quản lý vòng bạn bè, \(account.circleCount) trên \(account.circleLimit) bạn")
 
                                 WordwayIconButton(
                                     glyph: .settings,
@@ -177,52 +234,104 @@ struct MomentsTabView: View {
                         }
 
                         if section == .circle {
-                            // Compact friend filter strip
-                            HStack(spacing: 8) {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 8) {
-                                        WordwayTonalChip(text: "Tất cả", selected: filterFriendId == nil) {
-                                            filterFriendId = nil
-                                        }
-                                        ForEach(store.momentsState.circleFriends, id: \.accountId) { friend in
-                                            WordwayTonalChip(
-                                                text: friend.displayName,
-                                                selected: filterFriendId == friend.accountId
-                                            ) {
-                                                filterFriendId = friend.accountId
+                            if !store.momentsState.circleFriends.isEmpty {
+                                HStack(spacing: 8) {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 8) {
+                                            WordwayTonalChip(text: "Tất cả", selected: filterFriendId == nil) {
+                                                filterFriendId = nil
+                                            }
+                                            ForEach(store.momentsState.circleFriends, id: \.accountId) { friend in
+                                                WordwayTonalChip(
+                                                    text: friend.displayName,
+                                                    selected: filterFriendId == friend.accountId
+                                                ) {
+                                                    filterFriendId = friend.accountId
+                                                }
                                             }
                                         }
-                                        WordwayTonalChip(text: "Mời bạn", icon: .plus, selected: false) {
-                                            activeSheet = .friends
-                                        }
                                     }
-                                }
-                                WordwayIconButton(
-                                    glyph: .refresh,
-                                    size: 44,
-                                    cornerRadius: 12,
-                                    accessibilityLabelText: "Làm mới"
-                                ) {
-                                    store.refreshMoments()
+                                    WordwayIconButton(
+                                        glyph: .refresh,
+                                        size: 44,
+                                        cornerRadius: 12,
+                                        accessibilityLabelText: "Làm mới"
+                                    ) {
+                                        store.refreshMoments()
+                                    }
                                 }
                             }
 
                             if visibleInbox.isEmpty {
                                 emptyFeedCard(hasEligibleCards: !eligibleCards.isEmpty)
+                            } else if let topMoment = activeCircleDeck.first {
+                                let topLang = LanguageCode.companion.fromIsoCode(
+                                    isoCode: topMoment.targetLanguage.isoCode
+                                )
+                                CircleSwipeDeck(
+                                    moment: topMoment,
+                                    remainingCount: activeCircleDeck.count,
+                                    hapticsEnabled: store.learnerState.learner.hapticsEnabled,
+                                    isSpeaking: store.isUtteranceActive(
+                                        text: topMoment.term,
+                                        language: topLang
+                                    ),
+                                    onSpeak: {
+                                        store.speakText(topMoment.term, language: topLang)
+                                    },
+                                    onSaveAndAdvance: {
+                                        if !topMoment.savedLocally {
+                                            store.saveReceivedMoment(momentId: topMoment.momentId)
+                                        }
+                                        skippedCircleIds.insert(topMoment.momentId)
+                                    },
+                                    onSkip: {
+                                        skippedCircleIds.insert(topMoment.momentId)
+                                    },
+                                    onOpenSafety: {
+                                        safetyActionMoment = topMoment
+                                    }
+                                )
                             } else {
-                                ForEach(visibleInbox, id: \.momentId) { moment in
-                                    photoMomentCard(moment)
+                                WordwayCard(cornerRadius: 24, padding: 20, showBottomLip: true) {
+                                    VStack(spacing: 10) {
+                                        WordwayMascotView(
+                                            pose: .friends,
+                                            height: 96,
+                                            animated: true,
+                                            showShadow: false
+                                        )
+                                        Text("Bạn đã lướt hết thẻ từ bạn bè")
+                                            .font(WordwayFonts.titleMedium)
+                                            .multilineTextAlignment(.center)
+                                        WordwayPrimaryButton(
+                                            text: "Xem lại từ đầu",
+                                            icon: .refresh,
+                                            tone: .tangerine,
+                                            compact: true
+                                        ) {
+                                            skippedCircleIds = []
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
                                 }
                             }
                         } else {
-                            // Discover tab — pure card stack
+                            // Discover tab — pure Tinder card stack
                             if !account.discoverEnabled {
                                 discoverOptInCard()
                             } else if let topItem = store.momentsState.discoverFeed.first {
-                                let topLang = LanguageCode.companion.fromIsoCode(isoCode: topItem.targetLanguage.isoCode)
+                                let topLang = LanguageCode.companion.fromIsoCode(
+                                    isoCode: topItem.targetLanguage.isoCode
+                                )
+                                let nextItem = store.momentsState.discoverFeed.dropFirst().first
                                 DiscoverCardStackView(
                                     item: topItem,
+                                    nextItem: nextItem,
                                     remainingCount: store.momentsState.discoverFeed.count,
+                                    shouldPeekNudge: !hasNudgedDiscover,
+                                    onPeekNudgeFinished: { hasNudgedDiscover = true },
+                                    hapticsEnabled: store.learnerState.learner.hapticsEnabled,
                                     isSpeaking: store.isUtteranceActive(
                                         text: topItem.term,
                                         language: topLang
@@ -235,14 +344,25 @@ struct MomentsTabView: View {
                                     onRefresh: { store.refreshDiscoverFeed() },
                                     onReport: { store.reportDiscoverMoment(momentId: topItem.momentId) }
                                 )
+                                .id("discover-stack-\(topItem.momentId)")
                             } else {
                                 WordwayCard(cornerRadius: 24, padding: 20, showBottomLip: true) {
                                     VStack(spacing: 10) {
-                                        WordwayMascotView(pose: .explore, height: 104, animated: false, showShadow: false)
+                                        WordwayMascotView(
+                                            pose: .explore,
+                                            height: 104,
+                                            animated: true,
+                                            showShadow: false
+                                        )
                                         Text(store.momentsState.discoverExhaustedNoticeVi ?? "Bạn đã xem hết thẻ mới hôm nay")
                                             .font(WordwayFonts.titleMedium)
                                             .multilineTextAlignment(.center)
-                                        WordwayPrimaryButton(text: "Tải thêm thẻ mới", icon: .refresh, tone: .tangerine, compact: true) {
+                                        WordwayPrimaryButton(
+                                            text: "Tải thêm thẻ mới",
+                                            icon: .refresh,
+                                            tone: .tangerine,
+                                            compact: true
+                                        ) {
                                             store.refreshDiscoverFeed()
                                         }
                                     }
@@ -252,12 +372,12 @@ struct MomentsTabView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, showUnifiedAuthCanvas ? 20 : 16)
                 .padding(.top, 14)
                 .padding(.bottom, !showUnifiedAuthCanvas && section == .circle ? 154 : (onBack != nil ? 36 : 92))
             }
 
-            // Floating compact "+ Gửi thẻ" CTA shown when browsing received moments
+            // Floating compact "Gửi thẻ" CTA shown when browsing received moments
             if !showUnifiedAuthCanvas && section == .circle && !visibleInbox.isEmpty {
                 VStack {
                     Spacer()
@@ -326,6 +446,9 @@ struct MomentsTabView: View {
         .onAppear {
             openPendingShareIfReady(account: account)
         }
+        .onChange(of: filterFriendId) { _, _ in
+            skippedCircleIds = []
+        }
         .onChange(of: pendingShareCardId) { _, _ in
             openPendingShareIfReady(account: store.momentsState.account)
         }
@@ -340,91 +463,6 @@ struct MomentsTabView: View {
         .onDisappear {
             otpCooldownTask?.cancel()
             otpCooldownTask = nil
-        }
-    }
-
-    @ViewBuilder
-    private func photoMomentCard(_ moment: CachedMoment) -> some View {
-        WordwayCard(cornerRadius: 26, padding: 12, showBottomLip: true) {
-            ZStack {
-                WordwayPhotoVisual(
-                    photoUri: moment.photoUrl,
-                    label: moment.term,
-                    height: 310,
-                    cornerRadius: 26,
-                    background: WordwayColors.surfaceTonal,
-                    withBottomScrim: true
-                )
-
-                VStack {
-                    HStack {
-                        Text("\(moment.senderDisplayName) · \(moment.targetLanguage.isoCode.uppercased())")
-                            .font(WordwayFonts.labelChip)
-                            .foregroundColor(WordwayColors.inkOnDark)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(WordwayColors.cameraGlass)
-                            .clipShape(Capsule())
-                        Spacer()
-                        Button { safetyActionMoment = moment } label: {
-                            WordwayIcon(glyph: .flag, tint: WordwayColors.inkOnDark.opacity(0.86), size: 17)
-                                .frame(width: 44, height: 44)
-                                .background(WordwayColors.cameraGlass)
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Tùy chọn an toàn")
-                    }
-                    Spacer()
-                    HStack(alignment: .bottom, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(moment.term)
-                                .font(WordwayFonts.headlineLarge)
-                                .foregroundColor(WordwayColors.inkOnDark)
-                            Text(senseAndPhoneticLine(sense: moment.sense, phonetic: moment.phonetic))
-                                .font(WordwayFonts.bodyMedium)
-                                .foregroundColor(WordwayColors.inkOnDark.opacity(0.92))
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                        let momentLang = LanguageCode.companion.fromIsoCode(isoCode: moment.targetLanguage.isoCode)
-                        let isMomentSpeaking = store.isUtteranceActive(
-                            text: moment.term,
-                            language: momentLang
-                        )
-                        Button {
-                            store.speakText(moment.term, language: momentLang)
-                        } label: {
-                            WordwayIcon(glyph: .speaker, tint: WordwayColors.inkPrimary, size: 19)
-                                .frame(width: 44, height: 44)
-                                .background(WordwayColors.brandTangerine)
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(WordwayColors.surfaceElevated, lineWidth: 2))
-                                .overlay(
-                                    WordwayTtsPulseRing(
-                                        active: isMomentSpeaking,
-                                        shape: Circle(),
-                                        tint: WordwayColors.brandTangerine
-                                    )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Nghe phát âm")
-                    }
-                }
-                .padding(14)
-            }
-            .frame(height: 310)
-
-            WordwayPrimaryButton(
-                text: moment.savedLocally ? "Đã lưu vào Bộ thẻ" : "Lưu vào Bộ thẻ",
-                icon: .check,
-                tone: .success,
-                compact: true,
-                enabled: !moment.savedLocally
-            ) {
-                store.saveReceivedMoment(momentId: moment.momentId)
-            }
         }
     }
 
@@ -657,19 +695,34 @@ struct MomentsTabView: View {
         WordwayBottomSheetOverlay(
             title: "Vòng bạn bè (\(account.circleCount)/\(account.circleLimit))",
             subtitle: "Kết nối bằng mã mời",
-            badgeIcon: .plus,
+            badgeIcon: .heart,
             headerTint: WordwayColors.heroMintBg,
             onDismiss: { activeSheet = .none }
         ) {
             WordwayPrimaryButton(text: "Tạo mã mời mới", icon: .plus, tone: .tangerine, compact: true) {
+                copiedInviteCode = nil
                 store.createFriendInvite()
             }
             if let code = store.momentsState.latestInvite?.inviteCode {
-                WordwayNoticeBanner(text: "Mã mời của bạn: \(code)")
+                WordwayNoticeBanner(
+                    text: "Mã mời của bạn: \(code)",
+                    actionLabel: copiedInviteCode == code ? "Đã chép" : "Sao chép"
+                ) {
+                    #if canImport(UIKit)
+                    UIPasteboard.general.string = code
+                    #endif
+                    WordwayHaptics.success(enabled: store.learnerState.learner.hapticsEnabled)
+                    copiedInviteCode = code
+                }
             }
             HStack(alignment: .bottom, spacing: 8) {
                 WordwayTextField(label: "Nhập mã mời bạn", placeholder: "Nhập mã mời từ bạn bè", text: $inviteCodeInput)
-                WordwayPrimaryButton(text: "Kết bạn", tone: .success, compact: true, enabled: !inviteCodeInput.trimmingCharacters(in: .whitespaces).isEmpty) {
+                WordwayPrimaryButton(
+                    text: "Kết bạn",
+                    tone: .success,
+                    compact: true,
+                    enabled: !inviteCodeInput.trimmingCharacters(in: .whitespaces).isEmpty
+                ) {
                     store.acceptFriendInvite(code: inviteCodeInput)
                     inviteCodeInput = ""
                 }
@@ -702,80 +755,182 @@ struct MomentsTabView: View {
 
     @ViewBuilder
     private func momentsSettingsSheet(account: MomentsAccountState) -> some View {
+        let displayName = account.displayName ?? "Tài khoản Moments"
+        let sentMoments = store.momentsState.sentMoments
+
         WordwayBottomSheetOverlay(
             title: "Cài đặt Moments",
-            subtitle: "\(account.displayName ?? "Tài khoản Moments") · Vòng bạn \(account.circleCount)/\(account.circleLimit)",
+            subtitle: nil,
             badgeIcon: .settings,
             headerTint: WordwayColors.surfaceTonal,
             onDismiss: { activeSheet = .none }
         ) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Khám phá cộng đồng").font(WordwayFonts.titleSmall)
-                    Text("Bộ thẻ cá nhân luôn riêng tư trên máy.")
-                        .font(WordwayFonts.labelNav)
-                        .foregroundColor(WordwayColors.inkSecondary)
+            // 1. Compact Profile Card
+            WordwayCard(
+                cornerRadius: 18,
+                padding: 14,
+                background: WordwayColors.heroPeachBg,
+                borderColor: WordwayColors.borderTonal,
+                showBottomLip: false
+            ) {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(WordwayColors.actionOrangePrimary)
+                        .frame(width: 40, height: 40)
+                        .overlay(
+                            Text(WordwayUiTextFormatters.shared.monogramInitialFor(label: displayName))
+                                .font(WordwayFonts.titleMedium)
+                                .fontWeight(.heavy)
+                                .foregroundColor(WordwayColors.inkOnDark)
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(displayName)
+                            .font(WordwayFonts.titleMedium)
+                            .foregroundColor(WordwayColors.inkPrimary)
+                            .lineLimit(1)
+                        Text("\(account.circleCount)/\(account.circleLimit) bạn thân")
+                            .font(WordwayFonts.labelNav)
+                            .monospacedDigit()
+                            .foregroundColor(WordwayColors.inkSecondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer()
-                WordwayToggle(
-                    isOn: Binding(
-                        get: { account.discoverEnabled },
-                        set: { store.setDiscoverEnabled($0) }
-                    ),
-                    accessibilityLabelText: "Khám phá cộng đồng"
-                )
-            }
-            .padding(14)
-            .background(WordwayColors.canvasCream)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            WordwaySecondaryButton(text: "Đồng bộ hộp thư & widget", icon: .refresh, compact: true) {
-                store.refreshMoments()
             }
 
-            if !store.momentsState.sentMoments.isEmpty {
+            // 2. Essential Controls Card
+            WordwayCard(
+                cornerRadius: 18,
+                padding: 14,
+                background: WordwayColors.surfaceElevated,
+                borderColor: WordwayColors.borderCrisp,
+                showBottomLip: false
+            ) {
+                HStack {
+                    Text("Khám phá cộng đồng")
+                        .font(WordwayFonts.titleSmall)
+                        .foregroundColor(WordwayColors.inkPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    WordwayToggle(
+                        isOn: Binding(
+                            get: { account.discoverEnabled },
+                            set: { store.setDiscoverEnabled($0) }
+                        ),
+                        accessibilityLabelText: "Khám phá cộng đồng"
+                    )
+                }
+
                 WordwayDivider()
-                Text("Thẻ đã gửi (\(store.momentsState.sentMoments.count))")
-                    .font(WordwayFonts.titleSmall)
+
+                Button {
+                    WordwayHaptics.selection()
+                    store.refreshMoments()
+                } label: {
+                    HStack(spacing: 12) {
+                        WordwayIcon(glyph: .refresh, tint: WordwayColors.actionGreenPrimary, size: 18)
+                        Text("Đồng bộ ngay")
+                            .font(WordwayFonts.titleSmall)
+                            .foregroundColor(WordwayColors.inkPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        WordwayIcon(glyph: .chevronRight, tint: WordwayColors.inkTertiary, size: 16)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            // 3. Sent Moments Card (only shown when non-empty, up to 6)
+            if !sentMoments.isEmpty {
+                Text("Thẻ đã gửi (\(sentMoments.count))")
+                    .font(WordwayFonts.labelChip)
                     .monospacedDigit()
-                ForEach(store.momentsState.sentMoments.prefix(6), id: \.moment.momentId) { sent in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(sent.moment.term).font(WordwayFonts.titleSmall)
-                            Text("\(sent.saveCount) lượt lưu")
-                                .font(WordwayFonts.labelNav)
-                                .monospacedDigit()
-                                .foregroundColor(WordwayColors.inkSecondary)
+                    .foregroundColor(WordwayColors.inkSecondary)
+
+                WordwayCard(
+                    cornerRadius: 18,
+                    padding: 14,
+                    background: WordwayColors.surfaceElevated,
+                    borderColor: WordwayColors.borderCrisp,
+                    showBottomLip: false
+                ) {
+                    let visibleSent = Array(sentMoments.prefix(6))
+                    ForEach(Array(visibleSent.enumerated()), id: \.element.moment.momentId) { idx, sent in
+                        HStack(spacing: 10) {
+                            WordwayPhotoVisual(
+                                photoUri: sent.moment.photoUrl,
+                                label: sent.moment.term,
+                                height: 40,
+                                cornerRadius: 10
+                            )
+                            .frame(width: 40, height: 40)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(sent.moment.term)
+                                    .font(WordwayFonts.titleSmall)
+                                    .foregroundColor(WordwayColors.inkPrimary)
+                                    .lineLimit(1)
+                                Text("\(sent.saveCount) lưu")
+                                    .font(WordwayFonts.labelNav)
+                                    .monospacedDigit()
+                                    .foregroundColor(WordwayColors.inkSecondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            WordwayGhostButton(text: "Thu hồi", isDanger: true) {
+                                store.withdrawMoment(momentId: sent.moment.momentId)
+                            }
                         }
-                        Spacer()
-                        WordwayGhostButton(text: "Thu hồi", isDanger: true) {
-                            store.withdrawMoment(momentId: sent.moment.momentId)
+                        if idx < visibleSent.count - 1 {
+                            WordwayDivider()
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(WordwayColors.canvasCream)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
             }
 
-            WordwayDivider()
-            VStack(alignment: .leading, spacing: 8) {
-                WordwaySecondaryButton(text: "Đăng xuất Moments", compact: true) {
+            // 4. Account Actions Card
+            WordwayCard(
+                cornerRadius: 18,
+                padding: 14,
+                background: WordwayColors.surfaceElevated,
+                borderColor: WordwayColors.borderCrisp,
+                showBottomLip: false
+            ) {
+                Button {
                     activeSheet = .none
                     Task {
                         await store.signOutMomentsAccount()
                     }
+                } label: {
+                    HStack(spacing: 12) {
+                        WordwayIcon(glyph: .back, tint: WordwayColors.inkSecondary, size: 18)
+                        Text("Đăng xuất Moments")
+                            .font(WordwayFonts.titleSmall)
+                            .foregroundColor(WordwayColors.inkPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        WordwayIcon(glyph: .chevronRight, tint: WordwayColors.inkTertiary, size: 16)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                Text("Bộ thẻ và chuỗi ngày trên máy vẫn giữ nguyên.")
-                    .font(WordwayFonts.labelNav)
-                    .foregroundColor(WordwayColors.inkSecondary)
-            }
+                .buttonStyle(.plain)
 
-            WordwayDivider()
-            WordwayGhostButton(text: "Xóa tài khoản Moments", icon: .trash, isDanger: true) {
-                activeSheet = .none
-                showDeleteAccountConfirm = true
+                WordwayDivider()
+
+                Button {
+                    activeSheet = .none
+                    showDeleteAccountConfirm = true
+                } label: {
+                    HStack(spacing: 12) {
+                        WordwayIcon(glyph: .trash, tint: WordwayColors.dangerInk, size: 18)
+                        Text("Xóa tài khoản Moments")
+                            .font(WordwayFonts.titleSmall)
+                            .foregroundColor(WordwayColors.dangerInk)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         } footerContent: {
             EmptyView()
@@ -812,10 +967,15 @@ struct MomentsTabView: View {
         let cleanedCode = otpCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSixDigitCode = cleanedCode.count == 6 && cleanedCode.allSatisfy(\.isNumber)
 
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             if let onBack {
                 HStack {
-                    WordwayTonalChip(text: "Quay lại", icon: .back) {
+                    WordwayIconButton(
+                        glyph: .back,
+                        size: 44,
+                        cornerRadius: 14,
+                        accessibilityLabelText: "Quay lại"
+                    ) {
                         store.playSoundEffect(.tap)
                         onBack()
                     }
@@ -825,12 +985,12 @@ struct MomentsTabView: View {
 
             // 1. Clean full-canvas Hero (zero nested card frame)
             VStack(spacing: 8) {
-                WordwayMascotView(pose: .friends, height: 92, animated: false, showShadow: false)
+                WordwayMascotView(pose: .friends, height: 88, animated: true, showShadow: false)
                 Text("Đăng nhập hoặc tạo Moments")
-                    .font(WordwayFonts.headlineLarge)
+                    .font(WordwayFonts.headlineSmall)
                     .foregroundColor(WordwayColors.inkPrimary)
                     .multilineTextAlignment(.center)
-                Text("Chia sẻ thẻ từ vựng với nhóm bạn thân.")
+                Text("Kết nối vòng bạn bè và chia sẻ thẻ từ vựng.")
                     .font(WordwayFonts.bodySmall)
                     .foregroundColor(WordwayColors.inkSecondary)
                     .multilineTextAlignment(.center)
@@ -845,6 +1005,10 @@ struct MomentsTabView: View {
 
             // 2. Email OTP immediately visible at top
             VStack(alignment: .leading, spacing: 10) {
+                Text("Tiếp tục bằng Email OTP")
+                    .font(WordwayFonts.titleSmall)
+                    .foregroundColor(WordwayColors.inkPrimary)
+
                 HStack(alignment: .bottom, spacing: 8) {
                     WordwayTextField(
                         label: "Email của bạn",
@@ -909,7 +1073,7 @@ struct MomentsTabView: View {
                 )
 
                 WordwayPrimaryButton(
-                    text: "Tiếp tục",
+                    text: isAuthBusy ? "Đang xác thực..." : "Tiếp tục",
                     icon: .check,
                     tone: .burntOrange,
                     enabled: !isAuthBusy && !trimmedEmail.isEmpty && isSixDigitCode
@@ -925,10 +1089,10 @@ struct MomentsTabView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 2)
 
-            // 4. Separated equal-prominence Social Sign-In buttons (Apple Guideline 4.8)
+            // 4. Equal-prominence Social Sign-In buttons (Apple Guideline 4.8)
             VStack(spacing: 10) {
                 MomentsAuthProviderButton(
-                    title: "Tiếp tục với Google",
+                    title: isAuthBusy ? "Đang xác thực..." : "Tiếp tục với Google",
                     badge: .google,
                     faceColor: Color.white,
                     lipColor: WordwayColors.lipNeutral,
@@ -940,7 +1104,7 @@ struct MomentsTabView: View {
                 }
 
                 MomentsAuthProviderButton(
-                    title: "Tiếp tục với Apple",
+                    title: isAuthBusy ? "Đang xác thực..." : "Tiếp tục với Apple",
                     badge: .apple,
                     faceColor: WordwayColors.cameraDark,
                     lipColor: WordwayColors.lipInk,
@@ -950,13 +1114,6 @@ struct MomentsTabView: View {
                 ) {
                     Task { await runAppleAuth() }
                 }
-            }
-
-            if isAuthBusy {
-                Text("Đang xác thực tài khoản Moments...")
-                    .font(WordwayFonts.labelChip)
-                    .foregroundColor(WordwayColors.inkSecondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
             }
         }
         .padding(.horizontal, 4)
@@ -1085,7 +1242,7 @@ struct MomentsTabView: View {
             otpCooldownTask?.cancel()
             otpCooldownTask = nil
             otpCooldownSeconds = 0
-            onAuthSucceeded()
+            onAuthSucceeded?()
         case .accountNotFound(let notFound):
             authErrorMessage = notFound.messageVi
         case .accountAlreadyExists(let exists):
@@ -1116,6 +1273,288 @@ struct MomentsTabView: View {
                 }
             }
         }
+    }
+}
+
+private struct CircleSwipeDeck: View {
+    let moment: CachedMoment
+    let remainingCount: Int
+    let hapticsEnabled: Bool
+    var isSpeaking: Bool = false
+    let onSpeak: () -> Void
+    let onSaveAndAdvance: () -> Void
+    let onSkip: () -> Void
+    let onOpenSafety: () -> Void
+
+    @State private var offsetX: CGFloat = 0
+    @State private var isCommitting: Bool = false
+
+    private let cardHeight: CGFloat = 352
+    private let threshold: CGFloat = 108
+
+    private func resetDrag() {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
+            offsetX = 0
+        }
+    }
+
+    var body: some View {
+        let rightAlpha = min(1.0, max(0.0, (Double(offsetX) - 24.0) / Double(threshold - 24.0)))
+        let leftAlpha = min(1.0, max(0.0, (Double(-offsetX) - 24.0) / Double(threshold - 24.0)))
+        let rotationDeg = min(14.0, max(-14.0, Double(offsetX) / 24.0))
+
+        VStack(spacing: 12) {
+            ZStack(alignment: .top) {
+                if remainingCount >= 3 {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(WordwayColors.stackPeekBack)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                .stroke(WordwayColors.borderCrisp, lineWidth: 1.5)
+                        )
+                        .frame(height: cardHeight)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 20)
+                }
+
+                if remainingCount >= 2 {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(WordwayColors.stackPeekMid)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                .stroke(WordwayColors.borderCrisp, lineWidth: 1.5)
+                        )
+                        .frame(height: cardHeight)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 10)
+                }
+
+                ZStack {
+                    WordwayPhotoVisual(
+                        photoUri: moment.photoUrl,
+                        label: moment.term,
+                        height: cardHeight,
+                        cornerRadius: 26,
+                        background: WordwayColors.surfaceTonal,
+                        withBottomScrim: true
+                    )
+
+                    VStack {
+                        HStack {
+                            HStack(spacing: 6) {
+                                Text(moment.senderDisplayName)
+                                    .font(WordwayFonts.labelChip)
+                                    .foregroundColor(WordwayColors.inkOnDark)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(WordwayColors.cameraGlass)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(WordwayColors.cameraGlassStroke, lineWidth: 1)
+                                    )
+
+                                WordwayPillTag(
+                                    text: moment.targetLanguage.isoCode.uppercased(),
+                                    background: WordwayColors.cameraGlass,
+                                    foreground: WordwayColors.inkOnDark,
+                                    borderColor: WordwayColors.cameraGlassStroke
+                                )
+
+                                if moment.savedLocally {
+                                    WordwayPillTag(
+                                        text: "Đã lưu",
+                                        icon: .check,
+                                        background: WordwayColors.actionGreenSoft,
+                                        foreground: WordwayColors.pamGoodInk,
+                                        borderColor: nil
+                                    )
+                                }
+                            }
+
+                            Spacer()
+
+                            Button(action: onOpenSafety) {
+                                Circle()
+                                    .fill(WordwayColors.cameraGlass)
+                                    .frame(width: 44, height: 44)
+                                    .overlay(
+                                        Circle().stroke(WordwayColors.cameraGlassStroke, lineWidth: 1)
+                                    )
+                                    .overlay(
+                                        WordwayIcon(
+                                            glyph: .flag,
+                                            tint: WordwayColors.inkOnDark.opacity(0.86),
+                                            size: 16
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Tùy chọn an toàn và báo cáo")
+                        }
+
+                        Spacer()
+
+                        HStack(alignment: .bottom, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(moment.term)
+                                    .font(WordwayFonts.headlineLarge)
+                                    .foregroundColor(WordwayColors.inkOnDark)
+                                Text(senseAndPhoneticLine(sense: moment.sense, phonetic: moment.phonetic))
+                                    .font(WordwayFonts.bodyMedium)
+                                    .foregroundColor(WordwayColors.inkOnDark.opacity(0.92))
+                                    .lineLimit(2)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button(action: onSpeak) {
+                                Circle()
+                                    .fill(WordwayColors.brandTangerine)
+                                    .frame(width: 44, height: 44)
+                                    .overlay(
+                                        Circle().stroke(WordwayColors.surfaceElevated, lineWidth: 2)
+                                    )
+                                    .overlay(
+                                        WordwaySpeakerGlyph(
+                                            isActive: isSpeaking,
+                                            tint: WordwayColors.inkPrimary,
+                                            iconSize: 20
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Nghe phát âm từ")
+                        }
+                    }
+                    .padding(14)
+
+                    // Tilted swipe stamps
+                    if rightAlpha > 0.02 {
+                        VStack {
+                            HStack {
+                                Text(moment.savedLocally ? "ĐÃ LƯU" : "LƯU THẺ")
+                                    .font(WordwayFonts.titleMedium)
+                                    .fontWeight(.heavy)
+                                    .foregroundColor(WordwayColors.pamGoodInk)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .background(WordwayColors.actionGreenSoft.opacity(0.92))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(WordwayColors.actionGreenPrimary, lineWidth: 2.5)
+                                    )
+                                    .rotationEffect(.degrees(-12))
+                                    .opacity(rightAlpha)
+                                    .padding(.leading, 24)
+                                    .padding(.top, 70)
+                                Spacer()
+                            }
+                            Spacer()
+                        }
+                        .allowsHitTesting(false)
+                    }
+
+                    if leftAlpha > 0.02 {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                Text("TIẾP THEO")
+                                    .font(WordwayFonts.titleMedium)
+                                    .fontWeight(.heavy)
+                                    .foregroundColor(WordwayColors.dangerInk)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .background(WordwayColors.dangerSoft.opacity(0.92))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(WordwayColors.dangerPrimary, lineWidth: 2.5)
+                                    )
+                                    .rotationEffect(.degrees(12))
+                                    .opacity(leftAlpha)
+                                    .padding(.trailing, 24)
+                                    .padding(.top, 70)
+                            }
+                            Spacer()
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+                .frame(height: cardHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .stroke(WordwayColors.borderCrisp, lineWidth: 2)
+                )
+                .offset(x: offsetX)
+                .rotationEffect(.degrees(rotationDeg))
+                .gesture(
+                    DragGesture(minimumDistance: 12)
+                        .onChanged { value in
+                            guard !isCommitting else { return }
+                            offsetX = value.translation.width
+                        }
+                        .onEnded { value in
+                            guard !isCommitting else { return }
+                            let currentX = value.translation.width
+                            if currentX >= threshold {
+                                isCommitting = true
+                                WordwayHaptics.success(enabled: hapticsEnabled)
+                                withAnimation(.easeOut(duration: 0.19)) {
+                                    offsetX = 480
+                                }
+                                Task {
+                                    try? await Task.sleep(for: .milliseconds(195))
+                                    await MainActor.run {
+                                        onSaveAndAdvance()
+                                    }
+                                }
+                            } else if currentX <= -threshold {
+                                isCommitting = true
+                                WordwayHaptics.selection(enabled: hapticsEnabled)
+                                withAnimation(.easeOut(duration: 0.19)) {
+                                    offsetX = -480
+                                }
+                                Task {
+                                    try? await Task.sleep(for: .milliseconds(195))
+                                    await MainActor.run {
+                                        onSkip()
+                                    }
+                                }
+                            } else {
+                                resetDrag()
+                            }
+                        }
+                )
+            }
+
+            SwipeHintBar(remainingCount: remainingCount, leftLabel: "thẻ tiếp")
+        }
+        .onChange(of: moment.momentId) { _, _ in
+            offsetX = 0
+            isCommitting = false
+        }
+    }
+}
+
+private struct SwipeHintBar: View {
+    let remainingCount: Int
+    let leftLabel: String
+
+    var body: some View {
+        HStack {
+            Text("Quẹt trái \(leftLabel), quẹt phải lưu thẻ")
+                .font(WordwayFonts.labelNav)
+                .foregroundColor(WordwayColors.inkSecondary)
+            Spacer()
+            Text("1/\(remainingCount)")
+                .font(WordwayFonts.labelChip)
+                .monospacedDigit()
+                .fontWeight(.bold)
+                .foregroundColor(WordwayColors.actionOrangeInk)
+        }
+        .padding(.horizontal, 6)
     }
 }
 
@@ -1172,7 +1611,6 @@ private struct MomentsAuthProviderBadge: View {
         Group {
             switch kind {
             case .apple:
-                // Official Apple trademark SF Symbol for Sign in with Apple HIG compliance.
                 Image(systemName: "apple.logo")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(tint)
@@ -1186,7 +1624,11 @@ private struct MomentsAuthProviderBadge: View {
 
 private struct DiscoverCardStackView: View {
     let item: DiscoverMoment
+    var nextItem: DiscoverMoment? = nil
     let remainingCount: Int
+    var shouldPeekNudge: Bool = false
+    var onPeekNudgeFinished: () -> Void = {}
+    var hapticsEnabled: Bool = true
     var isSpeaking: Bool = false
     let onSpeak: () -> Void
     let onSave: () -> Void
@@ -1194,36 +1636,122 @@ private struct DiscoverCardStackView: View {
     let onRefresh: () -> Void
     let onReport: () -> Void
 
+    @State private var offsetX: CGFloat = 0
+    @State private var isCommitting: Bool = false
+    @State private var crossedThresholdHaptic: Bool = false
+    @State private var userInteracted: Bool = false
+
+    private let cardHeight: CGFloat = 368
+    private let threshold: CGFloat = 108
+
+    private func triggerFling(save: Bool) {
+        guard !isCommitting else { return }
+        userInteracted = true
+        onPeekNudgeFinished()
+        isCommitting = true
+        if save {
+            WordwayHaptics.success(enabled: hapticsEnabled)
+        } else {
+            WordwayHaptics.selection(enabled: hapticsEnabled)
+        }
+        withAnimation(.easeOut(duration: 0.23)) {
+            offsetX = save ? 520 : -520
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(235))
+            await MainActor.run {
+                if save {
+                    onSave()
+                } else {
+                    onNext()
+                }
+            }
+        }
+    }
+
     var body: some View {
         let sourceBadge = item.isOfficialSeed ? "Từ Wordway" : item.senderDisplayName
-        let difficultyLabel = WordwayDisplayLabels.shared.difficultyCode(
-            targetLanguage: item.targetLanguage,
-            difficulty: item.difficulty
-        )
-        VStack(spacing: 14) {
+        let dragProgress = min(1.0, max(-1.0, Double(offsetX / threshold)))
+        let rightProgress = max(0.0, dragProgress)
+        let leftProgress = max(0.0, -dragProgress)
+        let absProgress = abs(dragProgress)
+
+        let dynamicBorder: Color = {
+            if rightProgress > 0.04 {
+                return interpolateColor(WordwayColors.borderCrisp, WordwayColors.actionGreenPrimary, fraction: rightProgress)
+            }
+            if leftProgress > 0.04 {
+                return interpolateColor(WordwayColors.borderCrisp, WordwayColors.dangerPrimary, fraction: leftProgress)
+            }
+            return WordwayColors.borderCrisp
+        }()
+
+        VStack(spacing: 16) {
             ZStack(alignment: .top) {
+                // Layer 3 back card lifts dynamically
                 if remainingCount >= 3 {
+                    let backScale = 0.89 + 0.05 * absProgress
+                    let backOffsetY = 22.0 - 11.0 * absProgress
                     RoundedRectangle(cornerRadius: 28, style: .continuous)
                         .fill(WordwayColors.stackPeekBack)
-                        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(WordwayColors.borderCrisp, lineWidth: 1.5))
-                        .frame(height: 368)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 22)
-                }
-                if remainingCount >= 2 {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .fill(WordwayColors.stackPeekMid)
-                        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(WordwayColors.borderCrisp, lineWidth: 1.5))
-                        .frame(height: 368)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 11)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                .stroke(WordwayColors.borderCrisp, lineWidth: 1.5)
+                        )
+                        .frame(height: cardHeight)
+                        .scaleEffect(backScale)
+                        .offset(y: backOffsetY)
                 }
 
+                // Layer 2 next card preview rises smoothly
+                if remainingCount >= 2 {
+                    let midScale = 0.945 + 0.055 * absProgress
+                    let midOffsetY = 11.0 * (1.0 - absProgress)
+                    let midAlpha = 0.82 + 0.18 * absProgress
+                    ZStack(alignment: .bottomLeading) {
+                        if let nextItem {
+                            WordwayPhotoVisual(
+                                photoUri: nextItem.photoUrl,
+                                label: nextItem.topic,
+                                height: cardHeight,
+                                cornerRadius: 28,
+                                background: WordwayColors.stackPeekMid,
+                                withBottomScrim: true
+                            )
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(nextItem.term)
+                                    .font(WordwayFonts.headlineSmall)
+                                    .foregroundColor(WordwayColors.inkOnDark.opacity(0.9))
+                                let nextSense = nextItem.sense.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !nextSense.isEmpty {
+                                    Text(nextSense)
+                                        .font(WordwayFonts.bodySmall)
+                                        .foregroundColor(WordwayColors.inkOnDark.opacity(0.78))
+                                }
+                            }
+                            .padding(18)
+                        } else {
+                            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                .fill(WordwayColors.stackPeekMid)
+                        }
+                    }
+                    .frame(height: cardHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .stroke(WordwayColors.borderCrisp, lineWidth: 1.5)
+                    )
+                    .scaleEffect(midScale)
+                    .offset(y: midOffsetY)
+                    .opacity(midAlpha)
+                }
+
+                // Active top Discover swipe card
                 ZStack {
                     WordwayPhotoVisual(
                         photoUri: item.photoUrl,
                         label: item.topic,
-                        height: 368,
+                        height: cardHeight,
                         cornerRadius: 28,
                         background: WordwayColors.surfaceTonal,
                         withBottomScrim: true
@@ -1231,74 +1759,360 @@ private struct DiscoverCardStackView: View {
 
                     VStack {
                         HStack {
-                            Text("\(sourceBadge) · \(difficultyLabel)")
-                                .font(WordwayFonts.labelChip)
-                                .monospacedDigit()
-                                .foregroundColor(WordwayColors.inkOnDark)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(WordwayColors.cameraGlass)
-                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            HStack(spacing: 6) {
+                                Text(sourceBadge)
+                                    .font(WordwayFonts.labelChip)
+                                    .foregroundColor(WordwayColors.inkOnDark)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(WordwayColors.cameraGlass)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(WordwayColors.cameraGlassStroke, lineWidth: 1)
+                                    )
+
+                                WordwayPillTag(
+                                    text: item.targetLanguage.isoCode.uppercased(),
+                                    background: WordwayColors.cameraGlass,
+                                    foreground: WordwayColors.inkOnDark,
+                                    borderColor: WordwayColors.cameraGlassStroke
+                                )
+                            }
+
                             Spacer()
+
                             HStack(spacing: 8) {
                                 Button(action: onRefresh) {
-                                    WordwayIcon(glyph: .refresh, tint: WordwayColors.inkOnDark, size: 17)
+                                    Circle()
+                                        .fill(WordwayColors.cameraGlass)
                                         .frame(width: 44, height: 44)
-                                        .background(WordwayColors.cameraGlass)
-                                        .clipShape(Circle())
+                                        .overlay(Circle().stroke(WordwayColors.cameraGlassStroke, lineWidth: 1))
+                                        .overlay(
+                                            WordwayIcon(glyph: .refresh, tint: WordwayColors.inkOnDark, size: 18)
+                                        )
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("Tải thẻ mới")
+                                .accessibilityLabel("Làm mới Khám phá")
+
                                 Button(action: onReport) {
-                                    WordwayIcon(glyph: .flag, tint: WordwayColors.inkOnDark, size: 17)
+                                    Circle()
+                                        .fill(WordwayColors.cameraGlass)
                                         .frame(width: 44, height: 44)
-                                        .background(WordwayColors.cameraGlass)
-                                        .clipShape(Circle())
+                                        .overlay(Circle().stroke(WordwayColors.cameraGlassStroke, lineWidth: 1))
+                                        .overlay(
+                                            WordwayIcon(glyph: .flag, tint: WordwayColors.inkOnDark, size: 18)
+                                        )
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Báo cáo thẻ")
                             }
                         }
+
                         Spacer()
-                        HStack(alignment: .bottom) {
+
+                        HStack(alignment: .bottom, spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
+                                if !item.topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Text(item.topic)
+                                        .font(WordwayFonts.labelNav)
+                                        .foregroundColor(WordwayColors.inkOnDark.opacity(0.92))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 3)
+                                        .background(WordwayColors.cameraGlass)
+                                        .clipShape(Capsule())
+                                }
                                 Text(item.term)
                                     .font(WordwayFonts.headlineLarge)
                                     .foregroundColor(WordwayColors.inkOnDark)
                                 Text(senseAndPhoneticLine(sense: item.sense, phonetic: item.phonetic))
                                     .font(WordwayFonts.bodyMedium)
-                                    .foregroundColor(WordwayColors.inkOnDark.opacity(0.9))
+                                    .foregroundColor(WordwayColors.inkOnDark.opacity(0.92))
+                                    .lineLimit(2)
                             }
-                            Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
                             Button(action: onSpeak) {
-                                WordwayIcon(glyph: .speaker, tint: WordwayColors.inkPrimary, size: 20)
-                                    .frame(width: 44, height: 44)
-                                    .background(WordwayColors.brandTangerine)
-                                    .clipShape(Circle())
-                                    .overlay(Circle().stroke(WordwayColors.surfaceElevated, lineWidth: 2))
+                                Circle()
+                                    .fill(WordwayColors.brandTangerine)
+                                    .frame(width: 46, height: 46)
                                     .overlay(
-                                        WordwayTtsPulseRing(
-                                            active: isSpeaking,
-                                            shape: Circle(),
-                                            tint: WordwayColors.brandTangerine
+                                        Circle().stroke(WordwayColors.surfaceElevated, lineWidth: 2)
+                                    )
+                                    .overlay(
+                                        WordwaySpeakerGlyph(
+                                            isActive: isSpeaking,
+                                            tint: WordwayColors.inkPrimary,
+                                            iconSize: 20
                                         )
                                     )
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Nghe phát âm")
+                            .accessibilityLabel("Nghe phát âm từ")
                         }
                     }
                     .padding(16)
+
+                    if rightProgress > 0.02 {
+                        LinearGradient(
+                            colors: [
+                                WordwayColors.actionGreenPrimary.opacity(0.44 * rightProgress),
+                                WordwayColors.actionGreenPrimary.opacity(0.14 * rightProgress)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .allowsHitTesting(false)
+
+                        SwipeDirectionMedallion(
+                            glyph: .bookmark,
+                            filled: true,
+                            tintColor: WordwayColors.actionGreenPrimary,
+                            progress: rightProgress,
+                            tiltDegrees: -8
+                        )
+                    }
+
+                    if leftProgress > 0.02 {
+                        LinearGradient(
+                            colors: [
+                                WordwayColors.dangerPrimary.opacity(0.14 * leftProgress),
+                                WordwayColors.dangerPrimary.opacity(0.42 * leftProgress)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .allowsHitTesting(false)
+
+                        SwipeDirectionMedallion(
+                            glyph: .close,
+                            filled: false,
+                            tintColor: WordwayColors.dangerPrimary,
+                            progress: leftProgress,
+                            tiltDegrees: 8
+                        )
+                    }
                 }
-                .frame(height: 368)
-                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(WordwayColors.borderCrisp, lineWidth: 2))
+                .frame(height: cardHeight)
+                .background(WordwayColors.surfaceElevated)
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .stroke(dynamicBorder, lineWidth: 2)
+                )
+                .offset(x: offsetX, y: abs(offsetX) * 0.045)
+                .rotationEffect(.degrees(min(16.0, max(-16.0, Double(offsetX) / 21.0))))
+                .gesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { value in
+                            guard !isCommitting else { return }
+                            userInteracted = true
+                            onPeekNudgeFinished()
+                            let nextX = value.translation.width
+                            let nowCrossed = abs(nextX) >= threshold
+                            if nowCrossed && !crossedThresholdHaptic {
+                                crossedThresholdHaptic = true
+                                WordwayHaptics.selection(enabled: hapticsEnabled)
+                            } else if !nowCrossed {
+                                crossedThresholdHaptic = false
+                            }
+                            offsetX = nextX
+                        }
+                        .onEnded { value in
+                            guard !isCommitting else { return }
+                            let currentX = value.translation.width
+                            if currentX >= threshold {
+                                triggerFling(save: true)
+                            } else if currentX <= -threshold {
+                                triggerFling(save: false)
+                            } else {
+                                crossedThresholdHaptic = false
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
+                                    offsetX = 0
+                                }
+                            }
+                        }
+                )
             }
 
-            HStack(spacing: 10) {
-                WordwayPrimaryButton(text: "Lưu vào Bộ thẻ", icon: .check, tone: .success, action: onSave)
-                WordwaySecondaryButton(text: "Thẻ tiếp", icon: .forward, action: onNext)
-                    .frame(width: 132)
-            }
+            DiscoverNonTextActionDock(
+                remainingCount: remainingCount,
+                leftProgress: leftProgress,
+                rightProgress: rightProgress,
+                onSkipTap: { triggerFling(save: false) },
+                onSaveTap: { triggerFling(save: true) }
+            )
         }
+        .task(id: "\(item.momentId)|\(shouldPeekNudge)") {
+            guard shouldPeekNudge && !isCommitting else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled && !userInteracted && !isCommitting else { return }
+            withAnimation(.easeInOut(duration: 0.21)) {
+                offsetX = 30
+            }
+            try? await Task.sleep(for: .milliseconds(210))
+            guard !Task.isCancelled && !userInteracted && !isCommitting else { return }
+            withAnimation(.easeInOut(duration: 0.26)) {
+                offsetX = -24
+            }
+            try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled && !userInteracted && !isCommitting else { return }
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
+                offsetX = 0
+            }
+            onPeekNudgeFinished()
+        }
+    }
+}
+
+private struct SwipeDirectionMedallion: View {
+    let glyph: WordwayIconGlyph
+    let filled: Bool
+    let tintColor: Color
+    let progress: Double
+    let tiltDegrees: Double
+
+    var body: some View {
+        let scale = 0.58 + 0.54 * progress
+        let alpha = min(1.0, max(0.0, progress * 1.25))
+        let rotation = tiltDegrees * (1.0 - progress * 0.35)
+
+        ZStack {
+            Circle()
+                .fill(tintColor.opacity(0.25))
+                .frame(width: 92, height: 92)
+            Circle()
+                .fill(tintColor)
+                .frame(width: 72, height: 72)
+                .overlay(Circle().stroke(WordwayColors.inkOnDark, lineWidth: 3))
+                .overlay(
+                    WordwayIcon(
+                        glyph: glyph,
+                        tint: WordwayColors.inkOnDark,
+                        size: 34,
+                        filled: filled,
+                        strokeWidth: 3
+                    )
+                )
+        }
+        .scaleEffect(scale)
+        .opacity(alpha)
+        .rotationEffect(.degrees(rotation))
+        .allowsHitTesting(false)
+    }
+}
+
+private struct DiscoverNonTextActionDock: View {
+    let remainingCount: Int
+    let leftProgress: Double
+    let rightProgress: Double
+    let onSkipTap: () -> Void
+    let onSaveTap: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer()
+            HStack(spacing: 6) {
+                WordwayIcon(
+                    glyph: .back,
+                    tint: WordwayColors.dangerPrimary.opacity(0.45 + 0.55 * leftProgress),
+                    size: 18,
+                    strokeWidth: 2.6
+                )
+                .scaleEffect(1.0 + 0.18 * leftProgress)
+
+                DiscoverCircleSwipeButton(
+                    glyph: .close,
+                    filledOnActive: false,
+                    activeColor: WordwayColors.dangerPrimary,
+                    lipIdleColor: WordwayColors.dangerPrimary.opacity(0.28),
+                    progress: leftProgress,
+                    accessibilityLabelText: "Bỏ qua thẻ",
+                    action: onSkipTap
+                )
+            }
+
+            Spacer()
+
+            Text("1/\(remainingCount)")
+                .font(WordwayFonts.labelChip)
+                .monospacedDigit()
+                .fontWeight(.heavy)
+                .foregroundColor(WordwayColors.actionOrangeInk)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(WordwayColors.surfaceTonal)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(WordwayColors.borderTonal, lineWidth: 1.5))
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                DiscoverCircleSwipeButton(
+                    glyph: .bookmark,
+                    filledOnActive: true,
+                    activeColor: WordwayColors.actionGreenPrimary,
+                    lipIdleColor: WordwayColors.actionGreenPrimary.opacity(0.28),
+                    progress: rightProgress,
+                    accessibilityLabelText: "Lưu thẻ",
+                    action: onSaveTap
+                )
+
+                WordwayIcon(
+                    glyph: .forward,
+                    tint: WordwayColors.actionGreenPrimary.opacity(0.45 + 0.55 * rightProgress),
+                    size: 18,
+                    strokeWidth: 2.6
+                )
+                .scaleEffect(1.0 + 0.18 * rightProgress)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+private struct DiscoverCircleSwipeButton: View {
+    let glyph: WordwayIconGlyph
+    let filledOnActive: Bool
+    let activeColor: Color
+    let lipIdleColor: Color
+    let progress: Double
+    let accessibilityLabelText: String
+    let action: () -> Void
+
+    var body: some View {
+        let scale = 1.0 + 0.20 * progress
+        let faceColor = interpolateColor(WordwayColors.surfaceElevated, activeColor, fraction: progress)
+        let borderColor = interpolateColor(activeColor.opacity(0.48), activeColor, fraction: progress)
+        let lipColor = interpolateColor(lipIdleColor, activeColor.opacity(0.72), fraction: progress)
+        let iconColor = interpolateColor(activeColor, WordwayColors.inkOnDark, fraction: progress)
+
+        Button(action: action) {
+            ZStack(alignment: .top) {
+                Circle()
+                    .fill(lipColor)
+                    .frame(width: 60, height: 60)
+                    .offset(y: 4)
+
+                Circle()
+                    .fill(faceColor)
+                    .frame(width: 60, height: 60)
+                    .overlay(Circle().stroke(borderColor, lineWidth: 2))
+                    .overlay(
+                        WordwayIcon(
+                            glyph: glyph,
+                            tint: iconColor,
+                            size: 26,
+                            filled: filledOnActive && progress > 0.18,
+                            strokeWidth: 2.6
+                        )
+                    )
+            }
+            .frame(width: 60, height: 64)
+            .scaleEffect(scale)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabelText)
     }
 }

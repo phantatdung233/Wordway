@@ -460,7 +460,8 @@ class AndroidNetworkWiringTest {
     }
 
     @Test
-    fun `AndroidBackendFactory live Cloud ask sends platform android, Play Integrity token, version 1_0_0`(): Unit =
+    fun `AndroidBackendFactory live Cloud ask sends platform android, Play Integrity token, and BuildConfig version`():
+        Unit =
         runBlocking {
             val recorded = mutableListOf<RecordedLoopbackRequest>()
             val server =
@@ -519,7 +520,7 @@ class AndroidNetworkWiringTest {
                 assertEquals("POST", req.method)
                 assertEquals("/api/cloud/v1/asks", req.path)
                 assertEquals("android", req.headers["x-attestation-platform"])
-                assertEquals("1.0.0", req.headers["x-app-version"])
+                assertEquals(BuildConfig.WORDWAY_APP_VERSION, req.headers["x-app-version"])
                 assertEquals("11111111-1111-4111-8111-111111111111", req.headers["x-device-id"])
                 assertEquals(
                     "play-integrity-live-jws.vXZipe60FhTnINR3q_yyJy4ZqKcKk7fjvIVg1ErTJuk",

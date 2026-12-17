@@ -2,13 +2,14 @@ import SwiftUI
 import WordwayShared
 
 /// Duolingo-inspired completion celebration screen for Review sessions and Minigame rounds
-/// (Bé Cam CELEBRATION + animated fireworks + 3 colored-cap stat cards + fanfare + 3D CTA).
+/// (Bé Cam CELEBRATION + 12-ray fireworks + inset stat cards + fanfare + 3D CTA).
 struct WordwayCompletionCelebrationView: View {
     var store: WordwayStore
     let summary: LearningSessionSummary
     var primaryButtonTitle: String = "Tiếp tục"
     var secondaryButtonTitle: String? = nil
     var onSecondaryAction: (() -> Void)? = nil
+    var highlightBadgeText: String? = nil
     var onContinue: () -> Void
 
     @State private var burstNonce: Int = 0
@@ -17,20 +18,46 @@ struct WordwayCompletionCelebrationView: View {
     var body: some View {
         ZStack {
             WordwayColors.canvasCream.ignoresSafeArea()
-            WordwaySceneryBackdrop(showMeadowHills: true, showCornerBlobs: true, showSparkles: true)
 
             VStack(spacing: 0) {
                 ScrollView {
-                    VStack(spacing: 18) {
-                        Spacer().frame(height: 16)
+                    VStack(spacing: 16) {
+                        Spacer().frame(height: 10)
 
-                        WordwayMascotView(
-                            pose: .celebrate,
-                            height: 158,
-                            animated: true,
-                            showShadow: true,
-                            showSparkles: true
-                        )
+                        ZStack {
+                            CelebrationFireworkRays()
+                            WordwayMascotView(
+                                pose: .celebrate,
+                                height: 152,
+                                animated: true,
+                                showShadow: true,
+                                showSparkles: false
+                            )
+                        }
+                        .frame(width: 240, height: 188)
+
+                        Text(summary.headlineVi)
+                            .font(.custom("Nunito-ExtraBold", size: 27, relativeTo: .title))
+                            .foregroundColor(WordwayColors.actionOrangePrimary)
+                            .multilineTextAlignment(.center)
+
+                        Text(summary.subtitleVi)
+                            .font(WordwayFonts.bodyMedium)
+                            .monospacedDigit()
+                            .foregroundColor(WordwayColors.inkSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 8)
+
+                        if let badge = highlightBadgeText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !badge.isEmpty {
+                            WordwayPillTag(
+                                text: badge,
+                                icon: .star,
+                                background: WordwayColors.heroPeachBg,
+                                foreground: WordwayColors.actionOrangePrimary,
+                                borderColor: WordwayColors.brandTangerine
+                            )
+                        }
 
                         if summary.streakDays > 0 {
                             WordwayPillTag(
@@ -42,75 +69,57 @@ struct WordwayCompletionCelebrationView: View {
                             )
                         }
 
-                        VStack(spacing: 6) {
-                            Text(summary.headlineVi)
-                                .font(WordwayFonts.headlineLarge)
-                                .foregroundColor(WordwayColors.inkPrimary)
-                                .multilineTextAlignment(.center)
-                            Text(summary.subtitleVi)
-                                .font(WordwayFonts.bodyMedium)
-                                .monospacedDigit()
-                                .foregroundColor(WordwayColors.inkSecondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .padding(.horizontal, 8)
+                        Spacer().frame(height: 4)
 
-                        // 3 colored-cap stat cards (XP, Duration, Accuracy)
+                        // 3 inset stat cards (XP / Thời gian / Chính xác)
                         HStack(spacing: 10) {
                             CelebrationStatCard(
-                                title: "Tổng XP",
-                                value: "+\(summary.xpEarned)",
+                                capLabel: "XP",
+                                valueText: "+\(summary.xpEarned)",
                                 capColor: WordwayColors.brandTangerine,
-                                lipColor: WordwayColors.brandTangerineLip,
-                                valueColor: WordwayColors.actionOrangeInk,
-                                capInkColor: WordwayColors.inkPrimary
+                                capInk: WordwayColors.inkPrimary,
+                                valueInk: WordwayColors.actionOrangePrimary,
+                                icon: .star
                             )
                             CelebrationStatCard(
-                                title: "Thời gian",
-                                value: WordwayDisplayLabels.shared.formatSessionDuration(
+                                capLabel: "Thời gian",
+                                valueText: WordwayDisplayLabels.shared.formatSessionDuration(
                                     elapsedSeconds: summary.elapsedSeconds
                                 ),
                                 capColor: WordwayColors.accentBlueInk,
-                                lipColor: WordwayColors.accentBlueLip,
-                                valueColor: WordwayColors.accentBlueInk,
-                                capInkColor: WordwayColors.inkOnDark
+                                capInk: WordwayColors.inkOnDark,
+                                valueInk: WordwayColors.accentBlueInk,
+                                icon: .clock
                             )
                             CelebrationStatCard(
-                                title: "Chính xác",
-                                value: "\(summary.accuracyPercent)%",
+                                capLabel: "Chính xác",
+                                valueText: "\(summary.accuracyPercent)%",
                                 capColor: WordwayColors.actionGreenPrimary,
-                                lipColor: WordwayColors.actionGreenLip,
-                                valueColor: WordwayColors.pamGoodInk,
-                                capInkColor: WordwayColors.inkOnDark
+                                capInk: WordwayColors.inkOnDark,
+                                valueInk: WordwayColors.actionGreenPrimary,
+                                icon: .check
                             )
                         }
                     }
                     .padding(.horizontal, 20)
-                    .padding(.bottom, 24)
+                    .padding(.vertical, 20)
                 }
 
-                VStack(spacing: 10) {
-                    WordwayDivider()
-                    VStack(spacing: 10) {
-                        WordwayPrimaryButton(
-                            text: primaryButtonTitle,
-                            icon: .check,
-                            tone: .success,
-                            action: onContinue
-                        )
-                        if let secondaryTitle = secondaryButtonTitle, let secondaryAction = onSecondaryAction {
-                            WordwaySecondaryButton(
-                                text: secondaryTitle,
-                                icon: .refresh,
-                                compact: true,
-                                action: secondaryAction
-                            )
-                        }
+                VStack(spacing: 6) {
+                    WordwayPrimaryButton(
+                        text: primaryButtonTitle,
+                        icon: .forward,
+                        tone: .success,
+                        action: onContinue
+                    )
+                    if let secondaryTitle = secondaryButtonTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !secondaryTitle.isEmpty,
+                       let secondaryAction = onSecondaryAction {
+                        WordwayGhostButton(text: secondaryTitle, action: secondaryAction)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-                    .padding(.bottom, 20)
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
                 .background(WordwayColors.canvasCream)
             }
 
@@ -128,44 +137,76 @@ struct WordwayCompletionCelebrationView: View {
 }
 
 private struct CelebrationStatCard: View {
-    let title: String
-    let value: String
+    let capLabel: String
+    let valueText: String
     let capColor: Color
-    let lipColor: Color
-    let valueColor: Color
-    let capInkColor: Color
+    let capInk: Color
+    let valueInk: Color
+    let icon: WordwayIconGlyph
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(title)
-                .font(WordwayFonts.labelNav)
-                .foregroundColor(capInkColor)
+            Text(capLabel)
+                .font(WordwayFonts.labelChip)
+                .fontWeight(.heavy)
+                .foregroundColor(capInk)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .background(capColor)
+                .padding(.vertical, 4)
 
-            Text(value)
-                .font(WordwayFonts.titleLarge)
-                .monospacedDigit()
-                .foregroundColor(valueColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .padding(.horizontal, 6)
-                .background(WordwayColors.surfaceElevated)
+            HStack(spacing: 4) {
+                WordwayIcon(glyph: icon, tint: valueInk, size: 16, filled: true)
+                Text(valueText)
+                    .font(.custom("Nunito-ExtraBold", size: 19, relativeTo: .title3))
+                    .monospacedDigit()
+                    .foregroundColor(valueInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 6)
+            .background(WordwayColors.surfaceElevated)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
+        .padding(3)
+        .background(capColor)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(capColor, lineWidth: 2)
         )
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(lipColor)
-                .offset(y: 4)
-        )
-        .padding(.bottom, 4)
+    }
+}
+
+private struct CelebrationFireworkRays: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let cx = size.width * 0.5
+            let cy = size.height * 0.48
+            let innerR = min(size.width, size.height) * 0.34
+            let outerR = min(size.width, size.height) * 0.46
+            let colors: [Color] = [
+                WordwayColors.sunGold,
+                WordwayColors.brandTangerine,
+                WordwayColors.actionGreenPrimary,
+                WordwayColors.accentBlueInk
+            ]
+            let rayCount = 12
+            for i in 0..<rayCount {
+                let angle = (2.0 * Double.pi * Double(i) / Double(rayCount)) - Double.pi / 2.0
+                let start = CGPoint(x: cx + CGFloat(cos(angle)) * innerR, y: cy + CGFloat(sin(angle)) * innerR)
+                let end = CGPoint(x: cx + CGFloat(cos(angle)) * outerR, y: cy + CGFloat(sin(angle)) * outerR)
+                var ray = Path()
+                ray.move(to: start)
+                ray.addLine(to: end)
+                ctx.stroke(
+                    ray,
+                    with: .color(colors[i % colors.count].opacity(0.72)),
+                    style: StrokeStyle(lineWidth: 3.2, lineCap: .round)
+                )
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

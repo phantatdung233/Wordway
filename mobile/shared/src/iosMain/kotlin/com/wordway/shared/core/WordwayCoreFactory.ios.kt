@@ -157,6 +157,8 @@ interface IosNativeLiteRtRuntimeBridge {
 
     fun cancel(askId: String)
 
+    fun requestEarlyStop(askId: String) {}
+
     fun close()
 }
 
@@ -557,6 +559,10 @@ private class BridgedIosNativeLiteRtRuntimePort(
 
     override fun cancel(askId: String) {
         bridge.cancel(askId)
+    }
+
+    override fun requestEarlyStop(askId: String) {
+        bridge.requestEarlyStop(askId)
     }
 
     override fun close() {
@@ -1095,6 +1101,7 @@ object WordwayIosFactory {
         preferredTtsPackIdProvider: (() -> String?)? = null,
         onTtsFallbackDiagnostic: ((String) -> Unit)? = null,
         onAsrFallbackDiagnostic: ((String) -> Unit)? = null,
+        visionMaxLongEdgeOverridePx: Int? = null,
     ): WordwayIosBackendHandle {
         var readyCheck: () -> Boolean = { false }
         var coreRef: WordwayCore? = null
@@ -1128,6 +1135,7 @@ object WordwayIosFactory {
                     imageResizer = imageResizerPort ?: PassthroughImageResizerPort,
                     localMediaLoader = localPhotoBytesLoader,
                     allowDemoFallback = allowDemoFallback,
+                    visionMaxLongEdgeOverridePx = visionMaxLongEdgeOverridePx,
                     onBeforeNativeInference = { effectiveSpeechMemoryGate.onBeforeCoreInference() },
                     onAfterNativeInference = { effectiveSpeechMemoryGate.onAfterCoreInference() },
                 )

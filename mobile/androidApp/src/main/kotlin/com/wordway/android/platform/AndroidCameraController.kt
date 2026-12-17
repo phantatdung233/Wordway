@@ -16,18 +16,29 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.wordway.android.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -276,7 +287,33 @@ class AndroidCameraController(
         }
     }
 
+    internal fun debugFakeCameraFile(): File? {
+        if (!BuildConfig.DEBUG) return null
+        return File(context.filesDir, DEBUG_FAKE_CAM_FILE).takeIf { it.isFile && it.canRead() }
+    }
+
     suspend fun capturePhoto(): CameraCaptureResult {
+        val fakeFile = debugFakeCameraFile()
+        if (fakeFile != null) {
+            return withContext(Dispatchers.IO) {
+                val compressedUri =
+                    photoCompressor.compressAndStripExif(
+                        sourceUri = Uri.fromFile(fakeFile),
+                    )
+                if (compressedUri != null) {
+                    CameraCaptureResult(
+                        photoUri = compressedUri,
+                        usedLiveCamera = true,
+                    )
+                } else {
+                    CameraCaptureResult(
+                        photoUri = null,
+                        usedLiveCamera = false,
+                        errorMessageVi = "Không thể xử lý ảnh vừa chụp.",
+                    )
+                }
+            }
+        }
         val activeCapture = imageCapture
         if (activeCapture == null || !hasCameraPermission()) {
             return CameraCaptureResult(
@@ -353,6 +390,15 @@ class AndroidCameraController(
      * so shutter taps show Frame 0 immediately without waiting for async disk decode (`ADR-0014`).
      */
     fun capturePreviewSnapshotBitmap(): ImageBitmap? {
+        val fakeFile = debugFakeCameraFile()
+        if (fakeFile != null) {
+            return AndroidBitmapLoader
+                .decodeDownsampledUpright(
+                    context = context,
+                    sourceUriString = fakeFile.absolutePath,
+                    maxLongEdgePx = CAPTURE_TARGET_WIDTH,
+                )?.asImageBitmap()
+        }
         val preview = boundPreviewView ?: return null
         return runCatching {
             preview.bitmap?.asImageBitmap()
@@ -392,6 +438,7 @@ class AndroidCameraController(
         private const val CAMERA_CAPTURE_TTL_MS = 60L * 60L * 1000L
         private const val CAPTURE_TARGET_WIDTH = 1280
         private const val CAPTURE_TARGET_HEIGHT = 960
+        private const val DEBUG_FAKE_CAM_FILE = "debug_fake_cam.jpg"
     }
 }
 
@@ -403,6 +450,60 @@ fun WordwayLiveCameraPreview(
     isPaused: Boolean = false,
 ) {
     val context = LocalContext.current
+    val fakeFile = remember(controller) { controller.debugFakeCameraFile() }
+    if (fakeFile != null) {
+        val fakeBitmap =
+            remember(fakeFile.absolutePath, fakeFile.lastModified()) {
+                AndroidBitmapLoader
+                    .decodeDownsampledUpright(
+                        context = context,
+                        sourceUriString = fakeFile.absolutePath,
+                        maxLongEdgePx = 1440,
+                    )?.asImageBitmap()
+            }
+        LaunchedEffect(fakeFile) {
+            onAvailabilityChanged(CameraAvailabilityState.LIVE_READY)
+        }
+        if (fakeBitmap != null) {
+            val motion = rememberInfiniteTransition(label = "debugFakeCamDrift")
+            val fullTurn = (2.0 * kotlin.math.PI).toFloat()
+            val phaseX by motion.animateFloat(
+                initialValue = 0f,
+                targetValue = fullTurn,
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(durationMillis = 7200, easing = LinearEasing),
+                    ),
+                label = "debugFakeCamX",
+            )
+            val phaseY by motion.animateFloat(
+                initialValue = 0f,
+                targetValue = fullTurn,
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(durationMillis = 5800, easing = LinearEasing),
+                    ),
+                label = "debugFakeCamY",
+            )
+            val driftX = kotlin.math.sin(phaseX) * 8f
+            val driftY = kotlin.math.sin(phaseY) * 5f
+            Image(
+                bitmap = fakeBitmap,
+                contentDescription = "Khung ngắm máy ảnh",
+                contentScale = ContentScale.Crop,
+                modifier =
+                    modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.04f
+                            scaleY = 1.04f
+                            translationX = if (isPaused) 0f else driftX
+                            translationY = if (isPaused) 0f else driftY
+                        },
+            )
+            return
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView =
         remember(context) {

@@ -10,18 +10,16 @@ import Foundation
 enum IosOnboardingStep: Int, CaseIterable, Equatable, Sendable {
     case welcome = 0
     case language = 1
-    case level = 2
-    case persona = 3
-    case dailyGoal = 4
-    case permissions = 5
-    case aiSetup = 6
-    case accountChoice = 7
+    case persona = 2
+    case permissions = 3
+    case aiSetup = 4
+    case accountChoice = 5
 
     static func steps(enableMoments: Bool) -> [IosOnboardingStep] {
         if enableMoments {
             return allCases
         }
-        return [.welcome, .language, .level, .persona, .dailyGoal, .permissions, .aiSetup]
+        return [.welcome, .language, .persona, .permissions, .aiSetup]
     }
 
     static func totalSteps(enableMoments: Bool) -> Int {
@@ -257,9 +255,9 @@ struct IosOnboardingDraft: Equatable, Sendable {
 
     var canAdvance: Bool {
         switch step {
-        case .welcome, .language, .level, .persona, .permissions:
+        case .welcome, .language, .persona, .permissions:
             return true
-        case .dailyGoal, .aiSetup, .accountChoice:
+        case .aiSetup, .accountChoice:
             return isValidDailyGoal
         }
     }
@@ -482,8 +480,15 @@ struct IosProjectedSphereDot: Equatable, Sendable {
 /// `WordwayThinkingSphereOverlay` (`ADR-0013`), matching Android's 3D dotted-sphere math.
 enum IosFibonacciSphereProjector {
     static let defaultPointCount: Int = 144
+    static let lowOverheadPointCount: Int = 96
+    static let lowOverheadAngleQuantumRad: Double = 0.10472
     static let goldenAngleRadians: Double = Double.pi * (3.0 - sqrt(5.0))
     static let cameraDistance: Double = 3.2
+
+    private static func quantize(_ value: Double, step: Double) -> Double {
+        guard step > 0.0 else { return value }
+        return (value / step).rounded() * step
+    }
 
     static func unitPoints(count: Int = defaultPointCount) -> [IosSphereUnitPoint] {
         guard count > 0 else { return [] }
@@ -518,12 +523,16 @@ enum IosFibonacciSphereProjector {
         centerY: Double,
         sphereRadius: Double,
         elapsedSeconds: Double,
-        animateMotion: Bool = true
+        animateMotion: Bool = true,
+        lowOverheadAnimation: Bool = false
     ) -> [IosProjectedSphereDot] {
         guard !unitPoints.isEmpty, sphereRadius > 0.0 else { return [] }
-        let yaw = animateMotion ? (elapsedSeconds * 0.72) : 0.42
-        let pitch = animateMotion ? (0.28 + 0.16 * sin(elapsedSeconds * 0.55)) : 0.26
-        let wavePhase = animateMotion ? (elapsedSeconds * 2.15) : 0.0
+        let rawYaw = animateMotion ? (elapsedSeconds * 0.72) : 0.42
+        let rawPitch = animateMotion ? (0.28 + 0.16 * sin(elapsedSeconds * 0.55)) : 0.26
+        let rawWavePhase = animateMotion ? (elapsedSeconds * 2.15) : 0.0
+        let yaw = lowOverheadAnimation ? quantize(rawYaw, step: lowOverheadAngleQuantumRad) : rawYaw
+        let pitch = lowOverheadAnimation ? quantize(rawPitch, step: lowOverheadAngleQuantumRad) : rawPitch
+        let wavePhase = lowOverheadAnimation ? quantize(rawWavePhase, step: lowOverheadAngleQuantumRad) : rawWavePhase
         let colorDrift = animateMotion ? (elapsedSeconds * 0.08) : 0.0
 
         let cosY = cos(yaw)
@@ -536,9 +545,10 @@ enum IosFibonacciSphereProjector {
         projected.reserveCapacity(unitPoints.count)
 
         for pt in unitPoints {
-            let breath = animateMotion
+            let rawBreath = animateMotion
                 ? (1.0 + 0.065 * sin(wavePhase + pt.y * 2.8 + pt.colorPhase * Double.pi * 2.0))
                 : 1.0
+            let breath = lowOverheadAnimation ? quantize(rawBreath, step: 0.01) : rawBreath
             let x1 = pt.x * cosY + pt.z * sinY
             let z1 = -pt.x * sinY + pt.z * cosY
             let y2 = pt.y * cosP - z1 * sinP
