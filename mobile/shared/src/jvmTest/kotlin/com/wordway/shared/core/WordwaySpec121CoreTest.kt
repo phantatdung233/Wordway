@@ -659,6 +659,84 @@ class WordwaySpec121CoreTest {
         }
 
     @Test
+    fun `TtsOrchestrator and CompositeNeuralTextToSpeechPort survive failing OS fallback`() =
+        runTest(StandardTestDispatcher()) {
+            val storage = InMemoryModelPackStoragePort()
+            val transfer = staticTransferPort(emptyMap())
+            val gate = SpeechMemoryGate(isLowRamConstrained = { false })
+            val neuralRunner =
+                object : NeuralTtsRunner {
+                    override suspend fun speak(
+                        pack: ResolvedSpeechPack,
+                        text: String,
+                        language: LanguageCode,
+                        speechRate: Float,
+                        voiceId: String?,
+                    ) = Unit
+
+                    override fun stop() = Unit
+
+                    override fun evictSessions() = Unit
+                }
+            val compositeTts =
+                CompositeNeuralTextToSpeechPort(
+                    neuralRunner = neuralRunner,
+                    fallbackPort =
+                        object : TextToSpeechPort {
+                            override fun hasVoiceFor(language: LanguageCode): Boolean = false
+
+                            override suspend fun speak(
+                                text: String,
+                                language: LanguageCode,
+                                speechRate: Float,
+                                voiceId: String?,
+                            ): Unit = throw IllegalStateException("Không thể khởi tạo giọng đọc hệ thống Android.")
+
+                            override fun stop() = Unit
+                        },
+                    directoryLookup = { null },
+                    speechMemoryGate = gate,
+                )
+
+            createInMemorySqlDriver().use { driver ->
+                WordwayCore(
+                    driver = driver,
+                    clock = FakeClock(utcMs = 1_770_000_000_000L),
+                    textToSpeechPort = compositeTts,
+                    modelPackTransferPort = transfer,
+                    modelPackStoragePort = storage,
+                    modelPackCatalogDescriptors = emptyList(),
+                    sessionScope = this,
+                    speechMemoryGate = gate,
+                ).use { core ->
+                    val tts = assertNotNull(core.ttsOrchestrator)
+                    val events =
+                        kotlinx.coroutines.flow.flowOf(
+                            com.wordway.shared.core.engine.AskStreamEvent.Segment(
+                                askId = "ask-cloud-1",
+                                responseId = "resp-cloud-1",
+                                segment =
+                                    com.wordway.shared.contracts.ResponseSegment(
+                                        seq = 1,
+                                        lang = LanguageCode.EN,
+                                        text = "Coffee cup",
+                                    ),
+                            ),
+                        )
+                    val collected = tts.streamAndSpeakAsync(events = events, playbackScope = this).toList()
+                    advanceUntilIdle()
+
+                    assertEquals(1, collected.size)
+                    assertFalse(tts.state.value.isSpeaking)
+                    val warnings = tts.state.value.warnings
+                    assertTrue(warnings.any { it.language == LanguageCode.EN })
+                    val fallbackReason = assertNotNull(core.lastNeuralTtsFallbackReason.value)
+                    assertTrue(fallbackReason.contains("Không thể khởi tạo giọng đọc hệ thống Android."))
+                }
+            }
+        }
+
+    @Test
     fun `MULTI_FILE_MANIFEST and ZIP_ARCHIVE transfers validate checksums mirrors zip-slip and space`() =
         runTest(StandardTestDispatcher()) {
             // 1. MULTI_FILE_MANIFEST download + mirror + SHA-256 verification + commit

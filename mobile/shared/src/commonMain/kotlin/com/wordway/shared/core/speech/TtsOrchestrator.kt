@@ -580,15 +580,8 @@ class TtsOrchestrator(
                 val effectiveRate = TtsPreferences.DEFAULT_SPEECH_RATE
                 val current = _state.value
                 val updatedWarnings =
-                    if (!hasVoice && current.warnings.none { it.language == segment.lang }) {
-                        current.warnings +
-                            TtsWarning(
-                                language = segment.lang,
-                                message =
-                                    "Thiết bị chưa cài giọng đọc ${
-                                        WordwayDisplayLabels.languageNameVi(segment.lang)
-                                    }. Đang dùng giọng mặc định.",
-                            )
+                    if (!hasVoice) {
+                        appendUnavailableVoiceWarning(current.warnings, segment.lang)
                     } else {
                         current.warnings
                     }
@@ -624,10 +617,54 @@ class TtsOrchestrator(
                 speechRate = dispatch.rate,
                 voiceId = dispatch.voiceId,
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            recordUnavailableVoiceWarning(generation, segment.lang)
         } finally {
             if (clearOnFinish) {
                 clearPlaybackStateIfCurrent(generation)
             }
+        }
+    }
+
+    private fun appendUnavailableVoiceWarning(
+        warnings: List<TtsWarning>,
+        language: LanguageCode,
+    ): List<TtsWarning> {
+        if (warnings.any { it.language == language }) {
+            return warnings
+        }
+        return warnings +
+            TtsWarning(
+                language = language,
+                message =
+                    "Thiết bị chưa cài giọng đọc ${
+                        WordwayDisplayLabels.languageNameVi(language)
+                    }. Đang dùng giọng mặc định.",
+            )
+    }
+
+    private fun recordUnavailableVoiceWarning(
+        generation: Long,
+        language: LanguageCode,
+    ) {
+        val (next, listeners) =
+            lock.withLock {
+                if (playbackGeneration != generation) {
+                    return@withLock null to emptyList()
+                }
+                val current = _state.value
+                val updatedWarnings = appendUnavailableVoiceWarning(current.warnings, language)
+                if (updatedWarnings === current.warnings) {
+                    return@withLock null to emptyList()
+                }
+                val nextState = current.copy(warnings = updatedWarnings)
+                _state.value = nextState
+                nextState to stateListeners.toList()
+            }
+        if (next != null) {
+            listeners.forEach { it(next) }
         }
     }
 

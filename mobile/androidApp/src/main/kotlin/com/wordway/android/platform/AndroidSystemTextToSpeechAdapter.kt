@@ -6,6 +6,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.speech.TextToSpeechPort
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -13,7 +14,6 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 private const val SYSTEM_TTS_LOG_TAG = "WordwaySystemTts"
 
@@ -117,13 +117,13 @@ private class AndroidTextToSpeechEngine(
     ) {
         val tts = synchronized(lock) { engine }
         if (!initSucceeded || tts == null) {
-            throw LiteRtSpeechFallbackException("Giọng đọc hệ thống Android chưa sẵn sàng.")
+            logSystemTtsWarning("Giọng đọc hệ thống Android chưa sẵn sàng.")
+            return
         }
         val langResult = tts.setLanguage(locale)
         if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-            throw LiteRtSpeechFallbackException(
-                "Giọng đọc hệ thống chưa hỗ trợ ngôn ngữ '${locale.toLanguageTag()}'.",
-            )
+            logSystemTtsWarning("Giọng đọc hệ thống chưa hỗ trợ ngôn ngữ '${locale.toLanguageTag()}'.")
+            return
         }
         tts.setSpeechRate(speechRate.coerceIn(0.5f, 2.0f))
 
@@ -142,9 +142,8 @@ private class AndroidTextToSpeechEngine(
                     @Suppress("OVERRIDE_DEPRECATION")
                     override fun onError(id: String?) {
                         if (id == utteranceId && cont.isActive) {
-                            cont.resumeWithException(
-                                LiteRtSpeechFallbackException("Android TextToSpeech phát lỗi cho utterance '$id'."),
-                            )
+                            logSystemTtsWarning("Android TextToSpeech phát lỗi cho utterance '$id'.")
+                            cont.resume(Unit)
                         }
                     }
 
@@ -153,11 +152,8 @@ private class AndroidTextToSpeechEngine(
                         errorCode: Int,
                     ) {
                         if (id == utteranceId && cont.isActive) {
-                            cont.resumeWithException(
-                                LiteRtSpeechFallbackException(
-                                    "Android TextToSpeech phát lỗi (errorCode=$errorCode).",
-                                ),
-                            )
+                            logSystemTtsWarning("Android TextToSpeech phát lỗi (errorCode=$errorCode).")
+                            cont.resume(Unit)
                         }
                     }
 
@@ -176,9 +172,8 @@ private class AndroidTextToSpeechEngine(
             }
             val queued = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             if (queued != TextToSpeech.SUCCESS && cont.isActive) {
-                cont.resumeWithException(
-                    LiteRtSpeechFallbackException("Android TextToSpeech.speak trả về mã lỗi ($queued)."),
-                )
+                logSystemTtsWarning("Android TextToSpeech.speak trả về mã lỗi ($queued).")
+                cont.resume(Unit)
             }
         }
     }
@@ -236,15 +231,22 @@ class AndroidSystemTextToSpeechAdapter internal constructor(
         if (cleaned.isEmpty()) return
         val ready = engine.awaitReady()
         if (!ready) {
-            throw LiteRtSpeechFallbackException("Không thể khởi tạo giọng đọc hệ thống Android.")
+            logSystemTtsWarning("Không thể khởi tạo giọng đọc hệ thống Android.")
+            return
         }
         val utteranceId = "wordway_sys_${utteranceCounter.incrementAndGet()}"
-        engine.speakAndAwait(
-            text = cleaned,
-            locale = localeFor(language),
-            speechRate = speechRate,
-            utteranceId = utteranceId,
-        )
+        try {
+            engine.speakAndAwait(
+                text = cleaned,
+                locale = localeFor(language),
+                speechRate = speechRate,
+                utteranceId = utteranceId,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            logSystemTtsWarning("Android TextToSpeech phát lỗi: ${err.message}", err)
+        }
     }
 
     override fun stop() {

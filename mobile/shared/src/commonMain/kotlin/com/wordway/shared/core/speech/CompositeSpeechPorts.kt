@@ -116,12 +116,23 @@ class CompositeNeuralTextToSpeechPort(
         }
         recordFallback(failureDiagnostic)
         _lastTtsEngineUsed.value = ENGINE_SYSTEM_TTS
-        fallback.speak(
-            text = text,
-            language = language,
-            speechRate = speechRate,
-            voiceId = voiceId,
-        )
+        try {
+            fallback.speak(
+                text = text,
+                language = language,
+                speechRate = speechRate,
+                voiceId = voiceId,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (fallbackError: Throwable) {
+            val combinedDiagnostic =
+                listOfNotNull(
+                    failureDiagnostic?.trim()?.takeIf { it.isNotEmpty() },
+                    fallbackError.message?.trim()?.takeIf { it.isNotEmpty() },
+                ).joinToString(" | ")
+            recordFallback(combinedDiagnostic.ifEmpty { null })
+        }
     }
 
     override suspend fun prefetch(

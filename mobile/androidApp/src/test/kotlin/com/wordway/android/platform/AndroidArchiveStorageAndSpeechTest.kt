@@ -420,6 +420,61 @@ class AndroidArchiveStorageAndSpeechTest {
         }
 
     @Test
+    fun `AndroidSystemTextToSpeechAdapter returns cleanly without throwing when OS TTS fails init or speak`() =
+        runBlocking {
+            val unreadyEngine =
+                object : SystemTtsEngine {
+                    override val isReady: Boolean = false
+
+                    override fun hasFailedInit(): Boolean = true
+
+                    override suspend fun awaitReady(timeoutMs: Long): Boolean = false
+
+                    override fun isLanguageAvailable(locale: Locale): Boolean = false
+
+                    override suspend fun speakAndAwait(
+                        text: String,
+                        locale: Locale,
+                        speechRate: Float,
+                        utteranceId: String,
+                    ) {
+                        error("must not call speakAndAwait when unready")
+                    }
+
+                    override fun stop() = Unit
+
+                    override fun shutdown() = Unit
+                }
+            val unreadyAdapter = AndroidSystemTextToSpeechAdapter(unreadyEngine)
+            assertFalse(unreadyAdapter.hasVoiceFor(LanguageCode.EN))
+            unreadyAdapter.speak("Hello", LanguageCode.EN, 1.0f)
+
+            val failingSpeakEngine =
+                object : SystemTtsEngine {
+                    override val isReady: Boolean = true
+
+                    override fun hasFailedInit(): Boolean = false
+
+                    override suspend fun awaitReady(timeoutMs: Long): Boolean = true
+
+                    override fun isLanguageAvailable(locale: Locale): Boolean = true
+
+                    override suspend fun speakAndAwait(
+                        text: String,
+                        locale: Locale,
+                        speechRate: Float,
+                        utteranceId: String,
+                    ): Unit = throw LiteRtSpeechFallbackException("OS TTS error")
+
+                    override fun stop() = Unit
+
+                    override fun shutdown() = Unit
+                }
+            val failingAdapter = AndroidSystemTextToSpeechAdapter(failingSpeakEngine)
+            failingAdapter.speak("Hello", LanguageCode.EN, 1.0f)
+        }
+
+    @Test
     fun `LiteRT TTS runner propagates explicit fallback diagnostic when assets missing or CompiledModel throws`() =
         runBlocking {
             val packDir = Files.createTempDirectory("wordway-litert-tts-fallback").toFile()
