@@ -895,8 +895,8 @@ private fun MinigameHeroCard(
         when {
             actionIsSettings ->
                 GameCardStatusSpec(
-                    text = "Cần tải gói nghe nói",
-                    icon = WordwayIconGlyph.DOWNLOAD,
+                    text = "Cần bật nhận giọng",
+                    icon = WordwayIconGlyph.MIC,
                     bg = WordwayColors.AccentBlueSoft,
                     ink = WordwayColors.AccentBlueInk,
                     border = WordwayColors.AccentBlueInk.copy(alpha = 0.30f),
@@ -995,8 +995,8 @@ private fun MinigameHeroCard(
         when {
             actionIsSettings ->
                 WordwayPrimaryButton(
-                    text = "Tải gói nghe nói",
-                    icon = WordwayIconGlyph.DOWNLOAD,
+                    text = "Kiểm tra quyền & cài đặt",
+                    icon = WordwayIconGlyph.SETTINGS,
                     onClick = onOpenSettings,
                     tone = WordwayButtonTone.TANGERINE,
                     modifier = Modifier.fillMaxWidth(),

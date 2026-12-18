@@ -448,11 +448,10 @@ class WordwayCoreTest {
                     com.wordway.shared.core.packs.ModelPackCatalog
                         .descriptorFor(com.wordway.shared.core.packs.ModelPackCatalog.CORE_OFFLINE_PACK_ID),
                 )
-            val jaDesc =
+            val ttsDesc =
                 requireNotNull(
                     com.wordway.shared.core.packs.ModelPackCatalog.descriptorFor(
-                        com.wordway.shared.core.packs.ModelPackCatalog
-                            .targetLanguagePackId(TargetLanguage.JA),
+                        com.wordway.shared.core.packs.ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
                     ),
                 )
 
@@ -465,10 +464,10 @@ class WordwayCoreTest {
                     )
                 assertEquals(1_200_000_000L, paused.downloadedBytes)
 
-                core.modelPacks.startDownload(jaDesc.id, bigFreeBytes).requirePack()
-                val jaPack = core.modelPacks.completeDownload(jaDesc.id, jaDesc.checksumSha256).requirePack()
-                assertEquals(TargetLanguage.JA, jaPack.targetLanguage)
-                assertEquals(ModelPackStatus.INSTALLED, jaPack.status)
+                core.modelPacks.startDownload(ttsDesc.id, bigFreeBytes).requirePack()
+                val ttsPack = core.modelPacks.completeDownload(ttsDesc.id, ttsDesc.checksumSha256).requirePack()
+                assertEquals(ModelPackTier.TARGET_LANGUAGE, ttsPack.tier)
+                assertEquals(ModelPackStatus.INSTALLED, ttsPack.status)
 
                 // Reject invalid download progress exceeding pack total size.
                 val overflow = core.modelPacks.updateDownloadProgress(coreDesc.id, coreDesc.sizeBytes + 1L)
@@ -493,7 +492,7 @@ class WordwayCoreTest {
                 assertEquals(coreDesc.sizeBytes, persistedCore.downloadedBytes)
 
                 assertIs<com.wordway.shared.core.packs.PackRemoveOutcome.Removed>(
-                    restarted.modelPacks.removePack(jaDesc.id),
+                    restarted.modelPacks.removePack(ttsDesc.id),
                 )
                 assertEquals(listOf(coreDesc.id), restarted.modelPacks.packs().map { pack -> pack.id })
             }

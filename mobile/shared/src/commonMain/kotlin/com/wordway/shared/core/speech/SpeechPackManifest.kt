@@ -6,45 +6,51 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * Canonical cross-platform `manifest.json` contract for extracted ONNX speech `ModelPack`
- * directories across KMP, Android, and iOS (ADR-0010).
+ * Canonical cross-platform `manifest.json` contract for installed neural speech `ModelPack`
+ * directories across KMP, Android (`LiteRT`), and iOS (`CoreML`) (ADR-0016).
  *
- * Strictly uses canonical `snake_case` field names (`pack_id`, `onnx_files`, `sample_rate_hz`,
- * optional `tokens_file`, optional `entry_model`) and rejects blank, malformed, or path-traversal
- * entries fail-closed.
+ * Strictly uses canonical `snake_case` JSON field names (`pack_id`, `runtime`, `model_files`,
+ * `sample_rate_hz`, `buckets`, optional `tokens_file`, optional `entry_model`) and rejects
+ * malformed, mismatched-extension, or path-traversal entries fail-closed.
  */
 @Serializable
-data class OnnxSpeechPackManifest(
+data class SpeechPackManifest(
     @SerialName("pack_id")
     val packId: String,
-    @SerialName("onnx_files")
-    val onnxFiles: List<String>,
+    @SerialName("runtime")
+    val runtime: String = RUNTIME_LITERT,
+    @SerialName("model_files")
+    val modelFiles: List<String>,
     @SerialName("sample_rate_hz")
     val sampleRateHz: Int,
+    @SerialName("buckets")
+    val buckets: List<Int> = DEFAULT_BUCKETS,
     @SerialName("tokens_file")
     val tokensFile: String? = null,
     @SerialName("entry_model")
     val entryModel: String? = null,
 ) {
     /**
-     * Ordered relative `.onnx` model paths with [entryModel] first (when present) followed by
-     * distinct [onnxFiles] entries.
+     * Ordered relative `.tflite` or `.mlmodelc` paths with [entryModel] first (when present)
+     * followed by distinct [modelFiles] entries.
      */
-    val orderedOnnxFiles: List<String>
+    val orderedModelFiles: List<String>
         get() =
             buildList {
                 entryModel?.let(::add)
-                addAll(onnxFiles)
+                addAll(modelFiles)
             }.distinct()
 
-    /**
-     * Serializes this manifest into canonical `snake_case` JSON (`pack_id`, `onnx_files`,
-     * `sample_rate_hz`, optional `tokens_file` and `entry_model`).
-     */
+    fun requiredModelExtension(): String? = requiredExtensionForRuntime(runtime)
+
     fun toJson(): String = encodeJson.encodeToString(serializer(), this)
 
     companion object {
         const val MANIFEST_FILE_NAME: String = "manifest.json"
+        const val RUNTIME_LITERT: String = "litert"
+        const val RUNTIME_COREML: String = "coreml"
+        val SUPPORTED_RUNTIMES: Set<String> = setOf(RUNTIME_LITERT, RUNTIME_COREML)
+        val DEFAULT_BUCKETS: List<Int> = listOf(32, 64, 96, 160)
         const val MIN_SAMPLE_RATE_HZ: Int = 8_000
         const val MAX_SAMPLE_RATE_HZ: Int = 48_000
 
@@ -55,13 +61,20 @@ data class OnnxSpeechPackManifest(
 
         private val encodeJson =
             Json {
-                encodeDefaults = false
+                encodeDefaults = true
+            }
+
+        fun requiredExtensionForRuntime(runtime: String): String? =
+            when (runtime.trim().lowercase()) {
+                RUNTIME_LITERT -> ".tflite"
+                RUNTIME_COREML -> ".mlmodelc"
+                else -> null
             }
 
         fun parseJson(
             raw: String,
             expectedPackId: String? = null,
-        ): OnnxSpeechPackManifest? {
+        ): SpeechPackManifest? {
             if (raw.isBlank()) return null
             val decoded =
                 runCatching {
@@ -75,35 +88,52 @@ data class OnnxSpeechPackManifest(
                 return null
             }
 
+            val normalizedRuntime = decoded.runtime.trim().lowercase()
+            val requiredExt = requiredExtensionForRuntime(normalizedRuntime) ?: return null
+
             if (decoded.sampleRateHz !in MIN_SAMPLE_RATE_HZ..MAX_SAMPLE_RATE_HZ) {
                 return null
             }
 
-            if (decoded.onnxFiles.isEmpty()) return null
-            val normalizedOnnxFiles = mutableListOf<String>()
-            for (rawPath in decoded.onnxFiles) {
-                val safePath = normalizeRelativePath(rawPath, requireOnnxExtension = true) ?: return null
-                normalizedOnnxFiles.add(safePath)
+            val normalizedBuckets = decoded.buckets
+            if (normalizedBuckets.isEmpty() || normalizedBuckets.any { it <= 0 }) {
+                return null
+            }
+            for (idx in 1 until normalizedBuckets.size) {
+                if (normalizedBuckets[idx] <= normalizedBuckets[idx - 1]) {
+                    return null
+                }
+            }
+
+            if (decoded.modelFiles.isEmpty()) return null
+            val normalizedModelFiles = mutableListOf<String>()
+            for (rawPath in decoded.modelFiles) {
+                val safePath =
+                    normalizeRelativePath(rawPath, requiredExtension = requiredExt) ?: return null
+                normalizedModelFiles.add(safePath)
             }
 
             val normalizedEntryModel =
                 if (decoded.entryModel != null) {
-                    normalizeRelativePath(decoded.entryModel, requireOnnxExtension = true) ?: return null
+                    normalizeRelativePath(decoded.entryModel, requiredExtension = requiredExt)
+                        ?: return null
                 } else {
                     null
                 }
 
             val normalizedTokensFile =
                 if (decoded.tokensFile != null) {
-                    normalizeRelativePath(decoded.tokensFile, requireOnnxExtension = false) ?: return null
+                    normalizeRelativePath(decoded.tokensFile, requiredExtension = null) ?: return null
                 } else {
                     null
                 }
 
-            return OnnxSpeechPackManifest(
+            return SpeechPackManifest(
                 packId = normalizedPackId,
-                onnxFiles = normalizedOnnxFiles.distinct(),
+                runtime = normalizedRuntime,
+                modelFiles = normalizedModelFiles.distinct(),
                 sampleRateHz = decoded.sampleRateHz,
+                buckets = normalizedBuckets,
                 tokensFile = normalizedTokensFile,
                 entryModel = normalizedEntryModel,
             )
@@ -111,7 +141,7 @@ data class OnnxSpeechPackManifest(
 
         fun normalizeRelativePath(
             rawPath: String,
-            requireOnnxExtension: Boolean,
+            requiredExtension: String? = null,
         ): String? {
             val trimmed = rawPath.trim()
             if (trimmed.isEmpty()) return null
@@ -138,7 +168,7 @@ data class OnnxSpeechPackManifest(
                 }
             }
             val normalized = segments.joinToString("/")
-            if (requireOnnxExtension && !normalized.lowercase().endsWith(".onnx")) {
+            if (requiredExtension != null && !normalized.lowercase().endsWith(requiredExtension)) {
                 return null
             }
             return normalized

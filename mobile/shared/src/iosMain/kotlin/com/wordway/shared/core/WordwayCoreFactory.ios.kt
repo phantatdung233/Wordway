@@ -42,9 +42,7 @@ import com.wordway.shared.core.packs.SingleHopHeaders
 import com.wordway.shared.core.packs.SingleHopOutcome
 import com.wordway.shared.core.packs.SingleHopRequest
 import com.wordway.shared.core.packs.TransferCancellationToken
-import com.wordway.shared.core.speech.CompositeNeuralSpeechRecognizerPort
 import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
-import com.wordway.shared.core.speech.NeuralAsrRunner
 import com.wordway.shared.core.speech.NeuralTtsRunner
 import com.wordway.shared.core.speech.NoOpSoundEffectsPort
 import com.wordway.shared.core.speech.NoOpSpeechRecognizerPort
@@ -231,8 +229,8 @@ interface IosSpeechRecognizerBridge {
 }
 
 /**
- * Callback-based iOS ONNX neural TTS runner bridge behind KMP [CompositeNeuralTextToSpeechPort]
- * (ADR-0010).
+ * Callback-based iOS CoreML neural TTS runner bridge behind KMP [CompositeNeuralTextToSpeechPort]
+ * (ADR-0016).
  */
 interface IosNeuralTtsBridge {
     fun speak(
@@ -245,27 +243,6 @@ interface IosNeuralTtsBridge {
     )
 
     fun stop()
-
-    fun evictSessions()
-}
-
-/**
- * Callback-based iOS ONNX neural ASR runner bridge behind KMP [CompositeNeuralSpeechRecognizerPort]
- * (ADR-0010).
- */
-interface IosNeuralAsrBridge {
-    fun listenOnce(
-        pack: ResolvedSpeechPack,
-        language: LanguageCode,
-        languageTag: String,
-        onPartial: (String) -> Unit,
-        onRmsChanged: (Float) -> Unit,
-        onComplete: (SpeechRecognitionResult) -> Unit,
-    )
-
-    fun stopListening()
-
-    fun cancel()
 
     fun evictSessions()
 }
@@ -375,6 +352,8 @@ interface IosModelPackStorageBridge {
         deleteInstalled: Boolean,
         deletePart: Boolean,
     )
+
+    fun deleteObsoletePackFiles(localFileName: String) {}
 }
 
 class WordwayIosBackendHandle(
@@ -752,69 +731,6 @@ private class BridgedIosNeuralTtsRunner(
     }
 }
 
-private class BridgedIosNeuralAsrRunner(
-    private val bridge: IosNeuralAsrBridge,
-) : NeuralAsrRunner {
-    override suspend fun listenOnce(
-        pack: ResolvedSpeechPack,
-        language: LanguageCode,
-        languageTag: String,
-        onPartial: (String) -> Unit,
-        onRmsChanged: (Float) -> Unit,
-    ): SpeechRecognitionResult =
-        suspendCancellableCoroutine { cont ->
-            val completionLock = SessionLock()
-            var finished = false
-            cont.invokeOnCancellation {
-                val shouldCancel =
-                    completionLock.withLock {
-                        if (finished) {
-                            false
-                        } else {
-                            finished = true
-                            true
-                        }
-                    }
-                if (shouldCancel) {
-                    bridge.cancel()
-                }
-            }
-            bridge.listenOnce(
-                pack = pack,
-                language = language,
-                languageTag = languageTag,
-                onPartial = onPartial,
-                onRmsChanged = onRmsChanged,
-                onComplete = { result ->
-                    val shouldResume =
-                        completionLock.withLock {
-                            if (finished) {
-                                false
-                            } else {
-                                finished = true
-                                true
-                            }
-                        }
-                    if (shouldResume && cont.isActive) {
-                        cont.resume(result)
-                    }
-                },
-            )
-        }
-
-    override fun stopListening() {
-        bridge.stopListening()
-    }
-
-    override fun cancel() {
-        bridge.cancel()
-    }
-
-    override fun evictSessions() {
-        bridge.evictSessions()
-    }
-}
-
 private class BridgedIosModelPackTransferPort(
     private val bridge: IosModelPackTransferBridge,
 ) : ModelPackTransferPort {
@@ -1025,6 +941,10 @@ private class BridgedIosModelPackStoragePort(
             deletePart = deletePart,
         )
     }
+
+    override fun deleteObsoletePackFiles(localFileName: String) {
+        bridge.deleteObsoletePackFiles(localFileName)
+    }
 }
 
 object WordwayIosFactory {
@@ -1097,10 +1017,8 @@ object WordwayIosFactory {
         speechRecognizerBridge: IosSpeechRecognizerBridge? = null,
         speechMemoryGate: SpeechMemoryGate? = null,
         neuralTtsBridge: IosNeuralTtsBridge? = null,
-        neuralAsrBridge: IosNeuralAsrBridge? = null,
         preferredTtsPackIdProvider: (() -> String?)? = null,
         onTtsFallbackDiagnostic: ((String) -> Unit)? = null,
-        onAsrFallbackDiagnostic: ((String) -> Unit)? = null,
         visionMaxLongEdgeOverridePx: Int? = null,
     ): WordwayIosBackendHandle {
         var readyCheck: () -> Boolean = { false }
@@ -1213,21 +1131,9 @@ object WordwayIosFactory {
                     )
                 else -> osTextToSpeechPort
             }
-        val osSpeechRecognizerPort =
+        val resolvedSpeechRecognizerPort: SpeechRecognizerPort =
             speechRecognizerBridge?.let { BridgedIosSpeechRecognizerPort(it) }
                 ?: NoOpSpeechRecognizerPort
-        val resolvedSpeechRecognizerPort: SpeechRecognizerPort =
-            if (neuralAsrBridge != null) {
-                CompositeNeuralSpeechRecognizerPort(
-                    neuralRunner = BridgedIosNeuralAsrRunner(neuralAsrBridge),
-                    fallbackPort = osSpeechRecognizerPort,
-                    directoryLookup = { packId -> coreRef?.modelPacks?.installedDirectoryPath(packId) },
-                    speechMemoryGate = effectiveSpeechMemoryGate,
-                    onFallbackDiagnostic = onAsrFallbackDiagnostic,
-                )
-            } else {
-                osSpeechRecognizerPort
-            }
 
         val core =
             createCore(

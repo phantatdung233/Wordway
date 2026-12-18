@@ -1725,15 +1725,15 @@ internal fun SayTheWordArena(
                             feedbackIsError = true
                             asrUnavailable = true
                             feedbackNotice =
-                                "Chưa có gói nhận giọng cho ngôn ngữ này. Tải trong Cài đặt hoặc bỏ qua."
+                                "Chưa thể nhận giọng ngoại tuyến cho ngôn ngữ này. Kiểm tra quyền Micro hoặc bỏ qua."
                         }
                         is SpeechRecognitionResult.Failed -> {
                             val reason = result.reason.trim()
                             feedbackIsError = true
                             if (
-                                reason.contains("tải", ignoreCase = true) ||
+                                reason.contains("Micro", ignoreCase = true) ||
                                 reason.contains("Cài đặt", ignoreCase = true) ||
-                                reason.contains("gói", ignoreCase = true)
+                                reason.contains("quyền", ignoreCase = true)
                             ) {
                                 asrUnavailable = true
                             }
@@ -1907,7 +1907,7 @@ internal fun SayTheWordArena(
             }
             if (asrUnavailable) {
                 WordwaySecondaryButton(
-                    text = "Tải gói nghe nói",
+                    text = "Kiểm tra quyền & cài đặt",
                     icon = WordwayIconGlyph.MIC,
                     onClick = onOpenSettings,
                     compact = true,

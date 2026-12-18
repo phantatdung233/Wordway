@@ -542,7 +542,7 @@ internal class MinigameEngine(
                     titleVi = kind.titleVi,
                     isAvailable = false,
                     lockReason = MinigameLockReason.OFFLINE_ASR_UNAVAILABLE,
-                    lockMessageVi = "Cần tải gói Nghe đa ngôn ngữ trong Cài đặt để luyện nói.",
+                    lockMessageVi = "Ngôn ngữ này chưa hỗ trợ nhận diện giọng nói ngoại tuyến trên máy.",
                 )
             }
 

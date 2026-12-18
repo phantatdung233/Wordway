@@ -83,41 +83,26 @@ enum class OnboardingStep {
 
 data class OnboardingSpeechRequirementStatus(
     val hasInstalledTts: Boolean,
-    val hasInstalledAsr: Boolean,
     val isDownloadingTts: Boolean,
-    val isDownloadingAsr: Boolean,
     val recommendedTtsToDownloadId: String? = null,
-    val recommendedAsrToDownloadId: String? = null,
 ) {
     val isSatisfied: Boolean
-        get() = hasInstalledTts && hasInstalledAsr
+        get() = hasInstalledTts
 
     val hasStartedOrInstalled: Boolean
-        get() = (hasInstalledTts || isDownloadingTts) && (hasInstalledAsr || isDownloadingAsr)
+        get() = hasInstalledTts || isDownloadingTts
 
     val pendingDownloadPackIds: List<String>
-        get() = listOfNotNull(recommendedTtsToDownloadId, recommendedAsrToDownloadId)
+        get() = listOfNotNull(recommendedTtsToDownloadId)
 
     val missingSummaryVi: String
         get() =
             when {
                 isSatisfied -> ""
-                hasStartedOrInstalled ->
-                    "Đang tải nền gói TTS và ASR. Cần tải xong mới dùng được tính năng."
-                !hasInstalledTts && !hasInstalledAsr ->
-                    "Gói TTS & ASR sẽ tải nền khi vào app, và cần tải đủ mới dùng được."
-                !hasInstalledTts ->
-                    if (isDownloadingTts) {
-                        "Đang tải nền gói Giọng đọc (TTS)."
-                    } else {
-                        "Cần tải gói Giọng đọc (TTS) để phát âm."
-                    }
+                isDownloadingTts ->
+                    "Đang tải nền gói Giọng đọc (TTS). Cần tải xong mới dùng được tính năng."
                 else ->
-                    if (isDownloadingAsr) {
-                        "Đang tải nền gói Nhận diện giọng nói (ASR)."
-                    } else {
-                        "Cần tải gói Nhận diện giọng nói (ASR) để dùng micro."
-                    }
+                    "Cần tải gói Giọng đọc (TTS) để phát âm chuẩn ngoại tuyến."
             }
 }
 
@@ -238,83 +223,35 @@ object OnboardingFlowReducer {
         draft: OnboardingDraftState,
     ): OnboardingCompletionOutcome = complete(core = core, draft = draft.copy(showPreOnboardingAuth = false))
 
-    fun evaluateSpeechRequirement(
-        ttsItems: List<ModelPackItemUi>,
-        asrItems: List<ModelPackItemUi>,
-    ): OnboardingSpeechRequirementStatus {
+    fun evaluateSpeechRequirement(ttsItems: List<ModelPackItemUi>): OnboardingSpeechRequirementStatus {
         val actionableTts = ttsItems.filter { it.stage !is PackStage.MirrorUnavailable }
-        val actionableAsr = asrItems.filter { it.stage !is PackStage.MirrorUnavailable }
-
         val hasInstalledTts = actionableTts.isEmpty() || actionableTts.any { it.stage is PackStage.Installed }
-        val hasInstalledAsr = actionableAsr.isEmpty() || actionableAsr.any { it.stage is PackStage.Installed }
-
         val isDownloadingTts =
             actionableTts.any { it.stage is PackStage.Downloading || it.stage is PackStage.Verifying }
-        val isDownloadingAsr =
-            actionableAsr.any { it.stage is PackStage.Downloading || it.stage is PackStage.Verifying }
-
         val recommendedTtsId =
             if (!hasInstalledTts && !isDownloadingTts) {
                 actionableTts.firstOrNull()?.descriptor?.id
             } else {
                 null
             }
-        val recommendedAsrId =
-            if (!hasInstalledAsr && !isDownloadingAsr) {
-                actionableAsr.firstOrNull()?.descriptor?.id
-            } else {
-                null
-            }
 
         return OnboardingSpeechRequirementStatus(
             hasInstalledTts = hasInstalledTts,
-            hasInstalledAsr = hasInstalledAsr,
             isDownloadingTts = isDownloadingTts,
-            isDownloadingAsr = isDownloadingAsr,
             recommendedTtsToDownloadId = recommendedTtsId,
-            recommendedAsrToDownloadId = recommendedAsrId,
         )
     }
 }
 
-private fun resolveOnboardingSpeechCategories(
+private fun resolveOnboardingTtsItems(
     core: WordwayCore,
     selectedLanguage: TargetLanguage,
     modelPacksState: ModelPacksUiState,
-): Pair<List<ModelPackItemUi>, List<ModelPackItemUi>> {
+): List<ModelPackItemUi> {
     val onboardingSpeechIds = core.modelPacks.onboardingSpeechPackIds(selectedLanguage)
     val byId = modelPacksState.speechPackItems.associateBy { it.descriptor.id }
     val onboardingSpeechItems = onboardingSpeechIds.mapNotNull { byId[it] }
-    val optionalAsrPackId = core.modelPacks.optionalOnboardingAsrPackId(selectedLanguage)
-    val optionalAsrItem =
-        if (optionalAsrPackId == null || optionalAsrPackId in onboardingSpeechIds) {
-            null
-        } else {
-            modelPacksState.speechPackItems.firstOrNull { it.descriptor.id == optionalAsrPackId }
-        }
-
-    val pickedTts = onboardingSpeechItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
-    val ttsItems =
-        if (pickedTts.isNotEmpty()) {
-            pickedTts
-        } else {
-            modelPacksState.speechPackItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
-        }
-
-    val baseAsr = onboardingSpeechItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_ASR }
-    val mergedAsr =
-        if (optionalAsrItem != null && baseAsr.none { it.descriptor.id == optionalAsrItem.descriptor.id }) {
-            baseAsr + optionalAsrItem
-        } else {
-            baseAsr
-        }
-    val asrItems =
-        if (mergedAsr.isNotEmpty()) {
-            mergedAsr
-        } else {
-            modelPacksState.speechPackItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_ASR }
-        }
-    return ttsItems to asrItems
+    return onboardingSpeechItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
 }
 
 @Composable
@@ -551,13 +488,13 @@ fun OnboardingFlowScreen(
                         if (draft.currentStep != OnboardingStep.AI_SETUP) {
                             null
                         } else {
-                            val (ttsItems, asrItems) =
-                                resolveOnboardingSpeechCategories(
+                            val ttsItems =
+                                resolveOnboardingTtsItems(
                                     core = core,
                                     selectedLanguage = draft.selectedLanguage,
                                     modelPacksState = modelPacksState,
                                 )
-                            OnboardingFlowReducer.evaluateSpeechRequirement(ttsItems, asrItems)
+                            OnboardingFlowReducer.evaluateSpeechRequirement(ttsItems)
                         }
                     }
                 val needsSpeechDownloadStart =
@@ -1087,9 +1024,9 @@ private fun OnboardingAiSetupStep(
             val others = modelPacksState.visibleV1Items.filter { it.descriptor.id != recommendedPackId }
             recommended + others
         }
-    val (recommendedTtsItems, recommendedAsrItems) =
+    val recommendedTtsItems =
         remember(selectedLanguage, modelPacksState.speechPackItems) {
-            resolveOnboardingSpeechCategories(
+            resolveOnboardingTtsItems(
                 core = core,
                 selectedLanguage = selectedLanguage,
                 modelPacksState = modelPacksState,
@@ -1103,15 +1040,6 @@ private fun OnboardingAiSetupStep(
                     it.descriptor.packRole == ModelPackRole.SPEECH_TTS && it.descriptor.id !in priorityIds
                 }
             recommendedTtsItems + rest
-        }
-    val allAsrItems =
-        remember(modelPacksState.speechPackItems, recommendedAsrItems) {
-            val priorityIds = recommendedAsrItems.map { it.descriptor.id }.toSet()
-            val rest =
-                modelPacksState.speechPackItems.filter {
-                    it.descriptor.packRole == ModelPackRole.SPEECH_ASR && it.descriptor.id !in priorityIds
-                }
-            recommendedAsrItems + rest
         }
 
     fun triggerPackDownload(packId: String) {
@@ -1209,32 +1137,6 @@ private fun OnboardingAiSetupStep(
             items = allTtsItems,
             recommendedIds = recommendedTtsItems.map { it.descriptor.id }.toSet(),
             recommendedLabel = if (allTtsItems.size > 1) "Khuyên dùng" else null,
-            onDownload = ::triggerPackDownload,
-            onPause = { packId -> core.modelPacks.pauseDownload(packId) },
-        )
-    }
-
-    if (allAsrItems.isNotEmpty()) {
-        val isInstalled = allAsrItems.any { it.stage is PackStage.Installed }
-        val isDownloading = allAsrItems.any { it.stage is PackStage.Downloading || it.stage is PackStage.Verifying }
-        OnboardingPackCategoryCard(
-            title = "Nhận diện giọng nói (ASR)",
-            badgeText =
-                when {
-                    isInstalled -> "Đã cài"
-                    isDownloading -> "Đang tải"
-                    else -> "Bắt buộc"
-                },
-            badgeBg =
-                when {
-                    isInstalled -> WordwayColors.ActionGreenSoft
-                    isDownloading -> WordwayColors.HeroPeachBg
-                    else -> WordwayColors.SurfaceWarmActive
-                },
-            badgeInk = if (isInstalled) WordwayColors.PamGoodInk else WordwayColors.ActionOrangeInk,
-            items = allAsrItems,
-            recommendedIds = recommendedAsrItems.take(1).map { it.descriptor.id }.toSet(),
-            recommendedLabel = "Khuyên dùng",
             onDownload = ::triggerPackDownload,
             onPause = { packId -> core.modelPacks.pauseDownload(packId) },
         )

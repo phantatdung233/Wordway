@@ -10,16 +10,13 @@ data class ResolvedSpeechPack(
 )
 
 /**
- * Shared ONNX speech pack routing policy across Android and iOS (ADR-0010, ADR-0013):
- * - TTS: honors an installed preferred pack that supports the requested language (ignoring any
- *   removed/legacy persisted pack IDs cleanly); otherwise resolves `tts-supertonic3-multilang-v1`
- *   across its 5 supported Wordway languages (`vi, en, ja, ko, fr`), returning `null` for `zh`
- *   or uninstalled states so Chinese and fallback requests route cleanly to OS TTS.
- * - ASR: prefers lightweight `asr-zipformer-vi-30m-v1` for VI when installed, falling back to
- *   `asr-whisper-base-multilang-v1` (and using Whisper Base for EN/JA/KO/ZH/FR), returning `null`
- *   for instant OS ASR fallback.
+ * Shared neural TTS pack routing policy across Android (`LiteRT`) and iOS (`CoreML`) (ADR-0016):
+ * - Honors an installed preferred pack that supports the requested language (ignoring removed or
+ *   legacy persisted pack IDs cleanly); otherwise resolves `tts-supertonic3-multilang-v1` across
+ *   its 5 supported languages (`vi, en, ja, ko, fr`), returning `null` for `zh` or uninstalled
+ *   states so Chinese and fallback requests route cleanly to OS TTS.
  */
-object OnnxSpeechPackRouter {
+object SpeechPackRouter {
     private val SUPERTONIC3_LANGUAGES =
         setOf(
             LanguageCode.VI,
@@ -80,28 +77,5 @@ object OnnxSpeechPackRouter {
         }
 
         return tryPack(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID)
-    }
-
-    fun resolveAsrPack(
-        language: LanguageCode,
-        directoryLookup: (String) -> String?,
-    ): ResolvedSpeechPack? {
-        fun tryPack(packId: String): ResolvedSpeechPack? {
-            val path = directoryLookup(packId)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            return ResolvedSpeechPack(packId = packId, directoryPath = path)
-        }
-
-        return when (language) {
-            LanguageCode.VI ->
-                tryPack(ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID)
-                    ?: tryPack(ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID)
-
-            LanguageCode.EN,
-            LanguageCode.JA,
-            LanguageCode.KO,
-            LanguageCode.ZH,
-            LanguageCode.FR,
-            -> tryPack(ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID)
-        }
     }
 }

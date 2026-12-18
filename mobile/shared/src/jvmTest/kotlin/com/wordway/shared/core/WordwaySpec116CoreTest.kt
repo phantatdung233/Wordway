@@ -30,7 +30,6 @@ import com.wordway.shared.core.minigame.MinigameKind
 import com.wordway.shared.core.minigame.MinigameLockReason
 import com.wordway.shared.core.packs.ModelPackCatalog
 import com.wordway.shared.core.progress.PersonalMilestoneId
-import com.wordway.shared.core.speech.CompositeNeuralSpeechRecognizerPort
 import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
 import com.wordway.shared.core.speech.SpeechMemoryGate
 import com.wordway.shared.core.speech.TextToSpeechPort
@@ -254,7 +253,6 @@ class WordwaySpec116CoreTest {
                     LiteRtOnDeviceInferencePort.OOM_FALLBACK_NOTICE_VI,
                     LiteRtOnDeviceInferencePort.RUNTIME_UNAVAILABLE_FALLBACK_NOTICE_VI,
                     CompositeNeuralTextToSpeechPort.LOW_RAM_TTS_FALLBACK_REASON_VI,
-                    CompositeNeuralSpeechRecognizerPort.LOW_RAM_ASR_FALLBACK_REASON_VI,
                     WordwayDisplayLabels.offlinePackFriendlyTitleVi(ModelPackCatalog.CORE_OFFLINE_PACK_ID),
                     WordwayDisplayLabels.offlinePackFriendlyTitleVi(ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID),
                     requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.CORE_OFFLINE_PACK_ID)).displayName,
@@ -691,49 +689,32 @@ class WordwaySpec116CoreTest {
             lowRamGate.registerEvictionListener { lowEvictions += 1 }
             lowRamGate.onBeforeCoreInference()
             assertEquals(1, lowEvictions)
-            assertFalse(lowRamGate.canLoadOnnxSpeech())
+            assertFalse(lowRamGate.canLoadNeuralSpeech())
             lowRamGate.onAfterCoreInference()
-            assertTrue(lowRamGate.canLoadOnnxSpeech())
+            assertTrue(lowRamGate.canLoadNeuralSpeech())
 
             val highRamGate = SpeechMemoryGate(isLowRamConstrained = { false })
             var highEvictions = 0
             highRamGate.registerEvictionListener { highEvictions += 1 }
             repeat(3) {
                 highRamGate.onBeforeCoreInference()
-                assertEquals(0, highEvictions, "High-RAM (> 6 GB) must retain warm ONNX sessions across Asks")
-                assertTrue(highRamGate.canLoadOnnxSpeech())
+                assertEquals(0, highEvictions, "High-RAM (> 6 GB) must retain warm neural speech sessions across Asks")
+                assertTrue(highRamGate.canLoadNeuralSpeech())
                 highRamGate.onAfterCoreInference()
             }
             highRamGate.evictAll()
             assertEquals(1, highEvictions, "Explicit onTrimMemory evictAll() must still evict on high RAM")
 
-            // 2. ModelPacksModule onboarding speech pack recommendations & optional EN Whisper-base
+            // 2. ModelPacksModule onboarding speech pack recommendations (ADR-0016: single Supertonic 3 TTS pack)
             createInMemorySqlDriver().use { driver ->
                 WordwayCore(driver = driver, clock = FakeClock(utcMs = baseUtcMs)).use { core ->
-                    assertEquals(
-                        listOf(
-                            ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                            ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                        ),
-                        core.modelPacks.onboardingSpeechPackIds(TargetLanguage.EN),
-                    )
-                    assertEquals(
-                        ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                        core.modelPacks.optionalOnboardingAsrPackId(TargetLanguage.EN),
-                    )
-                    for (lang in listOf(TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.FR)) {
+                    for (lang in listOf(TargetLanguage.EN, TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.FR)) {
                         assertEquals(
-                            listOf(
-                                ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                                ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                            ),
+                            listOf(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID),
                             core.modelPacks.onboardingSpeechPackIds(lang),
                         )
-                        assertNull(core.modelPacks.optionalOnboardingAsrPackId(lang))
                     }
-                    val zhPacks = core.modelPacks.onboardingSpeechPackIds(TargetLanguage.ZH)
-                    assertFalse(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID in zhPacks)
-                    assertEquals(listOf(ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID), zhPacks)
+                    assertTrue(core.modelPacks.onboardingSpeechPackIds(TargetLanguage.ZH).isEmpty())
                 }
             }
 

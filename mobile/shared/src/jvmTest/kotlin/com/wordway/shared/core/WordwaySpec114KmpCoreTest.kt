@@ -22,8 +22,8 @@ import com.wordway.shared.core.packs.SingleHopOutcome
 import com.wordway.shared.core.packs.SingleHopRequest
 import com.wordway.shared.core.packs.TransferCancellationToken
 import com.wordway.shared.core.packs.VERIFIED_ARCHIVE_MARKER_FILE
-import com.wordway.shared.core.speech.OnnxSpeechPackManifest
-import com.wordway.shared.core.speech.OnnxSpeechPackRouter
+import com.wordway.shared.core.speech.SpeechPackManifest
+import com.wordway.shared.core.speech.SpeechPackRouter
 import com.wordway.shared.db.WordwayDatabase
 import com.wordway.shared.db.createInMemorySqlDriver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -94,12 +94,13 @@ class WordwaySpec114KmpCoreTest {
             supportedLanguages = supportedLanguages,
             remoteFiles = remoteFiles,
             speechManifest =
-                OnnxSpeechPackManifest(
+                SpeechPackManifest(
                     packId = id,
-                    onnxFiles = filesByPath.keys.filter { it.endsWith(".onnx") },
+                    runtime = SpeechPackManifest.RUNTIME_LITERT,
+                    modelFiles = filesByPath.keys.filter { it.endsWith(".tflite") || it.endsWith(".onnx") },
                     sampleRateHz = if (role == ModelPackRole.SPEECH_TTS) 44_100 else 16_000,
-                    tokensFile = filesByPath.keys.firstOrNull { !it.endsWith(".onnx") },
-                    entryModel = filesByPath.keys.firstOrNull { it.endsWith(".onnx") },
+                    tokensFile = filesByPath.keys.firstOrNull { !it.endsWith(".tflite") && !it.endsWith(".onnx") },
+                    entryModel = filesByPath.keys.firstOrNull { it.endsWith(".tflite") || it.endsWith(".onnx") },
                 ),
         )
     }
@@ -427,16 +428,16 @@ class WordwaySpec114KmpCoreTest {
         }
 
     @Test
-    fun `downloading Supertonic 3 auto-activates preferredTtsPackId heals stale preference and ignores ASR packs`() =
+    fun `downloading Supertonic 3 auto-activates preferredTtsPackId and heals stale preference on reconcile`() =
         runTest(StandardTestDispatcher()) {
             val ttsFiles =
                 linkedMapOf(
-                    "onnx/text_encoder.onnx" to ByteArray(512) { 1 },
-                    "onnx/unicode_indexer.json" to "{}".encodeToByteArray(),
+                    "litert/text_encoder.tflite" to ByteArray(512) { 1 },
+                    "unicode_indexer.json" to "{}".encodeToByteArray(),
                 )
-            val asrFiles =
+            val pamFiles =
                 linkedMapOf(
-                    "encoder.onnx" to ByteArray(512) { 2 },
+                    "pam/scoring.tflite" to ByteArray(512) { 2 },
                     "tokens.txt" to "a 1\n".encodeToByteArray(),
                 )
             val supertonicDesc =
@@ -445,15 +446,15 @@ class WordwaySpec114KmpCoreTest {
                     role = ModelPackRole.SPEECH_TTS,
                     filesByPath = ttsFiles,
                 )
-            val zipformerDesc =
+            val pamDesc =
                 multiFileDescriptor(
-                    id = ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                    role = ModelPackRole.SPEECH_ASR,
-                    filesByPath = asrFiles,
-                    supportedLanguages = setOf(LanguageCode.VI),
+                    id = ModelPackCatalog.PRONUNCIATION_PAM_EN_PACK_ID,
+                    role = ModelPackRole.PRONUNCIATION_PAM,
+                    filesByPath = pamFiles,
+                    supportedLanguages = setOf(LanguageCode.EN),
                 )
             val storage = InMemoryModelPackStoragePort()
-            val transfer = staticMultiFileTransfer(ttsFiles + asrFiles)
+            val transfer = staticMultiFileTransfer(ttsFiles + pamFiles)
 
             createInMemorySqlDriver().use { driver ->
                 WordwayCore(
@@ -461,28 +462,21 @@ class WordwaySpec114KmpCoreTest {
                     clock = FakeClock(utcMs = baseUtcMs),
                     modelPackTransferPort = transfer,
                     modelPackStoragePort = storage,
-                    modelPackCatalogDescriptors = listOf(supertonicDesc, zipformerDesc),
+                    modelPackCatalogDescriptors = listOf(supertonicDesc, pamDesc),
                     sessionScope = this,
                 ).use { core ->
-                    // 1. Recommended onboarding speech pack IDs exposed consistently (1 TTS + 1 ASR)
-                    assertEquals(
-                        listOf(
-                            ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                            ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                        ),
-                        core.modelPacks.onboardingSpeechPackIds(TargetLanguage.EN),
-                    )
-                    assertEquals(
-                        listOf(
-                            ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                            ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                        ),
-                        core.modelPacks.onboardingSpeechPackIds(TargetLanguage.JA),
-                    )
+                    // 1. Recommended onboarding speech pack IDs exposed consistently (Supertonic 3 TTS for EN/JA/KO/FR; empty for ZH)
+                    for (lang in listOf(TargetLanguage.EN, TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.FR)) {
+                        assertEquals(
+                            listOf(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID),
+                            core.modelPacks.onboardingSpeechPackIds(lang),
+                        )
+                    }
+                    assertTrue(core.modelPacks.onboardingSpeechPackIds(TargetLanguage.ZH).isEmpty())
 
-                    // 2. Downloading an ASR pack does NOT modify preferredTtsPackId
+                    // 2. Downloading a non-TTS pack does NOT modify preferredTtsPackId
                     assertNull(core.learner.current().preferredTtsPackId)
-                    assertIs<PackDownloadOutcome.Started>(core.modelPacks.downloadPack(zipformerDesc.id))
+                    assertIs<PackDownloadOutcome.Started>(core.modelPacks.downloadPack(pamDesc.id))
                     advanceUntilIdle()
                     assertNull(core.learner.current().preferredTtsPackId)
 
@@ -511,8 +505,8 @@ class WordwaySpec114KmpCoreTest {
                 )
                 storage.installedDirectories[supertonicDesc.localFileName] =
                     mapOf(
-                        "onnx/text_encoder.onnx" to ttsFiles.getValue("onnx/text_encoder.onnx"),
-                        "onnx/unicode_indexer.json" to ttsFiles.getValue("onnx/unicode_indexer.json"),
+                        "litert/text_encoder.tflite" to ttsFiles.getValue("litert/text_encoder.tflite"),
+                        "unicode_indexer.json" to ttsFiles.getValue("unicode_indexer.json"),
                         VERIFIED_ARCHIVE_MARKER_FILE to supertonicDesc.checksumSha256.encodeToByteArray(),
                     )
 
@@ -521,7 +515,7 @@ class WordwaySpec114KmpCoreTest {
                     clock = FakeClock(utcMs = baseUtcMs + 60_000L),
                     modelPackTransferPort = transfer,
                     modelPackStoragePort = storage,
-                    modelPackCatalogDescriptors = listOf(supertonicDesc, zipformerDesc),
+                    modelPackCatalogDescriptors = listOf(supertonicDesc, pamDesc),
                     sessionScope = this,
                 ).use { restarted ->
                     // Even before reconcile heals DB preference, router ignores legacy ID cleanly
@@ -534,7 +528,7 @@ class WordwaySpec114KmpCoreTest {
                         LanguageCode.FR,
                     ).forEach { supportedLang ->
                         val resolvedBeforeHeal =
-                            OnnxSpeechPackRouter.resolveTtsPack(
+                            SpeechPackRouter.resolveTtsPack(
                                 language = supportedLang,
                                 preferredPackId = restarted.learner.current().preferredTtsPackId,
                                 directoryLookup = { packId ->
@@ -544,7 +538,7 @@ class WordwaySpec114KmpCoreTest {
                         assertEquals(supertonicDesc.id, resolvedBeforeHeal?.packId)
                     }
                     assertNull(
-                        OnnxSpeechPackRouter.resolveTtsPack(
+                        SpeechPackRouter.resolveTtsPack(
                             language = LanguageCode.ZH,
                             preferredPackId = supertonicDesc.id,
                             directoryLookup = { packId ->

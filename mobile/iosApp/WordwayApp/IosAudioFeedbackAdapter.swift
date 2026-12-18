@@ -177,6 +177,10 @@ final class IosSpeechRecognizerBridgeAdapter: NSObject, IosSpeechRecognizerBridg
 
     func isAvailable(language: LanguageCode) -> Bool {
         #if canImport(Speech) && os(iOS) && !targetEnvironment(simulator)
+        let authStatus = SFSpeechRecognizer.authorizationStatus()
+        guard authStatus != .denied && authStatus != .restricted else {
+            return false
+        }
         let tag = Self.bcp47Tag(for: language)
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: tag)),
               recognizer.isAvailable else {

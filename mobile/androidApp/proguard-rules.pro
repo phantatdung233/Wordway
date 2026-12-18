@@ -59,7 +59,7 @@
 -dontwarn androidx.camera.**
 
 # ------------------------------------------------------------------------------
-# Google ML Kit Face Detection, Play Integrity & Play Services
+# Google ML Kit Face Detection, GenAI Speech Recognition, Play Integrity & Play Services
 # ------------------------------------------------------------------------------
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.android.gms.vision.** { *; }
@@ -90,12 +90,6 @@
 # ------------------------------------------------------------------------------
 -keep class com.google.mediapipe.** { *; }
 -dontwarn com.google.mediapipe.**
-
-# ------------------------------------------------------------------------------
-# Microsoft ONNX Runtime for Android (MIT License — on-device TTS/ASR)
-# ------------------------------------------------------------------------------
--keep class ai.onnxruntime.** { *; }
--dontwarn ai.onnxruntime.**
 
 # ------------------------------------------------------------------------------
 # Android Activity, Jetpack Compose, and AppWidget Components

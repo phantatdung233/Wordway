@@ -16,6 +16,8 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 enum class AudioCaptureAvailability {
@@ -440,5 +442,124 @@ class AndroidAudioRecorder(
         private const val AUDIO_FILE_PREFIX = "voice-"
         private const val MAX_AUDIO_CACHE_FILES = 16
         private const val AUDIO_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+    }
+}
+
+/**
+ * Real-time adaptive RMS Voice Activity Detector (RMS-VAD) for automatic speech endpointing
+ * (`ADR-0013`). Tracks the live ambient noise floor via exponential moving average so both quiet
+ * handheld microphones (`~0.0012` RMS speech) and normal mics detect speech onset accurately,
+ * signaling endpointing after [trailingSilenceMs] (`1,100 ms`) of post-speech quiet or
+ * [maxNoSpeechDurationMs] (`5,500 ms`) if no speech occurs.
+ */
+class RmsVadEndpointDetector(
+    private val speechStartRmsThreshold: Float = DEFAULT_SPEECH_START_RMS,
+    private val silenceRmsThreshold: Float = DEFAULT_SILENCE_RMS,
+    private val minSpeechDurationMs: Long = DEFAULT_MIN_SPEECH_DURATION_MS,
+    private val trailingSilenceMs: Long = DEFAULT_TRAILING_SILENCE_MS,
+    private val maxNoSpeechDurationMs: Long = DEFAULT_NO_SPEECH_TIMEOUT_MS,
+) {
+    private var speechDetected: Boolean = false
+    private var speechDurationMs: Long = 0L
+    private var quietDurationMs: Long = 0L
+    private var elapsedMs: Long = 0L
+    private var noiseFloorRms: Float? = null
+    private var endpointTriggered: Boolean = false
+
+    val hasDetectedSpeech: Boolean
+        get() = speechDetected
+
+    val isEndpointTriggered: Boolean
+        get() = endpointTriggered
+
+    fun onFrame(
+        rawRms: Float,
+        frameDurationMs: Long,
+    ): Boolean {
+        if (endpointTriggered) return true
+        if (frameDurationMs <= 0L) return false
+
+        val safeRms = if (rawRms.isFinite() && rawRms > 0f) rawRms else 0f
+        elapsedMs += frameDurationMs
+
+        if (noiseFloorRms == null) {
+            if (safeRms <= 0f) {
+                if (maxNoSpeechDurationMs > 0L && elapsedMs >= maxNoSpeechDurationMs) {
+                    endpointTriggered = true
+                    return true
+                }
+                return false
+            }
+            noiseFloorRms = safeRms
+            if (safeRms >= speechStartRmsThreshold) {
+                speechDetected = true
+                speechDurationMs += frameDurationMs
+                quietDurationMs = 0L
+            }
+            return false
+        }
+
+        val floor = noiseFloorRms!!
+        val effectiveStartThreshold =
+            max(
+                MIN_ADAPTIVE_SPEECH_RMS,
+                min(speechStartRmsThreshold, floor * SPEECH_START_NOISE_MULTIPLIER),
+            )
+        val effectiveSilenceThreshold =
+            max(
+                MIN_ADAPTIVE_SILENCE_RMS,
+                min(silenceRmsThreshold, floor * SILENCE_NOISE_MULTIPLIER),
+            )
+
+        if (!speechDetected) {
+            if (safeRms >= effectiveStartThreshold) {
+                speechDetected = true
+                speechDurationMs += frameDurationMs
+                quietDurationMs = 0L
+                return false
+            }
+            noiseFloorRms = floor * NOISE_EMA_KEEP + safeRms * NOISE_EMA_UPDATE
+            if (maxNoSpeechDurationMs > 0L && elapsedMs >= maxNoSpeechDurationMs) {
+                endpointTriggered = true
+                return true
+            }
+            return false
+        }
+
+        if (safeRms >= effectiveSilenceThreshold) {
+            speechDurationMs += frameDurationMs
+            quietDurationMs = 0L
+            return false
+        }
+
+        quietDurationMs += frameDurationMs
+        if (speechDurationMs >= minSpeechDurationMs && quietDurationMs >= trailingSilenceMs) {
+            endpointTriggered = true
+            return true
+        }
+        return false
+    }
+
+    fun reset() {
+        speechDetected = false
+        speechDurationMs = 0L
+        quietDurationMs = 0L
+        elapsedMs = 0L
+        noiseFloorRms = null
+        endpointTriggered = false
+    }
+
+    companion object {
+        const val DEFAULT_SPEECH_START_RMS = 0.015f
+        const val DEFAULT_SILENCE_RMS = 0.008f
+        const val DEFAULT_MIN_SPEECH_DURATION_MS = 400L
+        const val DEFAULT_TRAILING_SILENCE_MS = 1_100L
+        const val DEFAULT_NO_SPEECH_TIMEOUT_MS = 5_500L
+        private const val MIN_ADAPTIVE_SPEECH_RMS = 0.0012f
+        private const val MIN_ADAPTIVE_SILENCE_RMS = 0.00085f
+        private const val SPEECH_START_NOISE_MULTIPLIER = 2.6f
+        private const val SILENCE_NOISE_MULTIPLIER = 1.8f
+        private const val NOISE_EMA_KEEP = 0.92f
+        private const val NOISE_EMA_UPDATE = 0.08f
     }
 }

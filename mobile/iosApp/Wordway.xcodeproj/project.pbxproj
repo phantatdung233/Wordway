@@ -25,13 +25,13 @@
 		30F61D7F93D4E6D48967AB1C /* LiteRTLM in Frameworks */ = {isa = PBXBuildFile; productRef = 0FACB6BC6FB0BAABA4292BA7 /* LiteRTLM */; };
 		34D62C22C37241C84FEA6DEE /* WordwaySettingsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FC6B4478C0FF1603887353F /* WordwaySettingsTabView.swift */; };
 		365CCE8215585F753B9ABA85 /* sticker-obj-matcha-latte.png in Resources */ = {isa = PBXBuildFile; fileRef = AA19852C10C364C0C80B2635 /* sticker-obj-matcha-latte.png */; };
+		37DC4BA62AAFF9ACF095178C /* IosSpeechPackRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99F6B3A047CCBC8A15D60657 /* IosSpeechPackRuntime.swift */; };
 		3AB6D344543DF9BD2083F474 /* mascot_wave_bye.png in Resources */ = {isa = PBXBuildFile; fileRef = 9F856C01C28F83CE08E507F3 /* mascot_wave_bye.png */; };
 		3FDB051329E8BF88208276B4 /* WordwayAskTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB267213BE6743607BF213DF /* WordwayAskTabView.swift */; };
 		414F5C88941EE14FB9AAFCDF /* ww_correct_1.wav in Resources */ = {isa = PBXBuildFile; fileRef = 6FF579F982D75B6C5B4FA60F /* ww_correct_1.wav */; };
 		41B00D26829C749B8E0B5548 /* ww_tap.wav in Resources */ = {isa = PBXBuildFile; fileRef = BD12193B30B6AC56ADDD6A7A /* ww_tap.wav */; };
 		456AC2310124E550152457ED /* sticker-obj-boba-tea.png in Resources */ = {isa = PBXBuildFile; fileRef = 2F67C48BE99C92E26808827C /* sticker-obj-boba-tea.png */; };
 		464D06DCBFE9ADB8F0A991A7 /* mascot_arcade.png in Resources */ = {isa = PBXBuildFile; fileRef = 7B31994C7E616CEB69D29619 /* mascot_arcade.png */; };
-		474B2157985D344F3DA02F4D /* IosOnnxSpeechRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149582F9D7872EE7E2FE9362 /* IosOnnxSpeechRuntime.swift */; };
 		48D2C317E9C994716469B9AE /* WordwayIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA426D270F0B7DA22C744A51 /* WordwayIcons.swift */; };
 		4BA00B13F99E7E67D60CBEC1 /* mascot_explore.png in Resources */ = {isa = PBXBuildFile; fileRef = 14B4D42BEDEAFE2A1E6AEEF0 /* mascot_explore.png */; };
 		5035714ACAE49D7D2D4A44BA /* WordwayLivingKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E709485E40CF45E3E49895C /* WordwayLivingKit.swift */; };
@@ -40,6 +40,7 @@
 		5578CC4FE20FB674A099E6CE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3257C6F104CDB164E7510EB3 /* PrivacyInfo.xcprivacy */; };
 		5D2CBA1806766553B4567948 /* WordwayCompletionCelebrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E2E29B5F0751500D0B110CA /* WordwayCompletionCelebrationView.swift */; };
 		5D4951783CDAC2BACAA57897 /* WordwayStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D14EEBDE3BF8F2E03ACA88D /* WordwayStore.swift */; };
+		608B2C4D81EC293E83733CBD /* IosCoreMlSupertonic3TtsRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55324907F64D88DA804C1480 /* IosCoreMlSupertonic3TtsRunner.swift */; };
 		60E65A96F95E457DE56A352A /* WordwayCollectionTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAD0C247BA22EB0B2EE949FC /* WordwayCollectionTabView.swift */; };
 		6203C941DB5C289F94525ACF /* WordwayReviewTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48EF50C753889AB7E1FC62D6 /* WordwayReviewTabView.swift */; };
 		63BA41145FC8F978E0F515E0 /* sticker-obj-boarding-pass.png in Resources */ = {isa = PBXBuildFile; fileRef = AA8AB7D89A58105E74580346 /* sticker-obj-boarding-pass.png */; };
@@ -70,7 +71,6 @@
 		A59F3A6305321289789E77D4 /* mascot_mic.png in Resources */ = {isa = PBXBuildFile; fileRef = F8AC91901992BEB3E37941E6 /* mascot_mic.png */; };
 		A80FF2D471FAF1D52A507DAB /* mascot_thinking.png in Resources */ = {isa = PBXBuildFile; fileRef = 7E1069D713F9E2ECFE15B287 /* mascot_thinking.png */; };
 		AD327C9096991242A641CC07 /* ww_correct_3.wav in Resources */ = {isa = PBXBuildFile; fileRef = 63B2257DDED319B4A2E7A9D3 /* ww_correct_3.wav */; };
-		B28AB36F05971853CFA8A5F4 /* IosOnnxSpeechBridges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5526056CBC5AF2CC90293A42 /* IosOnnxSpeechBridges.swift */; };
 		B34C4EBA6717F71C37959454 /* ww_upbeat_bgm_loop.wav in Resources */ = {isa = PBXBuildFile; fileRef = 2683F0701F3F0F612A51BCDA /* ww_upbeat_bgm_loop.wav */; };
 		B50FAFE09CAE73C4F53328CD /* sticker-obj-cup.png in Resources */ = {isa = PBXBuildFile; fileRef = 2E233DBBCAA6160E2370765C /* sticker-obj-cup.png */; };
 		B76E34C511575F8486608848 /* WordwayPlayTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D6755DE8CA3273EAFB8218 /* WordwayPlayTabView.swift */; };
@@ -119,7 +119,6 @@
 /* Begin PBXFileReference section */
 		05518E3DB8EF12BACEEC9DD4 /* WordwayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayApp.swift; sourceTree = "<group>"; };
 		0B33159B1FD229851B3CABAD /* BeVietnamPro-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BeVietnamPro-Regular.ttf"; sourceTree = "<group>"; };
-		149582F9D7872EE7E2FE9362 /* IosOnnxSpeechRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosOnnxSpeechRuntime.swift; sourceTree = "<group>"; };
 		14B4D42BEDEAFE2A1E6AEEF0 /* mascot_explore.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_explore.png; sourceTree = "<group>"; };
 		16B03086648D432106E2168C /* WordwayTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayTheme.swift; sourceTree = "<group>"; };
 		1FB76DE2E6AD137DE5FCF5FD /* WordwayHomeTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayHomeTabView.swift; sourceTree = "<group>"; };
@@ -140,7 +139,7 @@
 		47D6755DE8CA3273EAFB8218 /* WordwayPlayTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayPlayTabView.swift; sourceTree = "<group>"; };
 		486D2C9C386BC6996373B367 /* sticker-obj-baguette.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-obj-baguette.png"; sourceTree = "<group>"; };
 		48EF50C753889AB7E1FC62D6 /* WordwayReviewTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayReviewTabView.swift; sourceTree = "<group>"; };
-		5526056CBC5AF2CC90293A42 /* IosOnnxSpeechBridges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosOnnxSpeechBridges.swift; sourceTree = "<group>"; };
+		55324907F64D88DA804C1480 /* IosCoreMlSupertonic3TtsRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosCoreMlSupertonic3TtsRunner.swift; sourceTree = "<group>"; };
 		56FC74BF98A35539465B7E80 /* WordwayOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayOnboardingView.swift; sourceTree = "<group>"; };
 		63B2257DDED319B4A2E7A9D3 /* ww_correct_3.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_correct_3.wav; sourceTree = "<group>"; };
 		6607251AC354E2AF77FB9113 /* sticker-obj-notebook.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sticker-obj-notebook.png"; sourceTree = "<group>"; };
@@ -163,6 +162,7 @@
 		8D14EEBDE3BF8F2E03ACA88D /* WordwayStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayStore.swift; sourceTree = "<group>"; };
 		8DD2443C79800C1B91981D27 /* THIRD_PARTY_NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = THIRD_PARTY_NOTICE.txt; sourceTree = "<group>"; };
 		8FFA33B61B77BFC69FD8037F /* ww_lesson_fanfare.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ww_lesson_fanfare.wav; sourceTree = "<group>"; };
+		99F6B3A047CCBC8A15D60657 /* IosSpeechPackRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosSpeechPackRuntime.swift; sourceTree = "<group>"; };
 		9C0BD941DD87EF69F263BD43 /* BeVietnamPro-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BeVietnamPro-SemiBold.ttf"; sourceTree = "<group>"; };
 		9E2E29B5F0751500D0B110CA /* WordwayCompletionCelebrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordwayCompletionCelebrationView.swift; sourceTree = "<group>"; };
 		9F856C01C28F83CE08E507F3 /* mascot_wave_bye.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mascot_wave_bye.png; sourceTree = "<group>"; };
@@ -288,13 +288,13 @@
 			children = (
 				A8B2FD8B409ABB6BAB52CB2B /* Assets.xcassets */,
 				C943D3ED325F94C2C68416D0 /* IosAudioFeedbackAdapter.swift */,
+				55324907F64D88DA804C1480 /* IosCoreMlSupertonic3TtsRunner.swift */,
 				3DCC06133CD9DFF7022A9AE7 /* IosGuidedUxState.swift */,
 				AAA663D4381FC510AEE4D5EF /* IosLiveCameraPreview.swift */,
 				6A0353F6472858224756C519 /* IosMomentsAuthAdapters.swift */,
 				37FDE015D435D7CD80A74F77 /* IosMomentsAuthCrypto.swift */,
-				5526056CBC5AF2CC90293A42 /* IosOnnxSpeechBridges.swift */,
-				149582F9D7872EE7E2FE9362 /* IosOnnxSpeechRuntime.swift */,
 				E32E34E9AFF3983B081F8DAC /* IosPlatformAdapters.swift */,
+				99F6B3A047CCBC8A15D60657 /* IosSpeechPackRuntime.swift */,
 				3257C6F104CDB164E7510EB3 /* PrivacyInfo.xcprivacy */,
 				8DD2443C79800C1B91981D27 /* THIRD_PARTY_NOTICE.txt */,
 				05518E3DB8EF12BACEEC9DD4 /* WordwayApp.swift */,
@@ -529,13 +529,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				23E7145D42AA29FEB1434EEB /* IosAudioFeedbackAdapter.swift in Sources */,
+				608B2C4D81EC293E83733CBD /* IosCoreMlSupertonic3TtsRunner.swift in Sources */,
 				1DAD98BDB8CA928F16A9325A /* IosGuidedUxState.swift in Sources */,
 				86FDCFE23F7CF2FA36B509E0 /* IosLiveCameraPreview.swift in Sources */,
 				CA9E75B7C10DFFBE192B89F6 /* IosMomentsAuthAdapters.swift in Sources */,
 				670B10CCFFCF81EC0B25ABB6 /* IosMomentsAuthCrypto.swift in Sources */,
-				B28AB36F05971853CFA8A5F4 /* IosOnnxSpeechBridges.swift in Sources */,
-				474B2157985D344F3DA02F4D /* IosOnnxSpeechRuntime.swift in Sources */,
 				852F0020BD737E2FC2D157E8 /* IosPlatformAdapters.swift in Sources */,
+				37DC4BA62AAFF9ACF095178C /* IosSpeechPackRuntime.swift in Sources */,
 				D875871FF8808FB2584B8C2A /* WordwayApp.swift in Sources */,
 				0A3EF5EDEDA84E9288E2D217 /* WordwayArcadeBlitzView.swift in Sources */,
 				3FDB051329E8BF88208276B4 /* WordwayAskTabView.swift in Sources */,

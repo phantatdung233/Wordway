@@ -24,7 +24,7 @@ import com.wordway.shared.core.packs.SingleHopRequest
 import com.wordway.shared.core.packs.TransferCancellationToken
 import com.wordway.shared.core.packs.downloadPercent
 import com.wordway.shared.core.packs.downloadProgressFraction
-import com.wordway.shared.core.speech.OnnxSpeechPackManifest
+import com.wordway.shared.core.speech.SpeechPackManifest
 import com.wordway.shared.db.createInMemorySqlDriver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -92,12 +92,13 @@ class WordwaySpec115KmpTelemetryTest {
             supportedLanguages = setOf(LanguageCode.VI, LanguageCode.EN),
             remoteFiles = remoteFiles,
             speechManifest =
-                OnnxSpeechPackManifest(
+                SpeechPackManifest(
                     packId = id,
-                    onnxFiles = filesByPath.keys.filter { it.endsWith(".onnx") },
+                    runtime = SpeechPackManifest.RUNTIME_LITERT,
+                    modelFiles = filesByPath.keys.filter { it.endsWith(".tflite") || it.endsWith(".onnx") },
                     sampleRateHz = 44_100,
-                    tokensFile = filesByPath.keys.firstOrNull { !it.endsWith(".onnx") },
-                    entryModel = filesByPath.keys.firstOrNull { it.endsWith(".onnx") },
+                    tokensFile = filesByPath.keys.firstOrNull { !it.endsWith(".tflite") && !it.endsWith(".onnx") },
+                    entryModel = filesByPath.keys.firstOrNull { it.endsWith(".tflite") || it.endsWith(".onnx") },
                 ),
         )
     }
@@ -272,12 +273,12 @@ class WordwaySpec115KmpTelemetryTest {
             val file2 = ByteArray(512) { 19 }
             val desc =
                 multiFileDescriptor(
-                    id = ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                    role = ModelPackRole.SPEECH_ASR,
+                    id = ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                    role = ModelPackRole.SPEECH_TTS,
                     filesByPath =
                         linkedMapOf(
-                            "encoder.onnx" to file1,
-                            "tokens.txt" to file2,
+                            "litert/text_encoder.tflite" to file1,
+                            "unicode_indexer.json" to file2,
                         ),
                 )
 
@@ -287,7 +288,7 @@ class WordwaySpec115KmpTelemetryTest {
             val storage = InMemoryModelPackStoragePort()
             storage.stagedFiles[desc.localFileName] =
                 mutableMapOf(
-                    "encoder.onnx" to ByteArray(file1.size) { 99 },
+                    "litert/text_encoder.tflite" to ByteArray(file1.size) { 99 },
                 )
             val transfer =
                 object : ModelPackTransferPort {
@@ -299,7 +300,7 @@ class WordwaySpec115KmpTelemetryTest {
                         onHeaders: (SingleHopHeaders) -> Boolean,
                         onChunk: (buffer: ByteArray, length: Int) -> Unit,
                     ): SingleHopOutcome {
-                        if (request.url.endsWith("/encoder.onnx")) {
+                        if (request.url.endsWith("/litert/text_encoder.tflite")) {
                             statusDuringRedownload =
                                 coreRef.modelPacks.state.value.speechPackItems
                                     .single()
@@ -355,7 +356,7 @@ class WordwaySpec115KmpTelemetryTest {
                     }
                 }
             pauseStorage.stagedFiles[desc.localFileName] =
-                mutableMapOf("encoder.onnx" to file1.copyOf())
+                mutableMapOf("litert/text_encoder.tflite" to file1.copyOf())
 
             createInMemorySqlDriver().use { driver ->
                 WordwayCore(
@@ -384,8 +385,6 @@ class WordwaySpec115KmpTelemetryTest {
         val speechPackIds =
             listOf(
                 ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID,
             )
         val subtitles = speechPackIds.map { WordwayDisplayLabels.offlinePackFriendlySubtitleVi(it) }
 

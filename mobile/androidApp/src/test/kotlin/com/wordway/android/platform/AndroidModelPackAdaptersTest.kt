@@ -599,6 +599,49 @@ class AndroidModelPackAdaptersTest {
             }
         }
 
+    @Test
+    fun `deleteObsoletePackFiles removes all legacy directories and temp suffixes inside storageDir only`() {
+        val tempDir = Files.createTempDirectory("wordway-obsolete-pack-cleanup").toFile()
+        val outsideDir = Files.createTempDirectory("wordway-outside-sentinel").toFile()
+        try {
+            val storage = AndroidModelPackStorageAdapter(storageDir = tempDir)
+            val baseName = "asr-whisper-base-int8"
+            val targets =
+                listOf(
+                    File(tempDir, baseName).apply {
+                        mkdirs()
+                        File(this, "encoder.onnx").writeBytes(byteArrayOf(1, 2, 3))
+                    },
+                    File(tempDir, "$baseName.litertlm").apply { writeBytes(byteArrayOf(4)) },
+                    File(tempDir, "$baseName.part").apply { writeBytes(byteArrayOf(5)) },
+                    File(tempDir, "$baseName.staging").apply {
+                        mkdirs()
+                        File(this, "partial.onnx").writeBytes(byteArrayOf(6))
+                    },
+                    File(tempDir, "$baseName.extracting").apply {
+                        mkdirs()
+                        File(this, "tmp").writeBytes(byteArrayOf(7))
+                    },
+                )
+            val unrelatedKept = File(tempDir, "tts-supertonic3-multilang-v1").apply { mkdirs() }
+            val outsideSentinel = File(outsideDir, baseName).apply { writeBytes(byteArrayOf(9)) }
+
+            storage.deleteObsoletePackFiles(baseName)
+            targets.forEach { target ->
+                assertFalse(target.exists(), "Expected obsolete artifact ${target.name} to be deleted")
+            }
+            assertTrue(unrelatedKept.isDirectory, "Unrelated installed pack must remain untouched")
+
+            // Unsafe traversal inputs must never escape storageDir
+            storage.deleteObsoletePackFiles("../${outsideDir.name}/$baseName")
+            storage.deleteObsoletePackFiles("")
+            assertTrue(outsideSentinel.isFile)
+        } finally {
+            tempDir.deleteRecursively()
+            outsideDir.deleteRecursively()
+        }
+    }
+
     private fun readLineAscii(input: BufferedInputStream): String? {
         val baos = ByteArrayOutputStream()
         var prev = -1

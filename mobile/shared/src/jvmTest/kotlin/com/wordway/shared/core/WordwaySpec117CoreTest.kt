@@ -345,24 +345,18 @@ class WordwaySpec117CoreTest {
                 ModelPackCatalog.CORE_OFFLINE_PACK_ID,
                 ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID,
                 ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID,
             )
         val expectedTitles =
             mapOf(
                 ModelPackCatalog.CORE_OFFLINE_PACK_ID to "AI Tiêu chuẩn",
                 ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID to "AI Cao cấp",
                 ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID to "Giọng đọc ngoại tuyến",
-                ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID to "Nghe giọng Việt",
-                ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID to "Nghe đa ngôn ngữ",
             )
         val expectedSubtitles =
             mapOf(
                 ModelPackCatalog.CORE_OFFLINE_PACK_ID to "Nhanh, gọn nhẹ trên máy",
                 ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID to "Giải thích sâu, máy từ 8 GB RAM",
                 ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID to "Phát âm tự nhiên 5 ngôn ngữ không cần mạng",
-                ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID to "Hỏi bài bằng tiếng Việt không cần mạng",
-                ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID to "Luyện nói và Kiểm tra nhận từ không cần mạng",
             )
 
         val titles = packIds.map { WordwayDisplayLabels.offlinePackFriendlyTitleVi(it) }
@@ -389,8 +383,6 @@ class WordwaySpec117CoreTest {
         val speechPackIds =
             setOf(
                 ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID,
             )
 
         for (packId in packIds) {
@@ -451,10 +443,11 @@ class WordwaySpec117CoreTest {
                         .first { it.kind == MinigameKind.SAY_THE_WORD }
                 assertEquals(MinigameLockReason.OFFLINE_ASR_UNAVAILABLE, locked.lockReason)
                 assertEquals(
-                    "Cần tải gói Nghe đa ngôn ngữ trong Cài đặt để luyện nói.",
+                    "Ngôn ngữ này chưa hỗ trợ nhận diện giọng nói ngoại tuyến trên máy.",
                     locked.lockMessageVi,
                 )
                 assertFalse(locked.lockMessageVi.orEmpty().contains("Whisper", ignoreCase = true))
+                assertFalse(locked.lockMessageVi.orEmpty().contains("Nghe đa ngôn ngữ", ignoreCase = true))
 
                 // Shared concise minigame subtitles cover every MinigameKind cleanly
                 for (kind in MinigameKind.entries) {

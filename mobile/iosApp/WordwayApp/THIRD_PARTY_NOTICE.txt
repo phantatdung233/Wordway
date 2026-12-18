@@ -26,23 +26,13 @@ Licensed under the Apache License, Version 2.0 (the "License"); you may not
 use this file except in compliance with the License. You may obtain a copy
 of the License at http://www.apache.org/licenses/LICENSE-2.0.
 
-Optional downloadable ONNX offline speech packs (not bundled inside the IPA;
-downloaded on demand by the learner with instant fallback to Apple OS speech):
+Optional downloadable CoreML offline TTS pack (not bundled inside the IPA;
+downloaded on demand by the learner with automatic fallback to Apple OS TTS):
 
-- Supertone/supertonic-3 (Multilingual ONNX TTS — Unicode text frontend)
+- Supertone/supertonic-3 (Multilingual CoreML FP16 TTS — Unicode text frontend)
   Copyright (c) Supertone Inc.
   License: BigScience Open RAIL-M License
   Source: https://huggingface.co/Supertone/supertonic-3
-
-- sherpa-onnx-zipformer-vi-30M-int8 (Vietnamese ONNX ASR)
-  Copyright (c) Xiaomi Corporation / Next-gen Kaldi (sherpa-onnx) contributors
-  License: Apache License, Version 2.0
-  Source: https://github.com/k2-fsa/sherpa-onnx
-
-- Whisper-base INT8 (Multilingual ONNX ASR)
-  Copyright (c) OpenAI and ONNX export contributors
-  License: MIT License
-  Source: https://github.com/openai/whisper
 
 ============================================================================
 2. OPEN-SOURCE iOS & SHARED CORE LIBRARIES
@@ -63,32 +53,25 @@ The following components are licensed under the Apache License, Version 2.0:
 - SKIE (co.touchlab.skie)
   Copyright (c) Touchlab, Inc.
 
-Optional local native runtime (MIT License, linked only as an optional local
-XCFramework when enabled in native Xcode builds):
-
-- ONNX Runtime
-  Copyright (c) Microsoft Corporation
-  License: MIT License
-  Source: https://github.com/microsoft/onnxruntime
-
 ============================================================================
 3. APPLE PLATFORM FRAMEWORKS & PINNED ON-DEVICE AI ISOLATION
 ============================================================================
 
-On-device vision, foreground object masking, camera, speech recognition,
-text-to-speech, ZIP archive decompression, device attestation, native Moments
-authentication (Sign in with Apple & OAuth 2.0 PKCE browser session),
-cryptographic hashing, hardware-backed Keychain token storage, and widgets on
-iOS use Apple first-party frameworks (SwiftUI, Vision, CoreImage,
-AVFoundation, Speech, Compression, DeviceCheck / App Attest,
-AuthenticationServices, CryptoKit, Security, WidgetKit) with zero third-party
-auth or UI Swift Package Manager dependencies. Only Google AI Edge LiteRT-LM
-Swift SDK (LiteRTLM v0.20.2, Apache License 2.0) is linked via pinned Swift
-Package Manager for on-device Gemma 4 inference.
+On-device neural TTS (CoreML FP16), vision, foreground object masking, camera,
+speech recognition (Speech / SFSpeechRecognizer), text-to-speech, ZIP archive
+decompression, device attestation, native Moments authentication (Sign in with
+Apple & OAuth 2.0 PKCE browser session), cryptographic hashing, hardware-backed
+Keychain token storage, and widgets on iOS use Apple first-party frameworks
+(SwiftUI, CoreML, Vision, CoreImage, AVFoundation, Speech, Compression,
+DeviceCheck / App Attest, AuthenticationServices, CryptoKit, Security,
+WidgetKit) with zero third-party auth or UI Swift Package Manager
+dependencies. Only Google AI Edge LiteRT-LM Swift SDK (LiteRTLM v0.20.2,
+Apache License 2.0) is linked via pinned Swift Package Manager for on-device
+Gemma 4 inference.
 
-All on-device iOS speech pipelines use Unicode or permissive text frontends
-and contain zero copyleft native speech dependencies inside the Wordway iOS
-application bundle.
+All on-device iOS speech pipelines use Apple CoreML / Speech frameworks with
+Unicode text frontends and contain zero non-Apple neural speech runtimes and zero copyleft
+native speech dependencies inside the Wordway iOS application bundle.
 
 ============================================================================
 4. TYPEFACES (SIL OPEN FONT LICENSE 1.1)

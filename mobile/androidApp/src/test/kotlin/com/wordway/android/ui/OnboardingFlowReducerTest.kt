@@ -230,98 +230,61 @@ class OnboardingFlowReducerTest {
     }
 
     @Test
-    fun onboardingAiSetupRecommendsStrictlyOneTtsAndOneAsrPackPerTargetLanguage() {
+    fun onboardingAiSetupRecommendsStrictlySupertonic3TtsForNonZhAndEmptyForZh() {
         withFreshCore { core ->
-            assertEquals(
-                listOf(
-                    ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                    ModelPackCatalog.SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                ),
-                core.modelPacks.onboardingSpeechPackIds(TargetLanguage.EN),
-            )
-            listOf(TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.FR).forEach { target ->
+            listOf(TargetLanguage.EN, TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.FR).forEach { target ->
                 assertEquals(
-                    listOf(
-                        ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                        ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                    ),
+                    listOf(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID),
                     core.modelPacks.onboardingSpeechPackIds(target),
                 )
             }
-            assertEquals(
-                listOf(ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID),
-                core.modelPacks.onboardingSpeechPackIds(TargetLanguage.ZH),
-            )
-            assertEquals(
-                ModelPackCatalog.SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                core.modelPacks.optionalOnboardingAsrPackId(TargetLanguage.EN),
-            )
-            listOf(TargetLanguage.JA, TargetLanguage.KO, TargetLanguage.FR, TargetLanguage.ZH).forEach { target ->
-                assertEquals(null, core.modelPacks.optionalOnboardingAsrPackId(target))
-            }
+            assertEquals(emptyList(), core.modelPacks.onboardingSpeechPackIds(TargetLanguage.ZH))
         }
     }
 
     @Test
-    fun evaluateSpeechRequirementBlocksUntilOneTtsAndOneAsrAreInstalled() {
+    fun evaluateSpeechRequirementBlocksUntilSupertonic3TtsIsInstalled() {
         withFreshCore { core ->
-            val allSpeech = core.modelPacks.state.value.speechPackItems
-            val tts = allSpeech.filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
-            val asr = allSpeech.filter { it.descriptor.packRole == ModelPackRole.SPEECH_ASR }
+            val tts =
+                core.modelPacks.state.value.speechPackItems
+                    .filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
 
-            val initial = OnboardingFlowReducer.evaluateSpeechRequirement(tts, asr)
+            val initial = OnboardingFlowReducer.evaluateSpeechRequirement(tts)
             assertFalse(initial.isSatisfied)
             assertFalse(initial.hasInstalledTts)
-            assertFalse(initial.hasInstalledAsr)
-            assertEquals(2, initial.pendingDownloadPackIds.size)
+            assertEquals(listOf(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID), initial.pendingDownloadPackIds)
 
-            val onlyTtsInstalled =
+            val downloadingTts =
                 tts.map { item ->
-                    item.copy(stage = PackStage.Installed(totalBytes = item.totalBytes, isActiveCore = false))
+                    item.copy(
+                        stage =
+                            PackStage.Downloading(
+                                downloadedBytes = 1024L,
+                                totalBytes = item.totalBytes,
+                                speedBytesPerSec = 512L,
+                                etaSeconds = 5L,
+                            ),
+                    )
                 }
-            val missingAsr = OnboardingFlowReducer.evaluateSpeechRequirement(onlyTtsInstalled, asr)
-            assertFalse(missingAsr.isSatisfied)
-            assertTrue(missingAsr.hasInstalledTts)
-            assertFalse(missingAsr.hasInstalledAsr)
-            assertEquals(listOf(asr.first().descriptor.id), missingAsr.pendingDownloadPackIds)
-
-            val downloadingAsr =
-                asr.mapIndexed { idx, item ->
-                    if (idx == 0) {
-                        item.copy(
-                            stage =
-                                PackStage.Downloading(
-                                    downloadedBytes = 1024L,
-                                    totalBytes = item.totalBytes,
-                                    speedBytesPerSec = 512L,
-                                    etaSeconds = 5L,
-                                ),
-                        )
-                    } else {
-                        item
-                    }
-                }
-            val whileDownloading =
-                OnboardingFlowReducer.evaluateSpeechRequirement(onlyTtsInstalled, downloadingAsr)
+            val whileDownloading = OnboardingFlowReducer.evaluateSpeechRequirement(downloadingTts)
             assertFalse(whileDownloading.isSatisfied)
-            assertTrue(whileDownloading.isDownloadingAsr)
+            assertTrue(whileDownloading.isDownloadingTts)
             assertTrue(whileDownloading.hasStartedOrInstalled)
             assertTrue(whileDownloading.pendingDownloadPackIds.isEmpty())
 
-            val oneAsrInstalled =
-                asr.mapIndexed { idx, item ->
-                    if (idx == 0) {
-                        item.copy(stage = PackStage.Installed(totalBytes = item.totalBytes, isActiveCore = false))
-                    } else {
-                        item
-                    }
+            val installedTts =
+                tts.map { item ->
+                    item.copy(stage = PackStage.Installed(totalBytes = item.totalBytes, isActiveCore = false))
                 }
-            val satisfied = OnboardingFlowReducer.evaluateSpeechRequirement(onlyTtsInstalled, oneAsrInstalled)
+            val satisfied = OnboardingFlowReducer.evaluateSpeechRequirement(installedTts)
             assertTrue(satisfied.isSatisfied)
             assertTrue(satisfied.hasStartedOrInstalled)
             assertTrue(satisfied.hasInstalledTts)
-            assertTrue(satisfied.hasInstalledAsr)
             assertTrue(satisfied.pendingDownloadPackIds.isEmpty())
+
+            val emptyZh = OnboardingFlowReducer.evaluateSpeechRequirement(emptyList())
+            assertTrue(emptyZh.isSatisfied)
+            assertTrue(emptyZh.pendingDownloadPackIds.isEmpty())
         }
     }
 }

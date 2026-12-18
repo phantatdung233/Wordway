@@ -5,7 +5,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.wordway.shared.core.LanguageCode
 import com.wordway.shared.core.WordwayDisplayLabels
 import com.wordway.shared.core.packs.ModelPackCatalog
-import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
+import com.wordway.shared.core.speech.SpeechEngineIds
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
@@ -161,11 +161,14 @@ class WordwayNavigationPolicyTest {
         }
 
         val offlineLabel = ttsEngineDisplayLabelVi(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID)
-        assertEquals("Giọng ngoại tuyến", offlineLabel)
+        assertEquals("Supertonic 3 (LiteRT)", offlineLabel)
         assertFalse(offlineLabel.orEmpty().contains("ONNX", ignoreCase = true))
-        assertFalse(offlineLabel.orEmpty().contains("Supertonic", ignoreCase = true))
-        assertEquals("Giọng hệ thống", ttsEngineDisplayLabelVi(CompositeNeuralTextToSpeechPort.ENGINE_SYSTEM_TTS))
+        assertEquals("Hệ thống", ttsEngineDisplayLabelVi(SpeechEngineIds.ENGINE_SYSTEM_TTS))
         assertNull(ttsEngineDisplayLabelVi(null))
+        assertEquals("ML Kit GenAI", asrEngineDisplayLabelVi(SpeechEngineIds.ENGINE_MLKIT_GENAI_ASR))
+        assertEquals("Hệ thống", asrEngineDisplayLabelVi(SpeechEngineIds.ENGINE_SYSTEM_ASR))
+        assertEquals("Gemma 4 (Audio)", asrEngineDisplayLabelVi(SpeechEngineIds.ENGINE_GEMMA_AUDIO_FALLBACK))
+        assertNull(asrEngineDisplayLabelVi(null))
     }
 
     @Test

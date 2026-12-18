@@ -33,7 +33,7 @@ import com.wordway.shared.core.packs.SingleHopRequest
 import com.wordway.shared.core.packs.TransferCancellationToken
 import com.wordway.shared.core.packs.downloadPercent
 import com.wordway.shared.core.packs.downloadProgressFraction
-import com.wordway.shared.core.speech.OnnxSpeechPackManifest
+import com.wordway.shared.core.speech.SpeechPackManifest
 import com.wordway.shared.db.Model_packs
 import com.wordway.shared.db.WordwayDatabase
 import kotlinx.coroutines.CancellationException
@@ -161,10 +161,12 @@ class ModelPacksModule internal constructor(
         if (targetLanguage == TargetLanguage.EN && isOfflineCoreReady()) {
             return true
         }
-        return _state.value.packs.any {
-            it.tier == ModelPackTier.TARGET_LANGUAGE &&
-                it.targetLanguage == targetLanguage &&
-                it.status == ModelPackStatus.INSTALLED
+        return _state.value.packs.any { pack ->
+            pack.status == ModelPackStatus.INSTALLED &&
+                (
+                    (pack.tier == ModelPackTier.TARGET_LANGUAGE && pack.targetLanguage == targetLanguage) ||
+                        descriptorFor(pack.id)?.supportedLanguages?.any { it.isoCode == targetLanguage.isoCode } == true
+                )
         }
     }
 
@@ -195,9 +197,6 @@ class ModelPacksModule internal constructor(
 
     fun onboardingSpeechPackIds(targetLanguage: TargetLanguage): List<String> =
         ModelPackCatalog.onboardingSpeechPackIds(targetLanguage)
-
-    fun optionalOnboardingAsrPackId(targetLanguage: TargetLanguage): String? =
-        ModelPackCatalog.optionalOnboardingAsrPackId(targetLanguage)
 
     private fun descriptorFor(packId: String): ModelPackDescriptor? = catalogDescriptors.firstOrNull { it.id == packId }
 
@@ -601,11 +600,26 @@ class ModelPacksModule internal constructor(
      *    (`DOWNLOADING -> PAUSED` with exact `.part` byte length).
      */
     fun reconcileOnStartup() {
+        val catalogIds = catalogDescriptors.mapTo(mutableSetOf()) { it.id }
+        val obsoleteIdsToClean =
+            ModelPackCatalog.OBSOLETE_PACK_IDS
+                .filter { it !in catalogIds }
+                .toMutableSet()
+        for (obsoleteId in obsoleteIdsToClean) {
+            runCatching { storagePort.deleteObsoletePackFiles(obsoleteId) }
+        }
+
         val scan = storagePort.scanFiles(catalogDescriptors)
         val validInstalledIds = scan.installedPackIds.toMutableSet()
         val partialBytes = scan.partialBytesByPackId.toMutableMap()
 
         dbLock.withLock {
+            val removedPersistedIds = modelPackManager.removeObsoletePersistedPacks(catalogIds)
+            for (removedId in removedPersistedIds) {
+                if (obsoleteIdsToClean.add(removedId)) {
+                    runCatching { storagePort.deleteObsoletePackFiles(removedId) }
+                }
+            }
             val persistedById = loadPersistedModelPacks().associateBy { it.id }
             for (descriptor in catalogDescriptors) {
                 if (descriptor.id in scan.installedPackIds) {
@@ -639,7 +653,10 @@ class ModelPacksModule internal constructor(
                             partialBytes.remove(descriptor.id)
                         } else {
                             validInstalledIds.remove(descriptor.id)
-                            val deletePart = !descriptor.isDirectoryPack
+                            val stalePersistedChecksum =
+                                existing != null &&
+                                    !existing.checksumSha256.equals(descriptor.checksumSha256, ignoreCase = true)
+                            val deletePart = !descriptor.isDirectoryPack || stalePersistedChecksum
                             runCatching {
                                 storagePort.deletePackFiles(
                                     descriptor = descriptor,
@@ -652,23 +669,41 @@ class ModelPacksModule internal constructor(
                             }
                         }
                     }
-                } else if (descriptor.isDirectoryPack) {
-                    val markerSha =
-                        storagePort.computeSha256Hex(
-                            descriptor = descriptor,
-                            fromPartFile = false,
-                        )
-                    val hasValidMarker =
-                        markerSha != null &&
-                            markerSha.trim().equals(descriptor.checksumSha256.trim(), ignoreCase = true)
-                    if (!hasValidMarker) {
+                } else {
+                    val existing = persistedById[descriptor.id]
+                    val stalePersistedChecksum =
+                        existing != null &&
+                            !existing.checksumSha256.equals(descriptor.checksumSha256, ignoreCase = true)
+                    if (descriptor.isDirectoryPack) {
+                        val markerSha =
+                            storagePort.computeSha256Hex(
+                                descriptor = descriptor,
+                                fromPartFile = false,
+                            )
+                        val hasValidMarker =
+                            markerSha != null &&
+                                markerSha.trim().equals(descriptor.checksumSha256.trim(), ignoreCase = true)
+                        if (!hasValidMarker || stalePersistedChecksum) {
+                            runCatching {
+                                storagePort.deletePackFiles(
+                                    descriptor = descriptor,
+                                    deleteInstalled = true,
+                                    deletePart = stalePersistedChecksum,
+                                )
+                            }
+                            if (stalePersistedChecksum) {
+                                partialBytes.remove(descriptor.id)
+                            }
+                        }
+                    } else if (stalePersistedChecksum) {
                         runCatching {
                             storagePort.deletePackFiles(
                                 descriptor = descriptor,
-                                deleteInstalled = true,
-                                deletePart = false,
+                                deleteInstalled = false,
+                                deletePart = true,
                             )
                         }
+                        partialBytes.remove(descriptor.id)
                     }
                 }
             }
@@ -676,6 +711,32 @@ class ModelPacksModule internal constructor(
                 installedPackIdsOnDisk = validInstalledIds,
                 partialBytesByPackId = partialBytes,
             )
+
+            // Heal stale or obsolete preferred_tts_pack_id left behind by upgrades or removed packs.
+            val currentPreferredTts = currentLearner().preferredTtsPackId
+            if (currentPreferredTts != null) {
+                val preferredDescriptor = descriptorFor(currentPreferredTts)
+                val preferredStillValid =
+                    preferredDescriptor != null &&
+                        preferredDescriptor.packRole == ModelPackRole.SPEECH_TTS &&
+                        preferredDescriptor.isDirectoryPack &&
+                        currentPreferredTts in validInstalledIds
+                if (!preferredStillValid) {
+                    val replacementTtsId =
+                        catalogDescriptors
+                            .firstOrNull {
+                                it.packRole == ModelPackRole.SPEECH_TTS &&
+                                    it.isDirectoryPack &&
+                                    it.id in validInstalledIds
+                            }?.id
+                    database.learnerProfileQueries.updatePreferredTtsPackId(
+                        preferred_tts_pack_id = replacementTtsId,
+                        updated_at_utc_ms = clock.utcMs,
+                        id = learnerId,
+                    )
+                    invalidator.invalidate(DomainChange.LEARNER_PROFILE)
+                }
+            }
         }
         stateLock.withLock {
             val activeIds = activeTransfers.keys
@@ -1240,11 +1301,11 @@ class ModelPacksModule internal constructor(
                 if (shouldAbortMultiFileTransfer(descriptor, transferToken, cancellation)) return
 
                 val safePath =
-                    OnnxSpeechPackManifest.normalizeRelativePath(
+                    SpeechPackManifest.normalizeRelativePath(
                         remoteFile.relativePath,
-                        requireOnnxExtension = false,
+                        requiredExtension = null,
                     )
-                if (safePath == null || safePath == OnnxSpeechPackManifest.MANIFEST_FILE_NAME) {
+                if (safePath == null || safePath == SpeechPackManifest.MANIFEST_FILE_NAME) {
                     recordFailure(
                         descriptor = descriptor,
                         reasonVi = "Đường dẫn tệp gói mô hình không hợp lệ.",
@@ -1623,11 +1684,11 @@ class ModelPacksModule internal constructor(
         }
         for (remoteFile in descriptor.remoteFiles) {
             val safePath =
-                OnnxSpeechPackManifest.normalizeRelativePath(
+                SpeechPackManifest.normalizeRelativePath(
                     remoteFile.relativePath,
-                    requireOnnxExtension = false,
+                    requiredExtension = null,
                 )
-            if (safePath == null || safePath == OnnxSpeechPackManifest.MANIFEST_FILE_NAME) {
+            if (safePath == null || safePath == SpeechPackManifest.MANIFEST_FILE_NAME) {
                 return "Đường dẫn tệp gói mô hình không hợp lệ."
             }
             val resolvedFileUrl = descriptor.resolveRemoteFileUrl(remoteFile, mirrorBaseUrl)

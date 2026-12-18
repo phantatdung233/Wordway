@@ -48,58 +48,35 @@ private enum SpeechBubbleTailPosition {
 
 private struct OnboardingSpeechRequirementStatus {
     let hasInstalledTts: Bool
-    let hasInstalledAsr: Bool
     let isDownloadingTts: Bool
-    let isDownloadingAsr: Bool
     let recommendedTtsToDownloadId: String?
-    let recommendedAsrToDownloadId: String?
 
-    var isSatisfied: Bool { hasInstalledTts && hasInstalledAsr }
+    var isSatisfied: Bool { hasInstalledTts }
 
     var hasStartedOrInstalled: Bool {
-        (hasInstalledTts || isDownloadingTts) && (hasInstalledAsr || isDownloadingAsr)
+        hasInstalledTts || isDownloadingTts
     }
 
     var pendingDownloadPackIds: [String] {
-        [recommendedTtsToDownloadId, recommendedAsrToDownloadId].compactMap { $0 }
+        [recommendedTtsToDownloadId].compactMap { $0 }
     }
 
     var missingSummaryVi: String {
         if isSatisfied { return "" }
-        if hasStartedOrInstalled {
-            return "Đang tải nền gói TTS và ASR. Cần tải xong mới dùng được tính năng."
-        }
-        if !hasInstalledTts && !hasInstalledAsr {
-            return "Gói TTS & ASR sẽ tải nền khi vào app, và cần tải đủ mới dùng được."
-        }
-        if !hasInstalledTts {
-            return isDownloadingTts
-                ? "Đang tải nền gói Giọng đọc (TTS)."
-                : "Cần tải gói Giọng đọc (TTS) để phát âm."
-        }
-        return isDownloadingAsr
-            ? "Đang tải nền gói Nhận diện giọng nói (ASR)."
-            : "Cần tải gói Nhận diện giọng nói (ASR) để dùng micro."
+        return isDownloadingTts
+            ? "Đang tải nền gói Giọng đọc (TTS)."
+            : "Gói Giọng đọc (TTS) sẽ tải nền khi vào app, và cần tải xong mới dùng được."
     }
 
     static func evaluate(
-        ttsItems: [ModelPackItemUi],
-        asrItems: [ModelPackItemUi]
+        ttsItems: [ModelPackItemUi]
     ) -> OnboardingSpeechRequirementStatus {
         let actionableTts = ttsItems.filter {
             if case .mirrorUnavailable = onEnum(of: $0.stage) { return false }
             return true
         }
-        let actionableAsr = asrItems.filter {
-            if case .mirrorUnavailable = onEnum(of: $0.stage) { return false }
-            return true
-        }
 
         let hasInstalledTts = actionableTts.isEmpty || actionableTts.contains {
-            if case .installed = onEnum(of: $0.stage) { return true }
-            return false
-        }
-        let hasInstalledAsr = actionableAsr.isEmpty || actionableAsr.contains {
             if case .installed = onEnum(of: $0.stage) { return true }
             return false
         }
@@ -110,34 +87,22 @@ private struct OnboardingSpeechRequirementStatus {
             default: return false
             }
         }
-        let isDownloadingAsr = actionableAsr.contains {
-            switch onEnum(of: $0.stage) {
-            case .downloading, .verifying: return true
-            default: return false
-            }
-        }
 
         let recommendedTtsId = (!hasInstalledTts && !isDownloadingTts)
             ? actionableTts.first?.descriptor.id
             : nil
-        let recommendedAsrId = (!hasInstalledAsr && !isDownloadingAsr)
-            ? actionableAsr.first?.descriptor.id
-            : nil
 
         return OnboardingSpeechRequirementStatus(
             hasInstalledTts: hasInstalledTts,
-            hasInstalledAsr: hasInstalledAsr,
             isDownloadingTts: isDownloadingTts,
-            isDownloadingAsr: isDownloadingAsr,
-            recommendedTtsToDownloadId: recommendedTtsId,
-            recommendedAsrToDownloadId: recommendedAsrId
+            recommendedTtsToDownloadId: recommendedTtsId
         )
     }
 }
 
 /// Duolingo-inspired single-decision first-run onboarding wizard matching Android
 /// `OnboardingFlowScreen.kt` 1:1 (6/5 steps, CanvasCream background, PointedSpeechBubble,
-/// Apple Speech built-in ready card when native ONNX runtime is not linked, and non-blocking AI setup).
+/// CoreML Supertonic 3 TTS download + built-in Apple SFSpeech readiness, and non-blocking AI setup).
 struct WordwayOnboardingView: View {
     var store: WordwayStore
     @Binding var draft: IosOnboardingDraft
@@ -217,39 +182,18 @@ struct WordwayOnboardingView: View {
         onOpenPreOnboardingAuth()
     }
 
-    private func resolveOnboardingSpeechCategories() -> (tts: [ModelPackItemUi], asr: [ModelPackItemUi]) {
+    private func resolveOnboardingTtsItems() -> [ModelPackItemUi] {
         let onboardingSpeechIds = store.core.modelPacks.onboardingSpeechPackIds(
             targetLanguage: draft.domainTargetLanguage
         )
+        if onboardingSpeechIds.isEmpty {
+            return []
+        }
         let speechItems = store.modelPacksState.speechPackItems
-        let byId = Dictionary(uniqueKeysWithValues: speechItems.map { ($0.descriptor.id, $0) })
-        let onboardingItems = onboardingSpeechIds.compactMap { byId[$0] }
-        let optionalAsrPackId = ModelPackCatalog.shared.optionalOnboardingAsrPackId(
-            targetLanguage: draft.domainTargetLanguage
-        )
-        let optionalAsrItem: ModelPackItemUi? = {
-            guard let optId = optionalAsrPackId, !onboardingSpeechIds.contains(optId) else {
-                return nil
-            }
-            return speechItems.first { $0.descriptor.id == optId }
-        }()
-
-        let pickedTts = onboardingItems.filter { $0.descriptor.packRole == ModelPackRole.speechTts }
-        let ttsItems = pickedTts.isEmpty
-            ? speechItems.filter { $0.descriptor.packRole == ModelPackRole.speechTts }
-            : pickedTts
-
-        let baseAsr = onboardingItems.filter { $0.descriptor.packRole == ModelPackRole.speechAsr }
-        let mergedAsr: [ModelPackItemUi] = {
-            if let optionalAsrItem, !baseAsr.contains(where: { $0.descriptor.id == optionalAsrItem.descriptor.id }) {
-                return baseAsr + [optionalAsrItem]
-            }
-            return baseAsr
-        }()
-        let asrItems = mergedAsr.isEmpty
-            ? speechItems.filter { $0.descriptor.packRole == ModelPackRole.speechAsr }
-            : mergedAsr
-        return (ttsItems, asrItems)
+        let ttsItems = speechItems.filter { $0.descriptor.packRole == ModelPackRole.speechTts }
+        let byId = Dictionary(uniqueKeysWithValues: ttsItems.map { ($0.descriptor.id, $0) })
+        let picked = onboardingSpeechIds.compactMap { byId[$0] }
+        return picked.isEmpty ? ttsItems : picked
     }
 
     private func triggerPackDownload(_ packId: String) {
@@ -691,96 +635,64 @@ struct WordwayOnboardingView: View {
             )
         }
 
-        if IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked {
-            let (recommendedTtsItems, recommendedAsrItems) = resolveOnboardingSpeechCategories()
-            let speechItems = store.modelPacksState.speechPackItems
-            let ttsPriorityIds = Set(recommendedTtsItems.map { $0.descriptor.id })
-            let allTtsItems = recommendedTtsItems + speechItems.filter {
-                $0.descriptor.packRole == ModelPackRole.speechTts && !ttsPriorityIds.contains($0.descriptor.id)
-            }
-            let asrPriorityIds = Set(recommendedAsrItems.map { $0.descriptor.id })
-            let allAsrItems = recommendedAsrItems + speechItems.filter {
-                $0.descriptor.packRole == ModelPackRole.speechAsr && !asrPriorityIds.contains($0.descriptor.id)
-            }
+        let recommendedTtsItems = resolveOnboardingTtsItems()
+        let speechItems = store.modelPacksState.speechPackItems
+        let ttsPriorityIds = Set(recommendedTtsItems.map { $0.descriptor.id })
+        let allTtsItems = recommendedTtsItems + speechItems.filter {
+            $0.descriptor.packRole == ModelPackRole.speechTts && !ttsPriorityIds.contains($0.descriptor.id)
+        }
 
-            if !allTtsItems.isEmpty || !allAsrItems.isEmpty {
-                Text("Giọng nói ngoại tuyến")
-                    .font(WordwayFonts.labelChip)
-                    .foregroundColor(WordwayColors.inkSecondary)
-            }
+        Text("Giọng nói ngoại tuyến")
+            .font(WordwayFonts.labelChip)
+            .foregroundColor(WordwayColors.inkSecondary)
 
-            if !allTtsItems.isEmpty {
-                let isInstalled = allTtsItems.contains {
-                    if case .installed = onEnum(of: $0.stage) { return true }
-                    return false
+        if !allTtsItems.isEmpty {
+            let isInstalled = allTtsItems.contains {
+                if case .installed = onEnum(of: $0.stage) { return true }
+                return false
+            }
+            let isDownloading = allTtsItems.contains {
+                switch onEnum(of: $0.stage) {
+                case .downloading, .verifying: return true
+                default: return false
                 }
-                let isDownloading = allTtsItems.contains {
-                    switch onEnum(of: $0.stage) {
-                    case .downloading, .verifying: return true
-                    default: return false
-                    }
-                }
-                OnboardingPackCategoryCard(
-                    title: "Giọng đọc (TTS)",
-                    badgeText: isInstalled ? "Đã cài" : (isDownloading ? "Đang tải" : "Bắt buộc"),
-                    badgeBg: isInstalled ? WordwayColors.actionGreenSoft : (isDownloading ? WordwayColors.heroPeachBg : WordwayColors.surfaceWarmActive),
-                    badgeInk: isInstalled ? WordwayColors.pamGoodInk : WordwayColors.actionOrangeInk,
-                    items: allTtsItems,
-                    recommendedIds: ttsPriorityIds,
-                    recommendedLabel: allTtsItems.count > 1 ? "Khuyên dùng" : nil,
-                    onDownload: triggerPackDownload,
-                    onPause: { packId in _ = store.core.modelPacks.pauseDownload(packId: packId) }
+            }
+            OnboardingPackCategoryCard(
+                title: "Giọng đọc (TTS)",
+                badgeText: isInstalled ? "Đã cài" : (isDownloading ? "Đang tải" : "Khuyên tải"),
+                badgeBg: isInstalled ? WordwayColors.actionGreenSoft : (isDownloading ? WordwayColors.heroPeachBg : WordwayColors.surfaceWarmActive),
+                badgeInk: isInstalled ? WordwayColors.pamGoodInk : WordwayColors.actionOrangeInk,
+                items: allTtsItems,
+                recommendedIds: ttsPriorityIds,
+                recommendedLabel: allTtsItems.count > 1 ? "Khuyên dùng" : nil,
+                onDownload: triggerPackDownload,
+                onPause: { packId in _ = store.core.modelPacks.pauseDownload(packId: packId) }
+            )
+        }
+
+        WordwayCard(
+            cornerRadius: 20,
+            padding: 16,
+            background: WordwayColors.surfaceElevated,
+            borderColor: WordwayColors.borderCrisp,
+            showBottomLip: false
+        ) {
+            HStack(spacing: 10) {
+                Text("Nhận diện giọng nói (ASR)")
+                    .font(WordwayFonts.titleMedium)
+                    .foregroundColor(WordwayColors.inkPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                WordwayPillTag(
+                    text: "Sẵn sàng",
+                    icon: .check,
+                    background: WordwayColors.actionGreenSoft,
+                    foreground: WordwayColors.pamGoodInk,
+                    borderColor: nil
                 )
             }
-
-            if !allAsrItems.isEmpty {
-                let isInstalled = allAsrItems.contains {
-                    if case .installed = onEnum(of: $0.stage) { return true }
-                    return false
-                }
-                let isDownloading = allAsrItems.contains {
-                    switch onEnum(of: $0.stage) {
-                    case .downloading, .verifying: return true
-                    default: return false
-                    }
-                }
-                OnboardingPackCategoryCard(
-                    title: "Nhận diện giọng nói (ASR)",
-                    badgeText: isInstalled ? "Đã cài" : (isDownloading ? "Đang tải" : "Bắt buộc"),
-                    badgeBg: isInstalled ? WordwayColors.actionGreenSoft : (isDownloading ? WordwayColors.heroPeachBg : WordwayColors.surfaceWarmActive),
-                    badgeInk: isInstalled ? WordwayColors.pamGoodInk : WordwayColors.actionOrangeInk,
-                    items: allAsrItems,
-                    recommendedIds: Set(recommendedAsrItems.prefix(1).map { $0.descriptor.id }),
-                    recommendedLabel: "Khuyên dùng",
-                    onDownload: triggerPackDownload,
-                    onPause: { packId in _ = store.core.modelPacks.pauseDownload(packId: packId) }
-                )
-            }
-        } else {
-            WordwayCard(
-                cornerRadius: 20,
-                padding: 16,
-                background: WordwayColors.surfaceElevated,
-                borderColor: WordwayColors.borderCrisp,
-                showBottomLip: false
-            ) {
-                HStack(spacing: 10) {
-                    Text("Giọng nói ngoại tuyến")
-                        .font(WordwayFonts.titleMedium)
-                        .foregroundColor(WordwayColors.inkPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    WordwayPillTag(
-                        text: "Sẵn sàng",
-                        icon: .check,
-                        background: WordwayColors.actionGreenSoft,
-                        foreground: WordwayColors.pamGoodInk,
-                        borderColor: nil
-                    )
-                }
-                Text("iPhone sử dụng giọng đọc và nhận dạng Apple tích hợp sẵn, không cần tải thêm.")
-                    .font(WordwayFonts.bodySmall)
-                    .foregroundColor(WordwayColors.inkSecondary)
-            }
+            Text("iPhone sử dụng Apple SFSpeech tích hợp sẵn, không cần tải thêm gói ASR.")
+                .font(WordwayFonts.bodySmall)
+                .foregroundColor(WordwayColors.inkSecondary)
         }
     }
 
@@ -867,11 +779,11 @@ struct WordwayOnboardingView: View {
             .background(WordwayColors.canvasCream)
         } else {
             let speechGate: OnboardingSpeechRequirementStatus? = {
-                guard draft.step == .aiSetup, IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked else {
+                guard draft.step == .aiSetup else {
                     return nil
                 }
-                let (ttsItems, asrItems) = resolveOnboardingSpeechCategories()
-                return OnboardingSpeechRequirementStatus.evaluate(ttsItems: ttsItems, asrItems: asrItems)
+                let ttsItems = resolveOnboardingTtsItems()
+                return OnboardingSpeechRequirementStatus.evaluate(ttsItems: ttsItems)
             }()
             let pendingSpeechIds = speechGate?.pendingDownloadPackIds ?? []
             let needsSpeechDownloadStart = !pendingSpeechIds.isEmpty

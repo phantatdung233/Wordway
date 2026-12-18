@@ -3,9 +3,9 @@ package com.wordway.shared.core.speech
 import com.wordway.shared.core.ask.SessionLock
 
 /**
- * Coordinates sequential RAM eviction and execution gating between on-device ONNX speech runtimes
- * (TTS/ASR) and Gemma 4 LiteRT-LM execution so <= 6 GB RAM devices avoid Android OOM and iOS
- * Jetsam kills (ADR-0010).
+ * Coordinates sequential RAM eviction and execution gating between on-device neural speech
+ * runtimes (LiteRT / CoreML TTS) and Gemma 4 LiteRT-LM execution so <= 6 GB RAM devices avoid
+ * Android OOM and iOS Jetsam kills (ADR-0010, ADR-0016).
  */
 class SpeechMemoryGate(
     private val isLowRamConstrained: () -> Boolean = { true },
@@ -40,7 +40,7 @@ class SpeechMemoryGate(
     }
 
     /**
-     * Unconditionally evicts all registered ONNX speech sessions (e.g. on OS `onTrimMemory` /
+     * Unconditionally evicts all registered neural speech sessions (e.g. on OS `onTrimMemory` /
      * low-memory pressure regardless of total device RAM).
      */
     fun evictAll() {
@@ -56,7 +56,7 @@ class SpeechMemoryGate(
         }
     }
 
-    fun canLoadOnnxSpeech(): Boolean {
+    fun canLoadNeuralSpeech(): Boolean {
         val constrained = runCatching { isLowRamConstrained() }.getOrDefault(true)
         return lock.withLock { !(coreInferenceDepth > 0 && constrained) }
     }

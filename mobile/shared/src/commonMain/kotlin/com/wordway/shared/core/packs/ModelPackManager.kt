@@ -9,7 +9,7 @@ import com.wordway.shared.core.ModelPackStatus
 import com.wordway.shared.core.ModelPackTier
 import com.wordway.shared.core.TargetLanguage
 import com.wordway.shared.core.WordwayEndpointConfig
-import com.wordway.shared.core.speech.OnnxSpeechPackManifest
+import com.wordway.shared.core.speech.SpeechPackManifest
 import com.wordway.shared.db.WordwayDatabase
 import kotlinx.serialization.Serializable
 import kotlin.concurrent.Volatile
@@ -67,7 +67,7 @@ data class ModelPackDescriptor(
     val extractedSizeBytes: Long? = null,
     val supportedLanguages: Set<LanguageCode> = emptySet(),
     val remoteFiles: List<ModelPackRemoteFile> = emptyList(),
-    val speechManifest: OnnxSpeechPackManifest? = null,
+    val speechManifest: SpeechPackManifest? = null,
 ) {
     val isDirectoryPack: Boolean
         get() = archiveFormat.isDirectoryPack
@@ -167,138 +167,178 @@ object ModelPackCatalog {
     const val CORE_OFFLINE_E4B_PACK_ID = "core-offline-e4b-v1"
     const val PRONUNCIATION_PAM_EN_PACK_ID = "pam-en-v1"
     const val SPEECH_TTS_SUPERTONIC3_PACK_ID = "tts-supertonic3-multilang-v1"
-    const val SPEECH_ASR_ZIPFORMER_VI_PACK_ID = "asr-zipformer-vi-30m-v1"
-    const val SPEECH_ASR_WHISPER_BASE_PACK_ID = "asr-whisper-base-multilang-v1"
     const val PAM_CUSTOM_MIRROR_NOTICE_VI =
         "Gói chấm phát âm ngoại tuyến chưa khả dụng; bạn có thể bật AI đám mây."
     const val SPEECH_CUSTOM_MIRROR_NOTICE_VI =
         "Gói giọng nói ngoại tuyến cần máy chủ mirror để tải; ứng dụng tự dùng giọng hệ thống khi chưa tải."
 
+    val OBSOLETE_PACK_IDS: Set<String> =
+        setOf(
+            "asr-zipformer-vi-30m-v1",
+            "asr-zipformer-vi-v1",
+            "asr-whisper-base-multilang-v1",
+            "tts-vieneu-v3-nano-vi-v1",
+            "lang-en-v1",
+            "lang-ja-v1",
+            "lang-ko-v1",
+            "lang-zh-v1",
+            "lang-fr-v1",
+        )
+
     private const val MEGABYTE = 1024L * 1024L
 
-    private const val KOKORO_FILE_NAME = "kokoro_int8_fp16.litertlm"
-    private const val KOKORO_DOWNLOAD_URL =
-        "https://huggingface.co/litert-community/Kokoro-82M/resolve/main/kokoro_int8_fp16.litertlm"
-    private const val KOKORO_SIZE_BYTES = 294_783_298L
-    private const val KOKORO_SHA256 =
-        "e7b931ee5d4b7104012a838c9eee240d19ea69cb3ca269041a3274f83dbb7fa1"
+    const val SUPERTONIC3_RELEASE_BASE =
+        "https://github.com/phantatdung233/Wordway/releases/download/models-supertonic3-v1"
 
-    private const val SUPERTONIC3_HF_BASE =
-        "https://huggingface.co/Supertone/supertonic-3/resolve/main"
-    private const val ZIPFORMER_VI_HF_BASE =
-        "https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-vi-int8-2025-04-20/resolve/main"
-    private const val WHISPER_BASE_HF_BASE =
-        "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main"
+    private const val ANDROID_SUPERTONIC3_BUNDLE_SHA256 =
+        "69763505d247cd38e11f5ea8c2a7efdd8c863d4fa6882dd76287ffc7c9ced0ff"
+    private const val ANDROID_SUPERTONIC3_TOTAL_SIZE_BYTES = 146_081_787L
 
-    private val supertonic3RemoteFiles: List<ModelPackRemoteFile> =
+    private const val IOS_SUPERTONIC3_ZIP_ASSET = "supertonic3-ios-coreml-fp16-v1.zip"
+    private const val IOS_SUPERTONIC3_ZIP_SIZE_BYTES = 185_115_397L
+    private const val IOS_SUPERTONIC3_EXTRACTED_SIZE_BYTES = 202_039_287L
+    private const val IOS_SUPERTONIC3_ZIP_SHA256 =
+        "af63cbb1e343556e3c7094993f287dddad439c2ad21e05b44b524f79e3127ad0"
+
+    private val SUPERTONIC3_SUPPORTED_LANGUAGES: Set<LanguageCode> =
+        setOf(
+            LanguageCode.VI,
+            LanguageCode.EN,
+            LanguageCode.JA,
+            LanguageCode.KO,
+            LanguageCode.FR,
+        )
+
+    private val androidSupertonic3RemoteFiles: List<ModelPackRemoteFile> =
         listOf(
             ModelPackRemoteFile(
-                relativePath = "onnx/duration_predictor.onnx",
-                downloadUrl = "$SUPERTONIC3_HF_BASE/onnx/duration_predictor.onnx",
-                sizeBytes = 3_700_147L,
-                checksumSha256 = "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
+                relativePath = "litert/duration_predictor.tflite",
+                downloadUrl = "$SUPERTONIC3_RELEASE_BASE/supertonic3-android-duration_predictor-int8.tflite",
+                sizeBytes = 3_507_184L,
+                checksumSha256 = "c3aed054723cbb65964310705cc6caee3aca6a9b969d2b51fe369c49545bcad2",
             ),
             ModelPackRemoteFile(
-                relativePath = "onnx/text_encoder.onnx",
-                downloadUrl = "$SUPERTONIC3_HF_BASE/onnx/text_encoder.onnx",
-                sizeBytes = 36_416_150L,
-                checksumSha256 = "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff",
+                relativePath = "litert/text_encoder.tflite",
+                downloadUrl = "$SUPERTONIC3_RELEASE_BASE/supertonic3-android-text_encoder-int8.tflite",
+                sizeBytes = 17_709_264L,
+                checksumSha256 = "03ccf969d2e8c76361aa01929db5abb79125733083a04debb45acb90682ebd89",
             ),
             ModelPackRemoteFile(
-                relativePath = "onnx/vector_estimator.onnx",
-                downloadUrl = "$SUPERTONIC3_HF_BASE/onnx/vector_estimator.onnx",
-                sizeBytes = 256_534_781L,
-                checksumSha256 = "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c",
+                relativePath = "litert/vector_estimator.tflite",
+                downloadUrl = "$SUPERTONIC3_RELEASE_BASE/supertonic3-android-vector_estimator-int8.tflite",
+                sizeBytes = 72_536_592L,
+                checksumSha256 = "72e35feb5ede15485e5fcd90c7047c83964eafa90783f03c4b2fc0f37e8d7bf7",
             ),
             ModelPackRemoteFile(
-                relativePath = "onnx/vocoder.onnx",
-                downloadUrl = "$SUPERTONIC3_HF_BASE/onnx/vocoder.onnx",
-                sizeBytes = 101_424_195L,
-                checksumSha256 = "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba",
+                relativePath = "litert/vocoder.tflite",
+                downloadUrl = "$SUPERTONIC3_RELEASE_BASE/supertonic3-android-vocoder-fp16.tflite",
+                sizeBytes = 51_459_024L,
+                checksumSha256 = "6e644c67b1dce658eb81d406d1c135b5feada2e64bc92282c2a19fca4d82f385",
             ),
             ModelPackRemoteFile(
-                relativePath = "onnx/tts.json",
-                downloadUrl = "$SUPERTONIC3_HF_BASE/onnx/tts.json",
+                relativePath = "tts.json",
+                downloadUrl = "$SUPERTONIC3_RELEASE_BASE/supertonic3-tts.json",
                 sizeBytes = 8_253L,
                 checksumSha256 = "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09",
             ),
             ModelPackRemoteFile(
-                relativePath = "onnx/unicode_indexer.json",
-                downloadUrl = "$SUPERTONIC3_HF_BASE/onnx/unicode_indexer.json",
+                relativePath = "unicode_indexer.json",
+                downloadUrl = "$SUPERTONIC3_RELEASE_BASE/supertonic3-unicode_indexer.json",
                 sizeBytes = 277_676L,
                 checksumSha256 = "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f",
             ),
             ModelPackRemoteFile(
                 relativePath = "voice_styles/F1.json",
-                downloadUrl = "$SUPERTONIC3_HF_BASE/voice_styles/F1.json",
+                downloadUrl = "$SUPERTONIC3_RELEASE_BASE/supertonic3-voice-F1.json",
                 sizeBytes = 292_046L,
                 checksumSha256 = "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2",
             ),
             ModelPackRemoteFile(
                 relativePath = "voice_styles/M1.json",
-                downloadUrl = "$SUPERTONIC3_HF_BASE/voice_styles/M1.json",
+                downloadUrl = "$SUPERTONIC3_RELEASE_BASE/supertonic3-voice-M1.json",
                 sizeBytes = 291_748L,
                 checksumSha256 = "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b",
             ),
         )
 
-    private val zipformerViRemoteFiles: List<ModelPackRemoteFile> =
-        listOf(
-            ModelPackRemoteFile(
-                relativePath = "encoder-epoch-12-avg-8.int8.onnx",
-                downloadUrl = "$ZIPFORMER_VI_HF_BASE/encoder-epoch-12-avg-8.int8.onnx",
-                sizeBytes = 70_876_129L,
-                checksumSha256 = "b3abdef7a660fea7faf5e076b3c7613b0fc98406707103784d018189bb522124",
-            ),
-            ModelPackRemoteFile(
-                relativePath = "decoder-epoch-12-avg-8.onnx",
-                downloadUrl = "$ZIPFORMER_VI_HF_BASE/decoder-epoch-12-avg-8.onnx",
-                sizeBytes = 5_165_084L,
-                checksumSha256 = "d1d27cca84c824a8acf5ce6edf0f2c0880cfe295d2e69b95134de1707e1d9998",
-            ),
-            ModelPackRemoteFile(
-                relativePath = "joiner-epoch-12-avg-8.int8.onnx",
-                downloadUrl = "$ZIPFORMER_VI_HF_BASE/joiner-epoch-12-avg-8.int8.onnx",
-                sizeBytes = 1_033_417L,
-                checksumSha256 = "38ec49e1c18e4feb0cad4de13e25c83a866cf56f4a66f22e8ff579d591a69a46",
-            ),
-            ModelPackRemoteFile(
-                relativePath = "tokens.txt",
-                downloadUrl = "$ZIPFORMER_VI_HF_BASE/tokens.txt",
-                sizeBytes = 25_847L,
-                checksumSha256 = "f536d03c2e95ebd2930cf0abec88e823bd17d3c1933da7ae6a82db3b80605e15",
-            ),
-            ModelPackRemoteFile(
-                relativePath = "bpe.model",
-                downloadUrl = "$ZIPFORMER_VI_HF_BASE/bpe.model",
-                sizeBytes = 270_695L,
-                checksumSha256 = "289dbb44527c13c419ae3a4d8ce6a349f01a97f8777e69934a77e3692d2f10db",
-            ),
-        )
+    fun supertonic3Descriptor(target: MobileSpeechTarget = currentMobileSpeechTarget): ModelPackDescriptor =
+        when (target) {
+            MobileSpeechTarget.ANDROID_LITERT ->
+                ModelPackDescriptor(
+                    id = SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                    tier = ModelPackTier.TARGET_LANGUAGE,
+                    targetLanguage = null,
+                    displayName = "Giọng đọc ngoại tuyến",
+                    version = "2.0.0-litert",
+                    sizeBytes = ANDROID_SUPERTONIC3_TOTAL_SIZE_BYTES,
+                    checksumSha256 = ANDROID_SUPERTONIC3_BUNDLE_SHA256,
+                    fileName = SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                    localFileName = SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                    downloadUrl = androidSupertonic3RemoteFiles.first().downloadUrl,
+                    licenseSpdx = "OpenRAIL-M",
+                    requiresCustomMirror = false,
+                    customMirrorNoticeVi = null,
+                    packRole = ModelPackRole.SPEECH_TTS,
+                    archiveFormat = ModelPackArchiveFormat.MULTI_FILE_MANIFEST,
+                    extractedSizeBytes = ANDROID_SUPERTONIC3_TOTAL_SIZE_BYTES,
+                    supportedLanguages = SUPERTONIC3_SUPPORTED_LANGUAGES,
+                    remoteFiles = androidSupertonic3RemoteFiles,
+                    speechManifest =
+                        SpeechPackManifest(
+                            packId = SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                            runtime = SpeechPackManifest.RUNTIME_LITERT,
+                            modelFiles =
+                                listOf(
+                                    "litert/duration_predictor.tflite",
+                                    "litert/text_encoder.tflite",
+                                    "litert/vector_estimator.tflite",
+                                    "litert/vocoder.tflite",
+                                ),
+                            sampleRateHz = 44_100,
+                            buckets = listOf(32, 64, 96, 160),
+                            tokensFile = "unicode_indexer.json",
+                            entryModel = "litert/text_encoder.tflite",
+                        ),
+                )
+            MobileSpeechTarget.IOS_COREML ->
+                ModelPackDescriptor(
+                    id = SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                    tier = ModelPackTier.TARGET_LANGUAGE,
+                    targetLanguage = null,
+                    displayName = "Giọng đọc ngoại tuyến",
+                    version = "2.0.0-coreml",
+                    sizeBytes = IOS_SUPERTONIC3_ZIP_SIZE_BYTES,
+                    checksumSha256 = IOS_SUPERTONIC3_ZIP_SHA256,
+                    fileName = IOS_SUPERTONIC3_ZIP_ASSET,
+                    localFileName = SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                    downloadUrl = "$SUPERTONIC3_RELEASE_BASE/$IOS_SUPERTONIC3_ZIP_ASSET",
+                    licenseSpdx = "OpenRAIL-M",
+                    requiresCustomMirror = false,
+                    customMirrorNoticeVi = null,
+                    packRole = ModelPackRole.SPEECH_TTS,
+                    archiveFormat = ModelPackArchiveFormat.ZIP_ARCHIVE,
+                    extractedSizeBytes = IOS_SUPERTONIC3_EXTRACTED_SIZE_BYTES,
+                    supportedLanguages = SUPERTONIC3_SUPPORTED_LANGUAGES,
+                    speechManifest =
+                        SpeechPackManifest(
+                            packId = SPEECH_TTS_SUPERTONIC3_PACK_ID,
+                            runtime = SpeechPackManifest.RUNTIME_COREML,
+                            modelFiles =
+                                listOf(
+                                    "coreml/duration_predictor.mlmodelc",
+                                    "coreml/text_encoder.mlmodelc",
+                                    "coreml/vector_estimator.mlmodelc",
+                                    "coreml/vocoder.mlmodelc",
+                                ),
+                            sampleRateHz = 44_100,
+                            buckets = listOf(160),
+                            tokensFile = "unicode_indexer.json",
+                            entryModel = "coreml/text_encoder.mlmodelc",
+                        ),
+                )
+        }
 
-    private val whisperBaseRemoteFiles: List<ModelPackRemoteFile> =
-        listOf(
-            ModelPackRemoteFile(
-                relativePath = "base-encoder.int8.onnx",
-                downloadUrl = "$WHISPER_BASE_HF_BASE/base-encoder.int8.onnx",
-                sizeBytes = 29_120_534L,
-                checksumSha256 = "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11",
-            ),
-            ModelPackRemoteFile(
-                relativePath = "base-decoder.int8.onnx",
-                downloadUrl = "$WHISPER_BASE_HF_BASE/base-decoder.int8.onnx",
-                sizeBytes = 130_672_026L,
-                checksumSha256 = "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d",
-            ),
-            ModelPackRemoteFile(
-                relativePath = "base-tokens.txt",
-                downloadUrl = "$WHISPER_BASE_HF_BASE/base-tokens.txt",
-                sizeBytes = 816_730L,
-                checksumSha256 = "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
-            ),
-        )
-
-    val entries: List<ModelPackDescriptor> =
+    fun entriesFor(target: MobileSpeechTarget = currentMobileSpeechTarget): List<ModelPackDescriptor> =
         listOf(
             ModelPackDescriptor(
                 id = CORE_OFFLINE_PACK_ID,
@@ -333,78 +373,6 @@ object ModelPackCatalog {
                 recommendedMinRamMb = 8192,
             ),
             ModelPackDescriptor(
-                id = targetLanguagePackId(TargetLanguage.EN),
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = TargetLanguage.EN,
-                displayName = "Gói giọng & ASR Tiếng Anh nâng cao",
-                version = "1.0.0",
-                sizeBytes = 162_766_856L,
-                checksumSha256 = "465e0083cd61188772aed76160b07af0dcf59057497d7659f43f3f2b13a174a1",
-                fileName = "pocket_tts_en_int8.litertlm",
-                localFileName = "${targetLanguagePackId(TargetLanguage.EN)}.litertlm",
-                downloadUrl =
-                    "https://huggingface.co/litert-community/pocket-tts/resolve/main/pocket_tts_en_int8.litertlm",
-                licenseSpdx = "CC-BY-4.0",
-                requiresCustomMirror = false,
-            ),
-            ModelPackDescriptor(
-                id = targetLanguagePackId(TargetLanguage.JA),
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = TargetLanguage.JA,
-                displayName = "Gói ngôn ngữ Tiếng Nhật (TTS + ASR)",
-                version = "1.0.0",
-                sizeBytes = KOKORO_SIZE_BYTES,
-                checksumSha256 = KOKORO_SHA256,
-                fileName = KOKORO_FILE_NAME,
-                localFileName = "${targetLanguagePackId(TargetLanguage.JA)}.litertlm",
-                downloadUrl = KOKORO_DOWNLOAD_URL,
-                licenseSpdx = "Apache-2.0",
-                requiresCustomMirror = false,
-            ),
-            ModelPackDescriptor(
-                id = targetLanguagePackId(TargetLanguage.KO),
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = TargetLanguage.KO,
-                displayName = "Gói ngôn ngữ Tiếng Hàn (TTS + ASR)",
-                version = "1.0.0",
-                sizeBytes = KOKORO_SIZE_BYTES,
-                checksumSha256 = KOKORO_SHA256,
-                fileName = KOKORO_FILE_NAME,
-                localFileName = "${targetLanguagePackId(TargetLanguage.KO)}.litertlm",
-                downloadUrl = KOKORO_DOWNLOAD_URL,
-                licenseSpdx = "Apache-2.0",
-                requiresCustomMirror = false,
-            ),
-            ModelPackDescriptor(
-                id = targetLanguagePackId(TargetLanguage.ZH),
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = TargetLanguage.ZH,
-                displayName = "Gói ngôn ngữ Tiếng Trung (TTS + ASR)",
-                version = "1.0.0",
-                sizeBytes = KOKORO_SIZE_BYTES,
-                checksumSha256 = KOKORO_SHA256,
-                fileName = KOKORO_FILE_NAME,
-                localFileName = "${targetLanguagePackId(TargetLanguage.ZH)}.litertlm",
-                downloadUrl = KOKORO_DOWNLOAD_URL,
-                licenseSpdx = "Apache-2.0",
-                requiresCustomMirror = false,
-            ),
-            ModelPackDescriptor(
-                id = targetLanguagePackId(TargetLanguage.FR),
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = TargetLanguage.FR,
-                displayName = "Gói ngôn ngữ Tiếng Pháp (TTS + ASR)",
-                version = "1.0.0",
-                sizeBytes = 127_090_696L,
-                checksumSha256 = "6885614825d59fa5b48eb32d5f79ee11b4ea2b0a603d2508354ba88005b200eb",
-                fileName = "pocket_tts_fr_int8.litertlm",
-                localFileName = "${targetLanguagePackId(TargetLanguage.FR)}.litertlm",
-                downloadUrl =
-                    "https://huggingface.co/litert-community/pocket-tts/resolve/main/pocket_tts_fr_int8.litertlm",
-                licenseSpdx = "CC-BY-4.0",
-                requiresCustomMirror = false,
-            ),
-            ModelPackDescriptor(
                 id = PRONUNCIATION_PAM_EN_PACK_ID,
                 tier = ModelPackTier.PRONUNCIATION_PAM,
                 targetLanguage = TargetLanguage.EN,
@@ -419,123 +387,10 @@ object ModelPackCatalog {
                 requiresCustomMirror = true,
                 customMirrorNoticeVi = PAM_CUSTOM_MIRROR_NOTICE_VI,
             ),
-            ModelPackDescriptor(
-                id = SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = null,
-                displayName = "Giọng đọc ngoại tuyến",
-                version = "1.0.0",
-                sizeBytes = 398_944_996L,
-                checksumSha256 = "005fca38c92c25b22678a3ad2ddd8228596c0c0d39490d1df97317f3bb9812f4",
-                fileName = SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                localFileName = SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                downloadUrl = supertonic3RemoteFiles.first().downloadUrl,
-                licenseSpdx = "OpenRAIL-M",
-                requiresCustomMirror = false,
-                customMirrorNoticeVi = null,
-                packRole = ModelPackRole.SPEECH_TTS,
-                archiveFormat = ModelPackArchiveFormat.MULTI_FILE_MANIFEST,
-                extractedSizeBytes = 398_944_996L,
-                supportedLanguages =
-                    setOf(
-                        LanguageCode.VI,
-                        LanguageCode.EN,
-                        LanguageCode.JA,
-                        LanguageCode.KO,
-                        LanguageCode.FR,
-                    ),
-                remoteFiles = supertonic3RemoteFiles,
-                speechManifest =
-                    OnnxSpeechPackManifest(
-                        packId = SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                        onnxFiles =
-                            listOf(
-                                "onnx/duration_predictor.onnx",
-                                "onnx/text_encoder.onnx",
-                                "onnx/vector_estimator.onnx",
-                                "onnx/vocoder.onnx",
-                            ),
-                        sampleRateHz = 44_100,
-                        tokensFile = "onnx/unicode_indexer.json",
-                        entryModel = "onnx/text_encoder.onnx",
-                    ),
-            ),
-            ModelPackDescriptor(
-                id = SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = null,
-                displayName = "Nghe giọng Việt",
-                version = "1.0.0",
-                sizeBytes = 77_371_172L,
-                checksumSha256 = "ec1df0ccc9265b95bdbe32026cd15c684cf40ec8eeb201e0ba7867b320615ab0",
-                fileName = SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                localFileName = SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                downloadUrl = zipformerViRemoteFiles.first().downloadUrl,
-                licenseSpdx = "Apache-2.0",
-                requiresCustomMirror = false,
-                customMirrorNoticeVi = null,
-                packRole = ModelPackRole.SPEECH_ASR,
-                archiveFormat = ModelPackArchiveFormat.MULTI_FILE_MANIFEST,
-                extractedSizeBytes = 77_371_172L,
-                supportedLanguages = setOf(LanguageCode.VI),
-                remoteFiles = zipformerViRemoteFiles,
-                speechManifest =
-                    OnnxSpeechPackManifest(
-                        packId = SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                        onnxFiles =
-                            listOf(
-                                "encoder-epoch-12-avg-8.int8.onnx",
-                                "decoder-epoch-12-avg-8.onnx",
-                                "joiner-epoch-12-avg-8.int8.onnx",
-                            ),
-                        sampleRateHz = 16_000,
-                        tokensFile = "tokens.txt",
-                        entryModel = "encoder-epoch-12-avg-8.int8.onnx",
-                    ),
-            ),
-            ModelPackDescriptor(
-                id = SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                tier = ModelPackTier.TARGET_LANGUAGE,
-                targetLanguage = null,
-                displayName = "Nghe đa ngôn ngữ",
-                version = "1.0.0",
-                sizeBytes = 160_609_290L,
-                checksumSha256 = "c60da1c9c86b520adaafdf1788c05998c97d10e7c1355fcb41dbba5f2422c1dc",
-                fileName = SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                localFileName = SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                downloadUrl = whisperBaseRemoteFiles.first().downloadUrl,
-                licenseSpdx = "MIT",
-                requiresCustomMirror = false,
-                customMirrorNoticeVi = null,
-                packRole = ModelPackRole.SPEECH_ASR,
-                archiveFormat = ModelPackArchiveFormat.MULTI_FILE_MANIFEST,
-                extractedSizeBytes = 160_609_290L,
-                supportedLanguages =
-                    setOf(
-                        LanguageCode.VI,
-                        LanguageCode.EN,
-                        LanguageCode.JA,
-                        LanguageCode.KO,
-                        LanguageCode.ZH,
-                        LanguageCode.FR,
-                    ),
-                remoteFiles = whisperBaseRemoteFiles,
-                speechManifest =
-                    OnnxSpeechPackManifest(
-                        packId = SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                        onnxFiles =
-                            listOf(
-                                "base-encoder.int8.onnx",
-                                "base-decoder.int8.onnx",
-                            ),
-                        sampleRateHz = 16_000,
-                        tokensFile = "base-tokens.txt",
-                        entryModel = "base-encoder.int8.onnx",
-                    ),
-            ),
+            supertonic3Descriptor(target),
         )
 
-    fun targetLanguagePackId(targetLanguage: TargetLanguage): String = "lang-${targetLanguage.isoCode}-v1"
+    val entries: List<ModelPackDescriptor> = entriesFor()
 
     fun descriptorFor(packId: String): ModelPackDescriptor? = entries.firstOrNull { it.id == packId }
 
@@ -547,50 +402,23 @@ object ModelPackCatalog {
 
     fun v1ProductionDescriptors(): List<ModelPackDescriptor> = entries.filter(::isVisibleInV1Release)
 
-    fun isSpeechPack(descriptor: ModelPackDescriptor): Boolean =
-        descriptor.packRole == ModelPackRole.SPEECH_TTS || descriptor.packRole == ModelPackRole.SPEECH_ASR
+    fun isSpeechPack(descriptor: ModelPackDescriptor): Boolean = descriptor.packRole == ModelPackRole.SPEECH_TTS
 
     fun speechPackDescriptors(): List<ModelPackDescriptor> = entries.filter { isSpeechPack(it) && it.isDirectoryPack }
 
     /**
-     * Ordered ONNX speech pack IDs surfaced in Onboarding `AI_SETUP` (ADR-0013, ADR-0014):
-     * - `EN`: `Supertonic 3` TTS + ultra-light `Zipformer-vi` ASR.
-     * - `JA, KO, FR`: `Supertonic 3` TTS + multilingual `Whisper-base` ASR.
-     * - `ZH` (compatibility fallback): `Whisper-base` ASR only (`Supertonic 3` omits Chinese).
+     * Ordered offline speech pack IDs surfaced in Onboarding `AI_SETUP` (ADR-0016):
+     * - `EN, JA, KO, FR`: `Supertonic 3` neural TTS (`LiteRT` on Android, `CoreML` on iOS).
+     * - `ZH`: empty (omitted by `Supertonic 3`; routes cleanly to OS TTS).
      */
     fun onboardingSpeechPackIds(targetLanguage: TargetLanguage): List<String> =
         when (targetLanguage) {
-            TargetLanguage.EN ->
-                listOf(
-                    SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                    SPEECH_ASR_ZIPFORMER_VI_PACK_ID,
-                )
+            TargetLanguage.EN,
             TargetLanguage.JA,
             TargetLanguage.KO,
             TargetLanguage.FR,
-            ->
-                listOf(
-                    SPEECH_TTS_SUPERTONIC3_PACK_ID,
-                    SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                )
-            TargetLanguage.ZH ->
-                listOf(
-                    SPEECH_ASR_WHISPER_BASE_PACK_ID,
-                )
-        }
-
-    /**
-     * Optional extra ASR pack ID surfaced in Onboarding for learners wanting offline speaking
-     * practice (`SayTheWord` / `WordCheck`) in [targetLanguage] beyond the default lightweight set.
-     */
-    fun optionalOnboardingAsrPackId(targetLanguage: TargetLanguage): String? =
-        when (targetLanguage) {
-            TargetLanguage.EN -> SPEECH_ASR_WHISPER_BASE_PACK_ID
-            TargetLanguage.JA,
-            TargetLanguage.KO,
-            TargetLanguage.ZH,
-            TargetLanguage.FR,
-            -> null
+            -> listOf(SPEECH_TTS_SUPERTONIC3_PACK_ID)
+            TargetLanguage.ZH -> emptyList()
         }
 }
 
@@ -834,7 +662,13 @@ internal class ModelPackManager(
                     }
                     ModelPackStatus.PAUSED, ModelPackStatus.FAILED -> {
                         val diskBytes = partialBytesByPackId[pack.id]
-                        if (diskBytes == null) {
+                        val checksumMatches =
+                            descriptor == null ||
+                                pack.checksumSha256.equals(
+                                    other = descriptor.checksumSha256,
+                                    ignoreCase = true,
+                                )
+                        if (diskBytes == null || !checksumMatches) {
                             clearFailureReason(pack.id)
                             upsertPackRow(
                                 id = pack.id,
@@ -871,6 +705,18 @@ internal class ModelPackManager(
         if (changed) {
             refreshState()
         }
+    }
+
+    fun removeObsoletePersistedPacks(validCatalogIds: Set<String>): List<String> {
+        val obsoleteIds = currentPacks().map { it.id }.filter { it !in validCatalogIds }
+        if (obsoleteIds.isEmpty()) return emptyList()
+        database.transaction {
+            for (obsoleteId in obsoleteIds) {
+                clearFailureReason(obsoleteId)
+                database.modelPacksQueries.deleteModelPackById(id = obsoleteId, learner_id = learnerId)
+            }
+        }
+        return obsoleteIds
     }
 
     fun removePack(packId: String): CoreResult<Unit> {

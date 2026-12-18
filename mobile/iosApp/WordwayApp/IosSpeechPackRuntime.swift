@@ -1,11 +1,15 @@
 import Compression
 import Foundation
+import os
 
-/// Pure-Swift, zero-SPM ZIP archive extractor, ONNX speech pack manifest validator,
-/// and session lifecycle registry for Wordway iOS (ADR-0010).
+private let speechRuntimeLogger = Logger(subsystem: "com.wordway.app", category: "SpeechPackRuntime")
+
+/// Pure-Swift, zero-SPM ZIP archive extractor, runtime-agnostic speech pack manifest validator
+/// (`litert` `.tflite` & `coreml` `.mlmodelc`), obsolete pack cleaner, and session lifecycle registry
+/// for Wordway iOS (ADR-0010, ADR-0016).
 ///
-/// Kept strictly free of UIKit, SwiftUI, AVFoundation, Speech, and WordwayShared imports
-/// so macOS CI can run `swiftc -typecheck -swift-version 6` plus standalone runtime tests.
+/// Kept strictly free of UIKit, SwiftUI, AVFoundation, CoreML, Speech, and WordwayShared imports
+/// so macOS CI can run `swiftc -typecheck` plus standalone runtime tests in `scripts/verify-ios-speech.swift`.
 
 enum IosZipArchiveError: Error, Equatable, LocalizedError, Sendable {
     case emptyArchive
@@ -97,7 +101,7 @@ enum IosZipArchiveExtractor {
         do {
             archiveData = try Data(contentsOf: archiveUrl, options: [.mappedIfSafe])
         } catch {
-            throw IosZipArchiveError.invalidArchive("Không thể đọc tệp lưu trữ.")
+            throw IosZipArchiveError.invalidArchive("Không thể đọc tệp lưu trữ: \(error.localizedDescription)")
         }
         guard !archiveData.isEmpty else {
             throw IosZipArchiveError.emptyArchive
@@ -212,7 +216,15 @@ enum IosZipArchiveExtractor {
             try excludeFromBackup(destinationDir)
             return destinationDir.path
         } catch {
-            try? fileManager.removeItem(at: stagingDir)
+            if fileManager.fileExists(atPath: stagingDir.path) {
+                do {
+                    try fileManager.removeItem(at: stagingDir)
+                } catch let cleanupError {
+                    speechRuntimeLogger.warning(
+                        "Không thể dọn thư mục tạm \(stagingDir.lastPathComponent, privacy: .public): \(cleanupError.localizedDescription, privacy: .public)"
+                    )
+                }
+            }
             throw error
         }
     }
@@ -222,12 +234,19 @@ enum IosZipArchiveExtractor {
             return nil
         }
         let markerUrl = directoryUrl.appendingPathComponent(verifiedMarkerFileName, isDirectory: false)
-        guard isRegularFile(at: markerUrl),
-              let raw = try? String(contentsOf: markerUrl, encoding: .utf8) else {
+        guard isRegularFile(at: markerUrl) else {
             return nil
         }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return trimmed.isEmpty ? nil : trimmed
+        do {
+            let raw = try String(contentsOf: markerUrl, encoding: .utf8)
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return trimmed.isEmpty ? nil : trimmed
+        } catch {
+            speechRuntimeLogger.warning(
+                "Không thể đọc tệp xác minh SHA-256 tại \(directoryUrl.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
+            return nil
+        }
     }
 
     static func verifiedDirectoryPath(
@@ -450,7 +469,13 @@ enum IosZipArchiveExtractor {
         var handleClosed = false
         defer {
             if !handleClosed {
-                try? fileHandle.close()
+                do {
+                    try fileHandle.close()
+                } catch let closeError {
+                    speechRuntimeLogger.warning(
+                        "Lỗi đóng FileHandle giải nén \(entry.relativePath, privacy: .public): \(closeError.localizedDescription, privacy: .public)"
+                    )
+                }
             }
         }
 
@@ -655,11 +680,15 @@ enum IosZipArchiveExtractor {
     }
 
     private static func isRegularFile(at url: URL) -> Bool {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let fileType = attrs[.type] as? FileAttributeType else {
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let fileType = attrs[.type] as? FileAttributeType else {
+                return false
+            }
+            return fileType == .typeRegular
+        } catch {
             return false
         }
-        return fileType == .typeRegular
     }
 
     private static func readUInt16LE(_ data: Data, at offset: Int) -> UInt16 {
@@ -704,79 +733,255 @@ enum IosZipArchiveExtractor {
     }
 }
 
-enum IosOnnxSpeechManifestError: Error, Equatable, LocalizedError, Sendable {
+enum IosSpeechPackManifestError: Error, Equatable, LocalizedError, Sendable {
     case directoryMissing(String)
     case manifestMissing(String)
     case manifestMalformed(String)
     case packIdMismatch(expected: String, actual: String)
+    case unsupportedRuntime(String)
     case invalidSampleRate(Int)
-    case emptyOnnxFiles
+    case invalidBuckets(String)
+    case emptyModelFiles
     case unsafeRelativePath(String)
     case missingReferencedFile(String)
 
     var errorDescription: String? {
         switch self {
         case .directoryMissing(let path):
-            return "Thư mục gói giọng nói ONNX không tồn tại: \(path)"
+            return "Thư mục gói giọng nói không tồn tại: \(path)"
         case .manifestMissing(let path):
-            return "Thiếu tệp manifest.json trong gói giọng nói ONNX: \(path)"
+            return "Thiếu tệp manifest.json trong gói giọng nói: \(path)"
         case .manifestMalformed(let detail):
             return "Tệp manifest.json không hợp lệ: \(detail)"
         case .packIdMismatch(let expected, let actual):
             return "Mã gói trong manifest (\(actual)) không khớp (\(expected))."
+        case .unsupportedRuntime(let runtime):
+            return "Runtime trong manifest không được hỗ trợ: \(runtime)"
         case .invalidSampleRate(let rate):
             return "Tần số lấy mẫu trong manifest không hợp lệ: \(rate)"
-        case .emptyOnnxFiles:
-            return "Danh sách tệp ONNX trong manifest bị rỗng."
+        case .invalidBuckets(let detail):
+            return "Danh sách bucket trong manifest không hợp lệ: \(detail)"
+        case .emptyModelFiles:
+            return "Danh sách tệp mô hình trong manifest bị rỗng."
         case .unsafeRelativePath(let path):
             return "Đường dẫn trong manifest không an toàn: \(path)"
         case .missingReferencedFile(let path):
-            return "Thiếu tệp mô hình được khai báo trong manifest: \(path)"
+            return "Thiếu tệp hoặc gói mô hình được khai báo trong manifest: \(path)"
         }
     }
 }
 
-/// Decodes and validates canonical `snake_case` `manifest.json` inside an extracted ONNX speech
-/// pack directory (matching KMP `OnnxSpeechPackManifest`, ADR-0010).
-struct IosOnnxSpeechPackManifest: Codable, Equatable, Sendable {
+/// Decodes and validates canonical `snake_case` `manifest.json` inside an extracted speech
+/// `ModelPack` directory (matching KMP `SpeechPackManifest`, ADR-0016).
+struct IosSpeechPackManifest: Codable, Equatable, Sendable {
     static let manifestFileName = "manifest.json"
+    static let runtimeLiteRt = "litert"
+    static let runtimeCoreMl = "coreml"
+    static let supportedRuntimes: Set<String> = [runtimeLiteRt, runtimeCoreMl]
+    static let defaultBuckets: [Int] = [32, 64, 96, 160]
     static let minSampleRateHz = 8_000
     static let maxSampleRateHz = 48_000
 
     let packId: String
-    let onnxFiles: [String]
+    let runtime: String
+    let modelFiles: [String]
     let sampleRateHz: Int
+    let buckets: [Int]
     let tokensFile: String?
     let entryModel: String?
 
     enum CodingKeys: String, CodingKey {
         case packId = "pack_id"
-        case onnxFiles = "onnx_files"
+        case runtime
+        case modelFiles = "model_files"
         case sampleRateHz = "sample_rate_hz"
+        case buckets
         case tokensFile = "tokens_file"
         case entryModel = "entry_model"
     }
 
-    var orderedOnnxFiles: [String] {
+    init(
+        packId: String,
+        runtime: String = runtimeLiteRt,
+        modelFiles: [String],
+        sampleRateHz: Int,
+        buckets: [Int] = defaultBuckets,
+        tokensFile: String? = nil,
+        entryModel: String? = nil
+    ) {
+        self.packId = packId
+        self.runtime = runtime
+        self.modelFiles = modelFiles
+        self.sampleRateHz = sampleRateHz
+        self.buckets = buckets
+        self.tokensFile = tokensFile
+        self.entryModel = entryModel
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.packId = try container.decode(String.self, forKey: .packId)
+        if container.contains(.runtime) {
+            if try container.decodeNil(forKey: .runtime) {
+                throw DecodingError.valueNotFound(
+                    String.self,
+                    DecodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.runtime],
+                        debugDescription: "runtime must not be null"
+                    )
+                )
+            }
+            self.runtime = try container.decode(String.self, forKey: .runtime)
+        } else {
+            self.runtime = Self.runtimeLiteRt
+        }
+        self.modelFiles = try container.decode([String].self, forKey: .modelFiles)
+        self.sampleRateHz = try container.decode(Int.self, forKey: .sampleRateHz)
+        if container.contains(.buckets) {
+            if try container.decodeNil(forKey: .buckets) {
+                throw DecodingError.valueNotFound(
+                    [Int].self,
+                    DecodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.buckets],
+                        debugDescription: "buckets must not be null"
+                    )
+                )
+            }
+            self.buckets = try container.decode([Int].self, forKey: .buckets)
+        } else {
+            self.buckets = Self.defaultBuckets
+        }
+        self.tokensFile = try container.decodeIfPresent(String.self, forKey: .tokensFile)
+        self.entryModel = try container.decodeIfPresent(String.self, forKey: .entryModel)
+    }
+
+    var orderedModelFiles: [String] {
         var seen = Set<String>()
         var ordered: [String] = []
         if let entryModel, seen.insert(entryModel).inserted {
             ordered.append(entryModel)
         }
-        for file in onnxFiles where seen.insert(file).inserted {
+        for file in modelFiles where seen.insert(file).inserted {
             ordered.append(file)
         }
         return ordered
     }
 
+    static func requiredExtensionForRuntime(_ runtime: String) -> String? {
+        switch runtime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case runtimeLiteRt:
+            return ".tflite"
+        case runtimeCoreMl:
+            return ".mlmodelc"
+        default:
+            return nil
+        }
+    }
+
+    static func parseJson(
+        _ rawJson: String,
+        expectedPackId: String? = nil
+    ) throws -> IosSpeechPackManifest {
+        guard !rawJson.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let data = rawJson.data(using: .utf8) else {
+            throw IosSpeechPackManifestError.manifestMalformed("JSON trống hoặc không phải UTF-8.")
+        }
+        return try parseJsonData(data, expectedPackId: expectedPackId)
+    }
+
+    static func parseJsonData(
+        _ data: Data,
+        expectedPackId: String? = nil
+    ) throws -> IosSpeechPackManifest {
+        let decoded: IosSpeechPackManifest
+        do {
+            decoded = try JSONDecoder().decode(IosSpeechPackManifest.self, from: data)
+        } catch {
+            throw IosSpeechPackManifestError.manifestMalformed(error.localizedDescription)
+        }
+
+        let normalizedPackId = decoded.packId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedPackId.isEmpty else {
+            throw IosSpeechPackManifestError.manifestMalformed("pack_id rỗng.")
+        }
+        if let expectedPackId {
+            let trimmedExpected = expectedPackId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedExpected.isEmpty && normalizedPackId != trimmedExpected {
+                throw IosSpeechPackManifestError.packIdMismatch(
+                    expected: trimmedExpected,
+                    actual: normalizedPackId
+                )
+            }
+        }
+
+        let normalizedRuntime = decoded.runtime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let requiredExt = requiredExtensionForRuntime(normalizedRuntime) else {
+            throw IosSpeechPackManifestError.unsupportedRuntime(decoded.runtime)
+        }
+
+        guard (minSampleRateHz...maxSampleRateHz).contains(decoded.sampleRateHz) else {
+            throw IosSpeechPackManifestError.invalidSampleRate(decoded.sampleRateHz)
+        }
+
+        guard !decoded.buckets.isEmpty else {
+            throw IosSpeechPackManifestError.invalidBuckets("buckets rỗng.")
+        }
+        for idx in decoded.buckets.indices {
+            if decoded.buckets[idx] <= 0 {
+                throw IosSpeechPackManifestError.invalidBuckets("bucket phải > 0 (\(decoded.buckets[idx])).")
+            }
+            if idx > 0 && decoded.buckets[idx] <= decoded.buckets[idx - 1] {
+                throw IosSpeechPackManifestError.invalidBuckets("buckets phải tăng dần nghiêm ngặt.")
+            }
+        }
+
+        guard !decoded.modelFiles.isEmpty else {
+            throw IosSpeechPackManifestError.emptyModelFiles
+        }
+
+        var seenModels = Set<String>()
+        var normalizedModelFiles: [String] = []
+        normalizedModelFiles.reserveCapacity(decoded.modelFiles.count)
+        for rawRelative in decoded.modelFiles {
+            let safePath = try normalizeRelativePath(rawRelative, requiredExtension: requiredExt)
+            if seenModels.insert(safePath).inserted {
+                normalizedModelFiles.append(safePath)
+            }
+        }
+
+        let normalizedEntryModel: String?
+        if let rawEntry = decoded.entryModel {
+            normalizedEntryModel = try normalizeRelativePath(rawEntry, requiredExtension: requiredExt)
+        } else {
+            normalizedEntryModel = nil
+        }
+
+        let normalizedTokensFile: String?
+        if let rawTokens = decoded.tokensFile {
+            normalizedTokensFile = try normalizeRelativePath(rawTokens, requiredExtension: nil)
+        } else {
+            normalizedTokensFile = nil
+        }
+
+        return IosSpeechPackManifest(
+            packId: normalizedPackId,
+            runtime: normalizedRuntime,
+            modelFiles: normalizedModelFiles,
+            sampleRateHz: decoded.sampleRateHz,
+            buckets: decoded.buckets,
+            tokensFile: normalizedTokensFile,
+            entryModel: normalizedEntryModel
+        )
+    }
+
     static func loadAndValidate(
         in directoryUrl: URL,
         expectedPackId: String? = nil
-    ) throws -> IosOnnxSpeechPackManifest {
+    ) throws -> IosSpeechPackManifest {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: directoryUrl.path, isDirectory: &isDir),
               isDir.boolValue else {
-            throw IosOnnxSpeechManifestError.directoryMissing(directoryUrl.path)
+            throw IosSpeechPackManifestError.directoryMissing(directoryUrl.path)
         }
 
         let canonicalDir = directoryUrl.resolvingSymlinksInPath().standardizedFileURL
@@ -786,98 +991,51 @@ struct IosOnnxSpeechPackManifest: Codable, Equatable, Sendable {
 
         let manifestUrl = canonicalDir.appendingPathComponent(manifestFileName, isDirectory: false)
         guard FileManager.default.fileExists(atPath: manifestUrl.path) else {
-            throw IosOnnxSpeechManifestError.manifestMissing(manifestUrl.path)
+            throw IosSpeechPackManifestError.manifestMissing(manifestUrl.path)
         }
 
         let manifestData: Data
         do {
             manifestData = try Data(contentsOf: manifestUrl)
         } catch {
-            throw IosOnnxSpeechManifestError.manifestMalformed(error.localizedDescription)
+            throw IosSpeechPackManifestError.manifestMalformed(error.localizedDescription)
         }
 
-        let decoded: IosOnnxSpeechPackManifest
-        do {
-            decoded = try JSONDecoder().decode(IosOnnxSpeechPackManifest.self, from: manifestData)
-        } catch {
-            throw IosOnnxSpeechManifestError.manifestMalformed(error.localizedDescription)
-        }
+        let parsed = try parseJsonData(manifestData, expectedPackId: expectedPackId)
+        let expectDirectoryBundles = (parsed.runtime == runtimeCoreMl)
 
-        let normalizedPackId = decoded.packId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedPackId.isEmpty else {
-            throw IosOnnxSpeechManifestError.manifestMalformed("pack_id rỗng.")
-        }
-        if let expectedPackId,
-           !expectedPackId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           normalizedPackId != expectedPackId {
-            throw IosOnnxSpeechManifestError.packIdMismatch(
-                expected: expectedPackId,
-                actual: normalizedPackId
-            )
-        }
-        guard (minSampleRateHz...maxSampleRateHz).contains(decoded.sampleRateHz) else {
-            throw IosOnnxSpeechManifestError.invalidSampleRate(decoded.sampleRateHz)
-        }
-        guard !decoded.onnxFiles.isEmpty else {
-            throw IosOnnxSpeechManifestError.emptyOnnxFiles
-        }
-
-        var normalizedOnnxFiles: [String] = []
-        normalizedOnnxFiles.reserveCapacity(decoded.onnxFiles.count)
-        for rawRelative in decoded.onnxFiles {
-            let safePath = try validateManifestFilePath(
-                rawRelative,
-                requireOnnxExtension: true,
+        for modelRel in parsed.modelFiles {
+            try validateExtractedTarget(
+                relativePath: modelRel,
+                expectDirectoryBundle: expectDirectoryBundles,
                 canonicalDir: canonicalDir,
                 canonicalPrefix: canonicalPrefix
             )
-            normalizedOnnxFiles.append(safePath)
         }
-
-        let normalizedEntryModel: String?
-        if let rawEntry = decoded.entryModel {
-            let trimmedEntry = rawEntry.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedEntry.isEmpty else {
-                throw IosOnnxSpeechManifestError.unsafeRelativePath(rawEntry)
-            }
-            normalizedEntryModel = try validateManifestFilePath(
-                trimmedEntry,
-                requireOnnxExtension: true,
+        if let entryModel = parsed.entryModel {
+            try validateExtractedTarget(
+                relativePath: entryModel,
+                expectDirectoryBundle: expectDirectoryBundles,
                 canonicalDir: canonicalDir,
                 canonicalPrefix: canonicalPrefix
             )
-        } else {
-            normalizedEntryModel = nil
         }
-
-        let normalizedTokensFile: String?
-        if let rawTokens = decoded.tokensFile {
-            let trimmedTokens = rawTokens.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedTokens.isEmpty else {
-                throw IosOnnxSpeechManifestError.unsafeRelativePath(rawTokens)
-            }
-            normalizedTokensFile = try validateManifestFilePath(
-                trimmedTokens,
-                requireOnnxExtension: false,
+        if let tokensFile = parsed.tokensFile {
+            try validateExtractedTarget(
+                relativePath: tokensFile,
+                expectDirectoryBundle: false,
                 canonicalDir: canonicalDir,
                 canonicalPrefix: canonicalPrefix
             )
-        } else {
-            normalizedTokensFile = nil
         }
-
-        return IosOnnxSpeechPackManifest(
-            packId: normalizedPackId,
-            onnxFiles: normalizedOnnxFiles,
-            sampleRateHz: decoded.sampleRateHz,
-            tokensFile: normalizedTokensFile,
-            entryModel: normalizedEntryModel
-        )
+        return parsed
     }
 
-    func resolvedOnnxFileUrls(in directoryUrl: URL) -> [URL] {
+    func resolvedModelFileUrls(in directoryUrl: URL) -> [URL] {
         let base = directoryUrl.resolvingSymlinksInPath().standardizedFileURL
-        return orderedOnnxFiles.map { base.appendingPathComponent($0, isDirectory: false) }
+        return orderedModelFiles.map {
+            base.appendingPathComponent($0, isDirectory: runtime == Self.runtimeCoreMl)
+        }
     }
 
     func resolvedTokensFileUrl(in directoryUrl: URL) -> URL? {
@@ -888,54 +1046,104 @@ struct IosOnnxSpeechPackManifest: Codable, Equatable, Sendable {
             .appendingPathComponent(tokensFile, isDirectory: false)
     }
 
-    private static func validateManifestFilePath(
+    private static func normalizeRelativePath(
         _ rawPath: String,
-        requireOnnxExtension: Bool,
-        canonicalDir: URL,
-        canonicalPrefix: String
+        requiredExtension: String?
     ) throws -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let safePath: String
         do {
-            safePath = try IosZipArchiveExtractor.validateRelativeEntryPath(rawPath)
+            safePath = try IosZipArchiveExtractor.validateRelativeEntryPath(trimmed)
         } catch {
-            throw IosOnnxSpeechManifestError.unsafeRelativePath(rawPath)
+            throw IosSpeechPackManifestError.unsafeRelativePath(rawPath)
         }
 
-        if requireOnnxExtension && !safePath.lowercased().hasSuffix(".onnx") {
-            throw IosOnnxSpeechManifestError.unsafeRelativePath(rawPath)
+        if let requiredExtension, !safePath.lowercased().hasSuffix(requiredExtension) {
+            throw IosSpeechPackManifestError.unsafeRelativePath(rawPath)
         }
+        return safePath
+    }
 
+    private static func validateExtractedTarget(
+        relativePath safePath: String,
+        expectDirectoryBundle: Bool,
+        canonicalDir: URL,
+        canonicalPrefix: String
+    ) throws {
         let targetUrl = canonicalDir
-            .appendingPathComponent(safePath, isDirectory: false)
+            .appendingPathComponent(safePath, isDirectory: expectDirectoryBundle)
             .standardizedFileURL
         let resolvedUrl = targetUrl.resolvingSymlinksInPath().standardizedFileURL
         guard targetUrl.path.hasPrefix(canonicalPrefix),
               resolvedUrl.path.hasPrefix(canonicalPrefix) else {
-            throw IosOnnxSpeechManifestError.unsafeRelativePath(rawPath)
+            throw IosSpeechPackManifestError.unsafeRelativePath(safePath)
         }
 
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolvedUrl.path),
-              let fileType = attrs[.type] as? FileAttributeType,
-              fileType == .typeRegular,
-              let size = (attrs[.size] as? NSNumber)?.int64Value,
-              size > 0 else {
-            throw IosOnnxSpeechManifestError.missingReferencedFile(safePath)
+        let fm = FileManager.default
+        let attrs: [FileAttributeKey: Any]
+        do {
+            attrs = try fm.attributesOfItem(atPath: targetUrl.path)
+        } catch {
+            throw IosSpeechPackManifestError.missingReferencedFile(safePath)
         }
-        return safePath
+        guard let fileType = attrs[.type] as? FileAttributeType,
+              fileType != .typeSymbolicLink else {
+            throw IosSpeechPackManifestError.unsafeRelativePath(safePath)
+        }
+
+        if expectDirectoryBundle {
+            guard fileType == .typeDirectory else {
+                throw IosSpeechPackManifestError.missingReferencedFile(safePath)
+            }
+            // Verify .mlmodelc bundle contains at least one non-empty regular file and zero symlinks.
+            guard let enumerator = fm.enumerator(
+                at: resolvedUrl,
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+                options: []
+            ) else {
+                throw IosSpeechPackManifestError.missingReferencedFile(safePath)
+            }
+            let bundlePrefix = resolvedUrl.path.hasSuffix("/") ? resolvedUrl.path : resolvedUrl.path + "/"
+            var hasNonEmptyFile = false
+            for case let childUrl as URL in enumerator {
+                let values = try? childUrl.resourceValues(
+                    forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+                )
+                if values?.isSymbolicLink == true {
+                    throw IosSpeechPackManifestError.unsafeRelativePath(childUrl.path)
+                }
+                let childResolved = childUrl.resolvingSymlinksInPath().standardizedFileURL.path
+                guard childResolved.hasPrefix(bundlePrefix) else {
+                    throw IosSpeechPackManifestError.unsafeRelativePath(childUrl.path)
+                }
+                if values?.isRegularFile == true, let size = values?.fileSize, size > 0 {
+                    hasNonEmptyFile = true
+                }
+            }
+            guard hasNonEmptyFile else {
+                throw IosSpeechPackManifestError.missingReferencedFile(safePath)
+            }
+        } else {
+            guard fileType == .typeRegular,
+                  let size = (attrs[.size] as? NSNumber)?.int64Value,
+                  size > 0 else {
+                throw IosSpeechPackManifestError.missingReferencedFile(safePath)
+            }
+        }
     }
 }
 
-struct IosLoadedOnnxSpeechPack: Equatable, Sendable {
+struct IosLoadedSpeechPack: Equatable, Sendable {
     let packId: String
     let directoryPath: String
-    let manifest: IosOnnxSpeechPackManifest
+    let manifest: IosSpeechPackManifest
 }
 
-/// Thread-safe ONNX speech session lifecycle registry tracking loaded packs and deterministic
-/// eviction on Gemma 4 inference start or iOS memory warnings (ADR-0010).
-final class IosOnnxSpeechSessionRegistry: @unchecked Sendable {
+/// Thread-safe speech session lifecycle registry tracking loaded packs and deterministic
+/// eviction on Gemma 4 inference start or iOS memory warnings (ADR-0010, ADR-0016).
+final class IosSpeechPackSessionRegistry: @unchecked Sendable {
     private let lock = NSLock()
-    private var loadedPacks: [String: IosLoadedOnnxSpeechPack] = [:]
+    private var loadedPacks: [String: IosLoadedSpeechPack] = [:]
     private var evictionCountStorage: Int = 0
     private let onEvictPack: (@Sendable (String) -> Void)?
 
@@ -955,24 +1163,24 @@ final class IosOnnxSpeechSessionRegistry: @unchecked Sendable {
         return evictionCountStorage
     }
 
-    func loadedPack(for packId: String) -> IosLoadedOnnxSpeechPack? {
+    func loadedPack(for packId: String) -> IosLoadedSpeechPack? {
         lock.lock()
         defer { lock.unlock() }
         return loadedPacks[packId]
     }
 
     @discardableResult
-    func loadPack(packId: String, directoryPath: String) throws -> IosLoadedOnnxSpeechPack {
+    func loadPack(packId: String, directoryPath: String) throws -> IosLoadedSpeechPack {
         let trimmedPath = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPath.isEmpty else {
-            throw IosOnnxSpeechManifestError.directoryMissing(directoryPath)
+            throw IosSpeechPackManifestError.directoryMissing(directoryPath)
         }
         let directoryUrl = URL(fileURLWithPath: trimmedPath, isDirectory: true)
-        let manifest = try IosOnnxSpeechPackManifest.loadAndValidate(
+        let manifest = try IosSpeechPackManifest.loadAndValidate(
             in: directoryUrl,
             expectedPackId: packId
         )
-        let loaded = IosLoadedOnnxSpeechPack(
+        let loaded = IosLoadedSpeechPack(
             packId: packId,
             directoryPath: directoryUrl.path,
             manifest: manifest
@@ -1005,6 +1213,81 @@ final class IosOnnxSpeechSessionRegistry: @unchecked Sendable {
         lock.unlock()
         for packId in evictedIds {
             onEvictPack?(packId)
+        }
+    }
+}
+
+/// Safe single-segment disk cleanup for obsolete ONNX/legacy model pack directories and
+/// transfer artifacts during startup upgrade reconciliation (ADR-0016).
+enum IosSpeechPackStorageCleanup {
+    private static let obsoleteSuffixes: [String] = [
+        "",
+        ".litertlm",
+        ".zip",
+        ".part",
+        ".litertlm.part",
+        IosZipArchiveExtractor.stagingSuffix,
+        ".staging",
+        ".commit-backup",
+    ]
+
+    static func validateSafeSingleSegment(_ rawName: String) -> String? {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.utf8.contains(0),
+              trimmed != ".",
+              trimmed != "..",
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              !trimmed.contains(":"),
+              trimmed != IosZipArchiveExtractor.verifiedMarkerFileName,
+              trimmed != IosSpeechPackManifest.manifestFileName else {
+            return nil
+        }
+        return trimmed
+    }
+
+    static func deleteObsoletePackFiles(localFileName: String, in storageDir: URL) {
+        guard let safeName = validateSafeSingleSegment(localFileName) else {
+            speechRuntimeLogger.warning(
+                "Bỏ qua xóa gói cũ với tên không an toàn: \(localFileName, privacy: .public)"
+            )
+            return
+        }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: storageDir.path) else {
+            return
+        }
+        let canonicalRoot = storageDir.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = canonicalRoot.path.hasSuffix("/")
+            ? canonicalRoot.path
+            : canonicalRoot.path + "/"
+
+        for suffix in obsoleteSuffixes {
+            let candidate = canonicalRoot.appendingPathComponent("\(safeName)\(suffix)")
+            guard candidate.standardizedFileURL.path.hasPrefix(rootPrefix) else {
+                continue
+            }
+            var isSymlink = false
+            if let attrs = try? fm.attributesOfItem(atPath: candidate.path),
+               let fileType = attrs[.type] as? FileAttributeType {
+                isSymlink = (fileType == .typeSymbolicLink)
+            } else {
+                continue
+            }
+            if !isSymlink {
+                let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
+                guard resolved.path.hasPrefix(rootPrefix) else {
+                    continue
+                }
+            }
+            do {
+                try fm.removeItem(at: candidate)
+            } catch {
+                speechRuntimeLogger.warning(
+                    "Không thể xóa tệp gói cũ \(candidate.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+            }
         }
     }
 }

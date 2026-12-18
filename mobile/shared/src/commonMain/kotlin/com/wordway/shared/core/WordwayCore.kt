@@ -27,12 +27,13 @@ import com.wordway.shared.core.packs.NoOpModelPackTransferPort
 import com.wordway.shared.core.progress.ProgressTracker
 import com.wordway.shared.core.review.ReviewScheduler
 import com.wordway.shared.core.speech.AudioFeedbackCoordinator
-import com.wordway.shared.core.speech.CompositeNeuralSpeechRecognizerPort
 import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
+import com.wordway.shared.core.speech.DiagnosticSpeechRecognizerPort
 import com.wordway.shared.core.speech.NoOpSoundEffectsPort
 import com.wordway.shared.core.speech.NoOpSpeechRecognizerPort
 import com.wordway.shared.core.speech.SoundCue
 import com.wordway.shared.core.speech.SoundEffectsPort
+import com.wordway.shared.core.speech.SpeechEngineIds
 import com.wordway.shared.core.speech.SpeechMemoryGate
 import com.wordway.shared.core.speech.SpeechRecognitionResult
 import com.wordway.shared.core.speech.SpeechRecognizerPort
@@ -131,9 +132,9 @@ class WordwayCore(
     val ttsOrchestrator: TtsOrchestrator?
     val speechRecognizer: SpeechRecognizerPort
     val speechMemoryGate: SpeechMemoryGate
-    val lastOnnxTtsFallbackReason: StateFlow<String?>
+    val lastNeuralTtsFallbackReason: StateFlow<String?>
     val lastTtsEngineUsed: StateFlow<String?>
-    val lastOnnxAsrFallbackReason: StateFlow<String?>
+    val lastAsrFallbackReason: StateFlow<String?>
     val lastAsrEngineUsed: StateFlow<String?>
 
     val learner: LearnerModule
@@ -146,12 +147,13 @@ class WordwayCore(
         val initialLearner = ensureLearnerInitialized(database)
         val learnerId = initialLearner.id
         val compositeTtsPort = textToSpeechPort as? CompositeNeuralTextToSpeechPort
-        val compositeAsrPort = speechRecognizerPort as? CompositeNeuralSpeechRecognizerPort
+        val diagnosticAsrPort = speechRecognizerPort as? DiagnosticSpeechRecognizerPort
         val emptyDiagnosticFlow = MutableStateFlow<String?>(null).asStateFlow()
-        lastOnnxTtsFallbackReason = compositeTtsPort?.lastOnnxTtsFallbackReason ?: emptyDiagnosticFlow
+        val fallbackAsrEngineFlow = MutableStateFlow<String?>(null)
+        lastNeuralTtsFallbackReason = compositeTtsPort?.lastNeuralTtsFallbackReason ?: emptyDiagnosticFlow
         lastTtsEngineUsed = compositeTtsPort?.lastTtsEngineUsed ?: emptyDiagnosticFlow
-        lastOnnxAsrFallbackReason = compositeAsrPort?.lastOnnxAsrFallbackReason ?: emptyDiagnosticFlow
-        lastAsrEngineUsed = compositeAsrPort?.lastAsrEngineUsed ?: emptyDiagnosticFlow
+        lastAsrFallbackReason = diagnosticAsrPort?.lastFallbackReason ?: emptyDiagnosticFlow
+        lastAsrEngineUsed = diagnosticAsrPort?.lastEngineUsed ?: fallbackAsrEngineFlow.asStateFlow()
         ttsOrchestrator =
             textToSpeechPort?.let { port ->
                 TtsOrchestrator(
@@ -236,11 +238,19 @@ class WordwayCore(
                 ): SpeechRecognitionResult {
                     audioCoordinator.setAsrListeningActive(true)
                     return try {
-                        speechRecognizerPort.listenOnce(
-                            languageTag = languageTag,
-                            onPartial = onPartial,
-                            onRmsChanged = onRmsChanged,
-                        )
+                        val result =
+                            speechRecognizerPort.listenOnce(
+                                languageTag = languageTag,
+                                onPartial = onPartial,
+                                onRmsChanged = onRmsChanged,
+                            )
+                        if (speechRecognizerPort !is DiagnosticSpeechRecognizerPort &&
+                            speechRecognizerPort !== NoOpSpeechRecognizerPort &&
+                            result !is SpeechRecognitionResult.Unavailable
+                        ) {
+                            fallbackAsrEngineFlow.value = SpeechEngineIds.ENGINE_SYSTEM_ASR
+                        }
+                        result
                     } finally {
                         audioCoordinator.setAsrListeningActive(false)
                     }

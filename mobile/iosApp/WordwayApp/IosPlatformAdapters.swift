@@ -2270,9 +2270,19 @@ final class IosModelPackStorageAdapter: NSObject, IosModelPackStorageBridge {
         ) else {
             return nil
         }
+        if descriptor.archiveFormat == .zipArchive && descriptor.speechManifest != nil {
+            do {
+                _ = try IosSpeechPackManifest.loadAndValidate(
+                    in: target,
+                    expectedPackId: descriptor.id
+                )
+            } catch {
+                return nil
+            }
+        }
         if descriptor.archiveFormat == .multiFileManifest {
             let manifestUrl = target.appendingPathComponent(
-                IosOnnxSpeechPackManifest.manifestFileName,
+                IosSpeechPackManifest.manifestFileName,
                 isDirectory: false
             )
             guard isRegularFile(at: manifestUrl) else {
@@ -2350,6 +2360,20 @@ final class IosModelPackStorageAdapter: NSObject, IosModelPackStorageBridge {
                         archiveSizeBytes: descriptor.sizeBytes
                     )
                 )
+                if descriptor.speechManifest != nil {
+                    do {
+                        _ = try IosSpeechPackManifest.loadAndValidate(
+                            in: finalUrl,
+                            expectedPackId: descriptor.id
+                        )
+                    } catch {
+                        try? FileManager.default.removeItem(at: finalUrl)
+                        return IosAtomicCommitResult(
+                            installedPath: nil,
+                            errorMessage: error.localizedDescription
+                        )
+                    }
+                }
                 try? FileManager.default.removeItem(at: partUrl)
                 return IosAtomicCommitResult(installedPath: extractedPath, errorMessage: nil)
             }
@@ -2507,7 +2531,7 @@ final class IosModelPackStorageAdapter: NSObject, IosModelPackStorageBridge {
             let trimmedManifest = manifestJson.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedManifest.isEmpty {
                 let manifestUrl = stagingRoot.appendingPathComponent(
-                    IosOnnxSpeechPackManifest.manifestFileName,
+                    IosSpeechPackManifest.manifestFileName,
                     isDirectory: false
                 )
                 guard let manifestData = trimmedManifest.data(using: .utf8) else {
@@ -2583,6 +2607,13 @@ final class IosModelPackStorageAdapter: NSObject, IosModelPackStorageBridge {
         }
     }
 
+    func deleteObsoletePackFiles(localFileName: String) {
+        IosSpeechPackStorageCleanup.deleteObsoletePackFiles(
+            localFileName: localFileName,
+            in: storageDir
+        )
+    }
+
     private func computeFileSha256Hex(
         at targetUrl: URL,
         cancellation: TransferCancellationToken?
@@ -2653,7 +2684,7 @@ final class IosModelPackStorageAdapter: NSObject, IosModelPackStorageBridge {
                 return nil
             }
             if segment == IosZipArchiveExtractor.verifiedMarkerFileName
-                || segment == IosOnnxSpeechPackManifest.manifestFileName {
+                || segment == IosSpeechPackManifest.manifestFileName {
                 return nil
             }
         }
@@ -2836,6 +2867,10 @@ final class IosSpeechRecognizerAdapter: NSObject {
 
     func isAvailable(language: LanguageCode, isOnline: Bool = false) -> Bool {
         #if canImport(Speech) && os(iOS) && !targetEnvironment(simulator)
+        let authStatus = SFSpeechRecognizer.authorizationStatus()
+        guard authStatus != .denied && authStatus != .restricted else {
+            return false
+        }
         let tag: String = {
             switch language {
             case .vi: return "vi-VN"

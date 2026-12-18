@@ -1,8 +1,11 @@
 import AVFoundation
 import Foundation
 import Observation
+import os
 import SwiftUI
 import WordwayShared
+
+private let storeSpeechLogger = Logger(subsystem: "com.wordway.app", category: "WordwayStoreSpeech")
 
 /// Thin SwiftUI state bridge subscribing to KMP `WordwayCore`'s 5 domain slice `StateFlow`s via SKIE (ADR-0001).
 @MainActor
@@ -26,6 +29,7 @@ final class WordwayStore {
     private let modelPackStorageAdapter: IosModelPackStorageAdapter
     private let soundEffectsAdapter: IosSoundEffectsBridgeAdapter
     private let speechRecognizerBridgeAdapter: IosSpeechRecognizerBridgeAdapter
+    private let neuralTtsAdapter: IosCoreMlSupertonic3TtsRunner
     private let speechMemoryGate: SpeechMemoryGate
     let tts = IosTextToSpeechAdapter()
     let cameraController = IosCameraController()
@@ -53,9 +57,9 @@ final class WordwayStore {
     var momentsState: MomentsSlice
     var offlineAiWarmupState: IosOfflineAiWarmupState = .idle
     var lastTtsEngineUsed: String?
-    var lastOnnxTtsFallbackReason: String?
+    var lastNeuralTtsFallbackReason: String?
     var lastAsrEngineUsed: String?
-    var lastOnnxAsrFallbackReason: String?
+    var lastAsrFallbackReason: String?
     var selectedPhotoUri: String? = nil
     var statusNotice: String?
     var lastErrorMessage: String?
@@ -99,6 +103,7 @@ final class WordwayStore {
         let imageResizerAdapter = IosImageResizerAdapter()
         let speechAdapter = IosSpeechRecognizerAdapter()
         let soundBridge = IosSoundEffectsBridgeAdapter()
+        let coreMlTtsRunner = IosCoreMlSupertonic3TtsRunner()
         weak var coreRef: WordwayCore? = nil
         let connectivity = self.connectivityAdapter
         let speechBridge = IosSpeechRecognizerBridgeAdapter(
@@ -158,11 +163,11 @@ final class WordwayStore {
             soundEffectsBridge: soundBridge,
             speechRecognizerBridge: speechBridge,
             speechMemoryGate: speechMemoryGate,
-            neuralTtsBridge: nil,
-            neuralAsrBridge: nil,
+            neuralTtsBridge: coreMlTtsRunner,
             preferredTtsPackIdProvider: { coreRef?.learner.current().preferredTtsPackId },
-            onTtsFallbackDiagnostic: nil,
-            onAsrFallbackDiagnostic: nil,
+            onTtsFallbackDiagnostic: { reason in
+                storeSpeechLogger.warning("TTS fallback diagnostic: \(reason, privacy: .public)")
+            },
             visionMaxLongEdgeOverridePx: KotlinInt(value: Int32(profile.visionMaxLongEdgePx))
         )
         let core = handle.core
@@ -182,6 +187,7 @@ final class WordwayStore {
         self.modelPackStorageAdapter = storageAdapter
         self.soundEffectsAdapter = soundBridge
         self.speechRecognizerBridgeAdapter = speechBridge
+        self.neuralTtsAdapter = coreMlTtsRunner
         self.speechMemoryGate = speechMemoryGate
         self.speechRecognizer = speechAdapter
         self.deviceProbe = probe
@@ -194,9 +200,9 @@ final class WordwayStore {
         self.modelPacksState = core.modelPacks.state.value
         self.momentsState = core.moments.state.value
         self.lastTtsEngineUsed = core.lastTtsEngineUsed.value
-        self.lastOnnxTtsFallbackReason = core.lastOnnxTtsFallbackReason.value
+        self.lastNeuralTtsFallbackReason = core.lastNeuralTtsFallbackReason.value
         self.lastAsrEngineUsed = core.lastAsrEngineUsed.value
-        self.lastOnnxAsrFallbackReason = core.lastOnnxAsrFallbackReason.value
+        self.lastAsrFallbackReason = core.lastAsrFallbackReason.value
         warmupCallback = { [weak self] nextState in
             Task { @MainActor [weak self] in
                 self?.offlineAiWarmupState = nextState
@@ -226,9 +232,9 @@ final class WordwayStore {
         self.modelPacksState = core.modelPacks.state.value
         self.momentsState = core.moments.state.value
         self.lastTtsEngineUsed = core.lastTtsEngineUsed.value
-        self.lastOnnxTtsFallbackReason = core.lastOnnxTtsFallbackReason.value
+        self.lastNeuralTtsFallbackReason = core.lastNeuralTtsFallbackReason.value
         self.lastAsrEngineUsed = core.lastAsrEngineUsed.value
-        self.lastOnnxAsrFallbackReason = core.lastOnnxAsrFallbackReason.value
+        self.lastAsrFallbackReason = core.lastAsrFallbackReason.value
         self.syncPlatformPreferences(from: core.learner.state.value.learner)
         self.syncWidgetCache(core.moments.state.value.latestWidgetMoment)
 
@@ -282,9 +288,9 @@ final class WordwayStore {
             }
         }
         ttsFallbackTask = Task { [weak self] in
-            for await reason in core.lastOnnxTtsFallbackReason {
+            for await reason in core.lastNeuralTtsFallbackReason {
                 guard let self else { break }
-                self.lastOnnxTtsFallbackReason = reason
+                self.lastNeuralTtsFallbackReason = reason
             }
         }
         asrEngineTask = Task { [weak self] in
@@ -294,9 +300,9 @@ final class WordwayStore {
             }
         }
         asrFallbackTask = Task { [weak self] in
-            for await reason in core.lastOnnxAsrFallbackReason {
+            for await reason in core.lastAsrFallbackReason {
                 guard let self else { break }
-                self.lastOnnxAsrFallbackReason = reason
+                self.lastAsrFallbackReason = reason
             }
         }
     }
@@ -306,7 +312,9 @@ final class WordwayStore {
         foregroundPrewarmTask?.cancel()
         httpTransport.cancelAllAskStreams()
         soundEffectsAdapter.stopAll()
+        neuralTtsAdapter.stop()
         speechMemoryGate.evictAll()
+        neuralTtsAdapter.evictSessions()
         tts.stop()
         cameraController.stopSessionImmediate()
         let cam = cameraController

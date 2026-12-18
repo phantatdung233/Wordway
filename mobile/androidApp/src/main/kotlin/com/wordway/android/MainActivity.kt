@@ -18,7 +18,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import com.wordway.android.platform.AndroidAudioRecorder
-import com.wordway.android.platform.AndroidAudioRecorderAsrCapture
 import com.wordway.android.platform.AndroidBackendFactory
 import com.wordway.android.platform.AndroidCameraController
 import com.wordway.android.platform.AndroidDeviceCapabilityProbe
@@ -27,26 +26,25 @@ import com.wordway.android.platform.AndroidGoogleAuthAdapter
 import com.wordway.android.platform.AndroidHttpTransport
 import com.wordway.android.platform.AndroidImageResizerAdapter
 import com.wordway.android.platform.AndroidKeystoreTokenStorage
+import com.wordway.android.platform.AndroidLiteRtModelLoader
+import com.wordway.android.platform.AndroidLiteRtTtsRunner
 import com.wordway.android.platform.AndroidMagicTouchStickerProcessor
+import com.wordway.android.platform.AndroidMlKitSpeechRecognizerAdapter
 import com.wordway.android.platform.AndroidModelPackBenchmarkAdapter
 import com.wordway.android.platform.AndroidModelPackStorageAdapter
 import com.wordway.android.platform.AndroidModelPackTransferAdapter
-import com.wordway.android.platform.AndroidOnnxAsrRunner
-import com.wordway.android.platform.AndroidOnnxTtsRunner
 import com.wordway.android.platform.AndroidPhotoCompressor
 import com.wordway.android.platform.AndroidPlayIntegrityProvider
 import com.wordway.android.platform.AndroidPrivacyBlurProcessor
 import com.wordway.android.platform.AndroidSoundEffectsAdapter
 import com.wordway.android.platform.AndroidSpeechRecognizerAdapter
 import com.wordway.android.platform.AndroidSpeechRecognizerPortAdapter
+import com.wordway.android.platform.AndroidSystemTextToSpeechAdapter
 import com.wordway.android.platform.GoogleAiEdgeLiteRtAdapter
 import com.wordway.android.platform.GooglePlayIntegritySdkBridge
 import com.wordway.android.platform.LiteRtDeviceProfileResolver
 import com.wordway.android.platform.MomentsReleaseGate
 import com.wordway.android.platform.OfflineAiWarmupState
-import com.wordway.android.platform.OrtOnnxSessionEngine
-import com.wordway.android.platform.StrictModelPackAsrPort
-import com.wordway.android.platform.StrictModelPackTtsPort
 import com.wordway.android.ui.WordwayAppShell
 import com.wordway.android.ui.WordwayNavTab
 import com.wordway.shared.core.LanguageCode
@@ -61,12 +59,10 @@ import com.wordway.shared.core.engine.CloudEngine
 import com.wordway.shared.core.engine.LiteRtOnDeviceInferencePort
 import com.wordway.shared.core.engine.LocalEngine
 import com.wordway.shared.core.packs.ModelPackCatalog
-import com.wordway.shared.core.packs.ModelPacksUiState
 import com.wordway.shared.core.packs.PackStage
-import com.wordway.shared.core.speech.CompositeNeuralSpeechRecognizerPort
 import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
-import com.wordway.shared.core.speech.OnnxSpeechPackRouter
 import com.wordway.shared.core.speech.SpeechMemoryGate
+import com.wordway.shared.core.speech.SpeechPackRouter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,9 +80,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 class MainActivity : ComponentActivity() {
     private var core: WordwayCore? = null
-    private var onnxSessionEngine: OrtOnnxSessionEngine? = null
-    private var onnxTtsRunner: AndroidOnnxTtsRunner? = null
-    private var onnxAsrRunner: AndroidOnnxAsrRunner? = null
+    private var liteRtModelLoader: AndroidLiteRtModelLoader? = null
+    private var liteRtTtsRunner: AndroidLiteRtTtsRunner? = null
+    private var systemTtsAdapter: AndroidSystemTextToSpeechAdapter? = null
+    private var mlKitSpeechRecognizerAdapter: AndroidMlKitSpeechRecognizerAdapter? = null
     private var speechMemoryGate: SpeechMemoryGate? = null
     private var liteRtAdapter: GoogleAiEdgeLiteRtAdapter? = null
     private var liteRtInferencePort: LiteRtOnDeviceInferencePort? = null
@@ -107,7 +104,6 @@ class MainActivity : ComponentActivity() {
     private var prewarmJob: Job? = null
     private val selectedPhotoUriState = mutableStateOf<String?>(null)
     private val requestedTabState = mutableStateOf<WordwayNavTab?>(null)
-    private val ttsNoticeState = mutableStateOf<String?>(null)
     private val momentsFeatureEnabled: Boolean =
         MomentsReleaseGate.isMomentsFeatureEnabled(
             flagEnabled = BuildConfig.WORDWAY_ENABLE_MOMENTS,
@@ -208,21 +204,22 @@ class MainActivity : ComponentActivity() {
         modelPackTransferAdapter = transferAdapter
         val storageAdapter = AndroidModelPackStorageAdapter(applicationContext)
 
-        val sessionEngine = OrtOnnxSessionEngine(cacheDirProvider = { applicationContext.cacheDir })
-        onnxSessionEngine = sessionEngine
+        val modelLoader = AndroidLiteRtModelLoader()
+        liteRtModelLoader = modelLoader
         val neuralTtsRunner =
-            AndroidOnnxTtsRunner(
-                sessionEngine = sessionEngine,
+            AndroidLiteRtTtsRunner(
+                modelLoader = modelLoader,
                 shouldEvictAfterTurn = { false },
             )
-        onnxTtsRunner = neuralTtsRunner
-        val neuralAsrRunner =
-            AndroidOnnxAsrRunner(
-                sessionEngine = sessionEngine,
-                audioCapture = AndroidAudioRecorderAsrCapture(recorder),
-                shouldEvictAfterTurn = isLowRamConstrained,
+        liteRtTtsRunner = neuralTtsRunner
+        val sysTtsAdapter = AndroidSystemTextToSpeechAdapter(applicationContext)
+        systemTtsAdapter = sysTtsAdapter
+        val mlKitAsrAdapter =
+            AndroidMlKitSpeechRecognizerAdapter(
+                speechAdapter = speechAdapter,
+                fallbackSystemPort = speechPortAdapter,
             )
-        onnxAsrRunner = neuralAsrRunner
+        mlKitSpeechRecognizerAdapter = mlKitAsrAdapter
 
         fun refreshSpeechDirCache(activeCore: WordwayCore) {
             ModelPackCatalog.speechPackDescriptors().forEach { desc ->
@@ -252,35 +249,13 @@ class MainActivity : ComponentActivity() {
         val compositeTtsPort =
             CompositeNeuralTextToSpeechPort(
                 neuralRunner = neuralTtsRunner,
-                fallbackPort = null,
+                fallbackPort = sysTtsAdapter,
                 directoryLookup = speechDirectoryLookup,
                 speechMemoryGate = memoryGate,
                 preferredPackIdProvider = { core?.learner?.current()?.preferredTtsPackId },
                 onFallbackDiagnostic = { reason ->
-                    runCatching { Log.w("WordwayOnnxSpeech", "ONNX TTS blocked/failed: $reason") }
+                    runCatching { Log.w("WordwayLiteRtSpeech", "LiteRT TTS fallback -> OS: $reason") }
                 },
-            )
-        val compositeAsrPort =
-            CompositeNeuralSpeechRecognizerPort(
-                neuralRunner = neuralAsrRunner,
-                fallbackPort = speechPortAdapter,
-                directoryLookup = speechDirectoryLookup,
-                speechMemoryGate = memoryGate,
-                onFallbackDiagnostic = { reason ->
-                    runCatching { Log.w("WordwayOnnxSpeech", "ONNX ASR fallback -> OS: $reason") }
-                },
-            )
-        val strictTtsPort =
-            StrictModelPackTtsPort(
-                delegate = compositeTtsPort,
-                modelPacksStateProvider = { core?.modelPacks?.state?.value ?: ModelPacksUiState() },
-                onBlocked = { msg -> runOnUiThread { ttsNoticeState.value = msg } },
-            )
-        val strictAsrPort =
-            StrictModelPackAsrPort(
-                delegate = compositeAsrPort,
-                modelPacksStateProvider = { core?.modelPacks?.state?.value ?: ModelPacksUiState() },
-                onBlocked = { msg -> runOnUiThread { ttsNoticeState.value = msg } },
             )
 
         val liteRtPrefs = applicationContext.getSharedPreferences("wordway_litert_prefs", Context.MODE_PRIVATE)
@@ -380,7 +355,7 @@ class MainActivity : ComponentActivity() {
                 engine = backendWiring.engine,
                 momentsTransport = backendWiring.momentsTransport,
                 secureTokenStorage = secureTokenStorage,
-                textToSpeechPort = strictTtsPort,
+                textToSpeechPort = compositeTtsPort,
                 objectCutoutPort = magicTouchProcessor.asObjectCutoutPort(),
                 connectivityPort = connectivityPort,
                 modelPackTransferPort = transferAdapter,
@@ -389,7 +364,7 @@ class MainActivity : ComponentActivity() {
                 modelPackMirrorBaseUrl = endpointConfig.modelPackBaseUrl,
                 onOfflineCoreInstalled = { _, _ -> launchPrewarm() },
                 soundEffectsPort = soundEffects,
-                speechRecognizerPort = strictAsrPort,
+                speechRecognizerPort = mlKitAsrAdapter,
                 speechMemoryGate = memoryGate,
             )
         core = wordwayCore
@@ -408,29 +383,20 @@ class MainActivity : ComponentActivity() {
         wordwayCore.learner.assessDevice(deviceCapabilities.copy(benchmarkLatencyMs = savedBenchmarkTtftMs))
 
         suspend fun warmInstalledSpeechPacks(installedSpeechIds: List<String>) {
-            if (installedSpeechIds.isEmpty()) return
+            if (isLowRamConstrained()) return
+            if (ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID !in installedSpeechIds) return
             var acquired = false
             try {
                 if (memoryGate.tryAcquireSpeechExecution()) {
                     acquired = true
                     val resolvedTts =
-                        OnnxSpeechPackRouter.resolveTtsPack(
+                        SpeechPackRouter.resolveTtsPack(
                             language = LanguageCode.EN,
-                            preferredPackId = wordwayCore.learner.current().preferredTtsPackId,
+                            preferredPackId = ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID,
                             directoryLookup = speechDirectoryLookup,
                         )
                     if (resolvedTts != null) {
                         runCatching { neuralTtsRunner.warmUpSessions(resolvedTts) }
-                    }
-                    if (!isLowRamConstrained()) {
-                        val resolvedAsr =
-                            OnnxSpeechPackRouter.resolveAsrPack(
-                                language = LanguageCode.VI,
-                                directoryLookup = speechDirectoryLookup,
-                            )
-                        if (resolvedAsr != null) {
-                            runCatching { neuralAsrRunner.warmUpSessions(resolvedAsr) }
-                        }
                     }
                 }
             } finally {
@@ -440,12 +406,16 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Staged startup: yield for first frame + CameraX bind, then reconcile & warm ONNX speech
+        // Staged startup: yield for first frame + CameraX bind, then reconcile & warm LiteRT Supertonic 3
         // before warming Gemma 4 so heavy models never contend for disk/RAM on cold launch.
         activityIoScope.launch {
             delay(600L)
             runCatching { wordwayCore.modelPacks.reconcileOnStartup() }
             runCatching { refreshSpeechDirCache(wordwayCore) }
+            runCatching {
+                listOf(LanguageCode.EN, LanguageCode.JA, LanguageCode.KO, LanguageCode.FR, LanguageCode.VI)
+                    .forEach { mlKitAsrAdapter.probeLanguageAsync(it) }
+            }
             val initialSpeechIds =
                 wordwayCore.modelPacks.state.value.speechPackItems
                     .filter { it.stage is PackStage.Installed }
@@ -521,8 +491,6 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 onRequestGoogleSignIn = { googleAuthAdapter.signIn() },
-                externalNoticeMessage = ttsNoticeState.value,
-                onDismissExternalNotice = { ttsNoticeState.value = null },
                 offlineAiWarmupState = offlineAiWarmupState,
                 lowOverheadThinkingUi = liteRtProfile.lowOverheadThinkingUi,
                 onPrewarmTtsTerm = { term, lang ->
@@ -532,7 +500,7 @@ class MainActivity : ComponentActivity() {
                             if (memoryGate.tryAcquireSpeechExecution()) {
                                 acquired = true
                                 val resolved =
-                                    OnnxSpeechPackRouter.resolveTtsPack(
+                                    SpeechPackRouter.resolveTtsPack(
                                         language = lang,
                                         preferredPackId = wordwayCore.learner.current().preferredTtsPackId,
                                         directoryLookup = speechDirectoryLookup,
@@ -552,7 +520,7 @@ class MainActivity : ComponentActivity() {
                             throw cancelled
                         } catch (err: Throwable) {
                             runCatching {
-                                Log.w("WordwayOnnxSpeech", "Prewarm TTS failed: ${err.message}", err)
+                                Log.w("WordwayLiteRtSpeech", "Prewarm TTS failed: ${err.message}", err)
                             }
                         } finally {
                             if (acquired) {
@@ -638,13 +606,15 @@ class MainActivity : ComponentActivity() {
         cameraController = null
         audioRecorder?.cancelAndRelease()
         audioRecorder = null
-        onnxTtsRunner?.evictSessions()
-        onnxTtsRunner = null
-        onnxAsrRunner?.evictSessions()
-        onnxAsrRunner = null
+        liteRtTtsRunner?.evictSessions()
+        liteRtTtsRunner = null
+        systemTtsAdapter?.shutdown()
+        systemTtsAdapter = null
+        mlKitSpeechRecognizerAdapter?.shutdown()
+        mlKitSpeechRecognizerAdapter = null
         speechMemoryGate = null
-        onnxSessionEngine?.close()
-        onnxSessionEngine = null
+        liteRtModelLoader?.close()
+        liteRtModelLoader = null
         speechRecognizer?.shutdown()
         speechRecognizer = null
         super.onDestroy()

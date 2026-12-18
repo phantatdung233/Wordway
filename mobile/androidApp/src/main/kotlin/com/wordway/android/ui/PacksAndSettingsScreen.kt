@@ -76,8 +76,8 @@ import com.wordway.shared.core.packs.PackPrompt
 import com.wordway.shared.core.packs.PackPromptChoice
 import com.wordway.shared.core.packs.PackRemoveOutcome
 import com.wordway.shared.core.packs.PackStage
-import com.wordway.shared.core.speech.CompositeNeuralTextToSpeechPort
 import com.wordway.shared.core.speech.SoundCue
+import com.wordway.shared.core.speech.SpeechEngineIds
 import com.wordway.shared.core.speech.TtsOrchestrator
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -91,8 +91,17 @@ private enum class SettingsPickerKind {
 internal fun ttsEngineDisplayLabelVi(engineId: String?): String? =
     when (engineId) {
         null -> null
-        ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID -> "Giọng ngoại tuyến"
-        CompositeNeuralTextToSpeechPort.ENGINE_SYSTEM_TTS -> "Giọng hệ thống"
+        ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID -> "Supertonic 3 (LiteRT)"
+        SpeechEngineIds.ENGINE_SYSTEM_TTS -> "Hệ thống"
+        else -> WordwayDisplayLabels.offlinePackFriendlyTitleVi(engineId)
+    }
+
+internal fun asrEngineDisplayLabelVi(engineId: String?): String? =
+    when (engineId) {
+        null -> null
+        SpeechEngineIds.ENGINE_MLKIT_GENAI_ASR -> "ML Kit GenAI"
+        SpeechEngineIds.ENGINE_SYSTEM_ASR -> "Hệ thống"
+        SpeechEngineIds.ENGINE_GEMMA_AUDIO_FALLBACK -> "Gemma 4 (Audio)"
         else -> WordwayDisplayLabels.offlinePackFriendlyTitleVi(engineId)
     }
 
@@ -113,9 +122,9 @@ fun PacksAndSettingsScreen(
     val ttsPrefs by ttsOrchestrator.preferences.collectAsState()
     val ttsState by ttsOrchestrator.state.collectAsState()
     val lastTtsEngineUsed by core.lastTtsEngineUsed.collectAsState()
-    val lastOnnxTtsFallbackReason by core.lastOnnxTtsFallbackReason.collectAsState()
+    val lastNeuralTtsFallbackReason by core.lastNeuralTtsFallbackReason.collectAsState()
     val lastAsrEngineUsed by core.lastAsrEngineUsed.collectAsState()
-    val lastOnnxAsrFallbackReason by core.lastOnnxAsrFallbackReason.collectAsState()
+    val lastAsrFallbackReason by core.lastAsrFallbackReason.collectAsState()
     val learner = learnerState.learner
     val activeTrack = learnerState.activeTrack
     val hapticsEnabled = learner.hapticsEnabled
@@ -180,8 +189,8 @@ fun PacksAndSettingsScreen(
                     .bufferedReader()
                     .use { it.readText() }
             }.getOrElse {
-                "Wordway sử dụng Gemma 4 (Apache 2.0), Google AI Edge LiteRT-LM (Apache 2.0), " +
-                    "ONNX Runtime (MIT), Kotlin Multiplatform, Jetpack Compose, SQLDelight, " +
+                "Wordway sử dụng Gemma 4 (Apache 2.0), Google AI Edge LiteRT / LiteRT-LM (Apache 2.0), " +
+                    "ML Kit GenAI Speech Recognition, Kotlin Multiplatform, Jetpack Compose, SQLDelight, " +
                     "Nunito & Be Vietnam Pro (SIL OFL 1.1)."
             }
         }
@@ -259,13 +268,6 @@ fun PacksAndSettingsScreen(
             val allTts = modelPacksState.speechPackItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_TTS }
             val preferred = allTts.filter { it.descriptor.id in onboardingSpeechIds }
             val rest = allTts.filter { it.descriptor.id !in onboardingSpeechIds }
-            preferred + rest
-        }
-    val asrPackItems =
-        remember(modelPacksState.speechPackItems, onboardingSpeechIds) {
-            val allAsr = modelPacksState.speechPackItems.filter { it.descriptor.packRole == ModelPackRole.SPEECH_ASR }
-            val preferred = allAsr.filter { it.descriptor.id in onboardingSpeechIds }
-            val rest = allAsr.filter { it.descriptor.id !in onboardingSpeechIds }
             preferred + rest
         }
 
@@ -574,43 +576,6 @@ fun PacksAndSettingsScreen(
                 }
             }
 
-            if (asrPackItems.isNotEmpty()) {
-                val hasInstalledAsr = asrPackItems.any { it.stage is PackStage.Installed }
-                val isDownloadingAsr =
-                    asrPackItems.any {
-                        it.stage is PackStage.Downloading || it.stage is PackStage.Verifying
-                    }
-                item {
-                    SettingsModelCategoryCard(
-                        title = "Nhận diện giọng nói (ASR)",
-                        badgeText =
-                            when {
-                                hasInstalledAsr -> "Đã cài"
-                                isDownloadingAsr -> "Đang tải"
-                                else -> "Cần tải trước"
-                            },
-                        badgeBg =
-                            when {
-                                hasInstalledAsr -> WordwayColors.ActionGreenSoft
-                                isDownloadingAsr -> WordwayColors.HeroPeachBg
-                                else -> WordwayColors.SurfaceWarmActive
-                            },
-                        badgeInk = if (hasInstalledAsr) WordwayColors.PamGoodInk else WordwayColors.ActionOrangeInk,
-                    ) {
-                        val recommendedAsrId =
-                            if (asrPackItems.size > 1) asrPackItems.firstOrNull()?.descriptor?.id else null
-                        asrPackItems.forEach { speechItem ->
-                            WordwayDivider()
-                            renderSettingsSpeechRow(
-                                speechItem = speechItem,
-                                recommendedLabel =
-                                    if (speechItem.descriptor.id == recommendedAsrId) "Khuyên dùng" else null,
-                            )
-                        }
-                    }
-                }
-            }
-
             // Group 4: Quyền riêng tư (tự ẩn hoàn toàn khi Camera & Micro đã bật)
             if (!cameraGranted || !micGranted) {
                 item {
@@ -750,26 +715,19 @@ fun PacksAndSettingsScreen(
                             )
                         }
                         val ttsEngineLabel = ttsEngineDisplayLabelVi(lastTtsEngineUsed) ?: "Chưa chạy"
-                        val asrEngineLabel =
-                            lastAsrEngineUsed?.let { engineId ->
-                                if (engineId == "system") {
-                                    "Hệ thống"
-                                } else {
-                                    WordwayDisplayLabels.offlinePackFriendlyTitleVi(engineId)
-                                }
-                            } ?: "Chưa chạy"
+                        val asrEngineLabel = asrEngineDisplayLabelVi(lastAsrEngineUsed) ?: "Chưa chạy"
                         WordwayText(
                             text = "Giọng đọc gần nhất: $ttsEngineLabel\nNhận giọng gần nhất: $asrEngineLabel",
                             style = WordwayDesign.typography.bodySmall,
                             color = WordwayColors.InkSecondary,
                         )
-                        lastOnnxTtsFallbackReason?.let { reason ->
+                        lastNeuralTtsFallbackReason?.let { reason ->
                             PackNoticeBox(
                                 text = "TTS dự phòng: $reason",
                                 isError = true,
                             )
                         }
-                        lastOnnxAsrFallbackReason?.let { reason ->
+                        lastAsrFallbackReason?.let { reason ->
                             PackNoticeBox(
                                 text = "ASR dự phòng: $reason",
                                 isError = true,

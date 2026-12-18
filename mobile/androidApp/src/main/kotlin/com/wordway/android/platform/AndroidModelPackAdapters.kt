@@ -21,7 +21,7 @@ import com.wordway.shared.core.packs.SingleHopHeaders
 import com.wordway.shared.core.packs.SingleHopOutcome
 import com.wordway.shared.core.packs.SingleHopRequest
 import com.wordway.shared.core.packs.TransferCancellationToken
-import com.wordway.shared.core.speech.OnnxSpeechPackManifest
+import com.wordway.shared.core.speech.SpeechPackManifest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -1100,7 +1100,7 @@ class AndroidModelPackStorageAdapter(
             return null
         }
         if (descriptor.archiveFormat == ModelPackArchiveFormat.MULTI_FILE_MANIFEST) {
-            val manifestFile = File(dir, OnnxSpeechPackManifest.MANIFEST_FILE_NAME)
+            val manifestFile = File(dir, SpeechPackManifest.MANIFEST_FILE_NAME)
             if (!manifestFile.isFile || manifestFile.length() <= 0L) {
                 return null
             }
@@ -1227,7 +1227,7 @@ class AndroidModelPackStorageAdapter(
                 )
             }
         }
-        val manifestFile = File(staging, OnnxSpeechPackManifest.MANIFEST_FILE_NAME)
+        val manifestFile = File(staging, SpeechPackManifest.MANIFEST_FILE_NAME)
         val markerFile = File(staging, ModelPackStoragePort.VERIFIED_ARCHIVE_MARKER_FILE)
         val requiresManifest =
             manifestJson.isNotBlank() ||
@@ -1272,6 +1272,28 @@ class AndroidModelPackStorageAdapter(
             runCatching { partFile(descriptor).deleteRecursively() }
             runCatching { stagingDir(descriptor).deleteRecursively() }
             runCatching { multiFileStagingDir(descriptor).deleteRecursively() }
+        }
+    }
+
+    override fun deleteObsoletePackFiles(localFileName: String) {
+        val clean = localFileName.trim()
+        if (clean.isEmpty() || clean == "." || clean == ".." || '/' in clean || '\\' in clean) {
+            return
+        }
+        val canonicalRoot = runCatching { storageDir.canonicalFile }.getOrNull() ?: return
+        val canonicalPrefix = canonicalRoot.path + File.separator
+        val obsoleteCandidates =
+            listOf(
+                clean,
+                "$clean.litertlm",
+                "$clean.part",
+                "$clean.staging",
+                "$clean.extracting",
+            )
+        for (relative in obsoleteCandidates) {
+            val candidate = runCatching { File(canonicalRoot, relative).canonicalFile }.getOrNull() ?: continue
+            if (!candidate.path.startsWith(canonicalPrefix)) continue
+            runCatching { candidate.deleteRecursively() }
         }
     }
 
@@ -1340,7 +1362,7 @@ class AndroidModelPackStorageAdapter(
                 segment == "." ||
                 segment == ".." ||
                 segment == ModelPackStoragePort.VERIFIED_ARCHIVE_MARKER_FILE ||
-                segment == OnnxSpeechPackManifest.MANIFEST_FILE_NAME
+                segment == SpeechPackManifest.MANIFEST_FILE_NAME
             ) {
                 throw SecurityException("Unsafe staged path segment rejected: $relativePath")
             }
@@ -1352,7 +1374,7 @@ class AndroidModelPackStorageAdapter(
             throw SecurityException("Staged canonical path escaped staging root: $relativePath")
         }
         if (candidate.name == ModelPackStoragePort.VERIFIED_ARCHIVE_MARKER_FILE ||
-            candidate.name == OnnxSpeechPackManifest.MANIFEST_FILE_NAME
+            candidate.name == SpeechPackManifest.MANIFEST_FILE_NAME
         ) {
             throw SecurityException("Reserved staged filename rejected: $relativePath")
         }
@@ -1367,7 +1389,7 @@ class AndroidModelPackStorageAdapter(
             if (entry.isFile &&
                 !Files.isSymbolicLink(entry.toPath()) &&
                 entry.name != ModelPackStoragePort.VERIFIED_ARCHIVE_MARKER_FILE &&
-                entry.name != OnnxSpeechPackManifest.MANIFEST_FILE_NAME
+                entry.name != SpeechPackManifest.MANIFEST_FILE_NAME
             ) {
                 total += entry.length().coerceAtLeast(0L)
             }

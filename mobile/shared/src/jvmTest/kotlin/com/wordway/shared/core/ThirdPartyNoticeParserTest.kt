@@ -42,10 +42,36 @@ class ThirdPartyNoticeParserTest {
                 libSection.items.any { it.name.contains("SQLDelight") && it.badge == ThirdPartyLicenseBadge.APACHE_2 },
                 "Expected SQLDelight Apache 2.0 card in ${file.path}",
             )
-            assertTrue(
-                libSection.items.any { it.name.contains("ONNX Runtime") && it.badge == ThirdPartyLicenseBadge.MIT },
-                "Expected ONNX Runtime MIT card in ${file.path}",
+            assertFalse(
+                libSection.items.any { it.name.contains("ONNX Runtime", ignoreCase = true) },
+                "Mobile THIRD_PARTY_NOTICE must not contain ONNX Runtime in ${file.path}",
             )
+            val sdkSection = parsed.sections[2]
+            if (file.path.contains("androidApp")) {
+                assertTrue(
+                    libSection.items.any {
+                        it.name.contains("Google AI Edge LiteRT", ignoreCase = true) &&
+                            !it.name.contains("LiteRT-LM", ignoreCase = true) &&
+                            it.badge == ThirdPartyLicenseBadge.APACHE_2
+                    },
+                    "Expected Android Google AI Edge LiteRT Apache 2.0 card in ${file.path}",
+                )
+                assertTrue(
+                    sdkSection.items.any { it.name.contains("GenAI Speech Recognition", ignoreCase = true) },
+                    "Expected ML Kit GenAI Speech Recognition SDK card in ${file.path}",
+                )
+            } else {
+                assertTrue(
+                    libSection.items.any {
+                        it.name.contains("LiteRT-LM") && it.badge == ThirdPartyLicenseBadge.APACHE_2
+                    },
+                    "Expected iOS LiteRT-LM Apache 2.0 card in ${file.path}",
+                )
+                assertFalse(
+                    sdkSection.items.any { it.name.contains("genai-speech-recognition", ignoreCase = true) },
+                    "iOS THIRD_PARTY_NOTICE must not leak Android ML Kit GenAI SDK",
+                )
+            }
 
             val fontSection = parsed.sections[3]
             assertEquals(2, fontSection.items.size, "Expected Nunito + Be Vietnam Pro in ${file.path}")

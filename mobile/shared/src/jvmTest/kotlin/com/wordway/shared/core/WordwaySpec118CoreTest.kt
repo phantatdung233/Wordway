@@ -556,7 +556,7 @@ class WordwaySpec118CoreTest {
                         voiceId: String?,
                     ) {
                         neuralSpeakCalls += 1
-                        error("Simulated ONNX failure")
+                        error("Simulated neural TTS failure")
                     }
 
                     override fun stop() = Unit
@@ -581,7 +581,7 @@ class WordwaySpec118CoreTest {
             port.speak("hello", LanguageCode.EN, 1.0f, null)
             assertEquals(1, neuralSpeakCalls)
             assertNull(port.lastTtsEngineUsed.value)
-            assertTrue(diagnostics.single().contains("Simulated ONNX failure"))
+            assertTrue(diagnostics.single().contains("Simulated neural TTS failure"))
 
             // ZH (uninstalled / unsupported) returns silently without setting ENGINE_SYSTEM_TTS
             port.speak("你好", LanguageCode.ZH, 1.0f, null)

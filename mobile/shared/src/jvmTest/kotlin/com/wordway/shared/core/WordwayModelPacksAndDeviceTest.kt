@@ -121,14 +121,15 @@ class WordwayModelPacksAndDeviceTest {
 
             val coreDesc =
                 requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.CORE_OFFLINE_PACK_ID))
-            val jaPackId = ModelPackCatalog.targetLanguagePackId(TargetLanguage.JA)
-            val jaDesc = requireNotNull(ModelPackCatalog.descriptorFor(jaPackId))
+            val ttsDesc =
+                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID))
             val pamDesc =
                 requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.PRONUNCIATION_PAM_EN_PACK_ID))
 
-            assertEquals(11, core.modelPacks.catalog().size)
+            assertEquals(4, core.modelPacks.catalog().size)
             assertFalse(core.modelPacks.isOfflineCoreReady())
             assertFalse(core.modelPacks.isTargetLanguagePackReady(TargetLanguage.EN))
+            assertFalse(core.modelPacks.isTargetLanguagePackReady(TargetLanguage.JA))
             assertFalse(core.modelPacks.isPronunciationPamReady())
 
             // 1. Cellular download rejected unless learner explicitly allows cellular (F-27 Wi-Fi priority).
@@ -215,12 +216,12 @@ class WordwayModelPacksAndDeviceTest {
             assertTrue(core.modelPacks.isTargetLanguagePackReady(TargetLanguage.EN))
             assertFalse(core.modelPacks.isTargetLanguagePackReady(TargetLanguage.JA))
 
-            // 6. Install Tier-2 JA pack and Tier-3 PAM pack independently.
+            // 6. Install Tier-2 Supertonic 3 speech pack and Tier-3 PAM pack independently.
             assertIs<ModelPackMutationOutcome.Succeeded>(
-                core.modelPacks.startDownload(jaDesc.id, 1024L * 1024 * 1024),
+                core.modelPacks.startDownload(ttsDesc.id, 1024L * 1024 * 1024),
             )
             assertIs<ModelPackMutationOutcome.Succeeded>(
-                core.modelPacks.completeDownload(jaDesc.id, jaDesc.checksumSha256),
+                core.modelPacks.completeDownload(ttsDesc.id, ttsDesc.checksumSha256),
             )
             assertTrue(core.modelPacks.isTargetLanguagePackReady(TargetLanguage.JA))
 

@@ -1286,23 +1286,24 @@ def test_guided_ux_and_audio_parity_rejects_camera_ask_input_style_regressions(
     )
 
 
-def _clone_onnx_speech_tree(tmp_path: Path) -> Path:
-    """Copy all files inspected by verify_onnx_speech_compliance into tmp_path."""
+def _clone_adr0016_mobile_speech_tree(tmp_path: Path) -> Path:
+    """Copy all files inspected by verify_adr0016_mobile_speech_compliance into tmp_path."""
     rel_paths = [
         "mobile/gradle/libs.versions.toml",
         "mobile/shared/build.gradle.kts",
         "mobile/androidApp/build.gradle.kts",
         "mobile/androidApp/proguard-rules.pro",
         "mobile/iosApp/project.yml",
-        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidOnnxSpeechRuntime.kt",
-        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3OnnxTtsPipeline.kt",
-        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/OnnxAudioFeatureExtractor.kt",
-        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/ZipformerOnnxAsrPipeline.kt",
-        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/WhisperOnnxAsrPipeline.kt",
+        "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/packs/ModelPackManager.kt",
+        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3LiteRtTtsPipeline.kt",
+        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidLiteRtSpeechRuntime.kt",
+        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidMlKitSpeechRecognizerAdapter.kt",
+        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidAudioRecorder.kt",
         "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/OnboardingFlowScreen.kt",
         "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt",
         "mobile/androidApp/src/main/assets/THIRD_PARTY_NOTICE.txt",
-        "mobile/iosApp/WordwayApp/IosOnnxSpeechRuntime.swift",
+        "mobile/iosApp/WordwayApp/IosSpeechPackRuntime.swift",
+        "mobile/iosApp/WordwayApp/IosCoreMlSupertonic3TtsRunner.swift",
         "mobile/iosApp/WordwayApp/IosPlatformAdapters.swift",
         "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift",
         "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift",
@@ -1324,77 +1325,81 @@ def _clone_onnx_speech_tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_onnx_speech_compliance_passes_repo_and_fails_closed_on_missing_tree(
+def test_adr0016_mobile_speech_compliance_passes_repo_and_fails_closed_on_missing_tree(
     tmp_path: Path,
 ) -> None:
     verifier = _load_verifier()
-    assert verifier.verify_onnx_speech_compliance(REPO_ROOT) == []
+    assert verifier.verify_adr0016_mobile_speech_compliance(REPO_ROOT) == []
 
-    missing_errors = verifier.verify_onnx_speech_compliance(tmp_path)
-    assert any("libs.versions.toml" in err for err in missing_errors), missing_errors
-    assert any("build.gradle.kts" in err for err in missing_errors), missing_errors
-    assert any("proguard-rules.pro" in err for err in missing_errors), missing_errors
-    assert any("Supertonic3OnnxTtsPipeline.kt" in err for err in missing_errors), missing_errors
-    assert any("OnnxAudioFeatureExtractor.kt" in err for err in missing_errors), missing_errors
-    assert any("ZipformerOnnxAsrPipeline.kt" in err for err in missing_errors), missing_errors
-    assert any("WhisperOnnxAsrPipeline.kt" in err for err in missing_errors), missing_errors
-    assert any("AndroidOnnxSpeechRuntime.kt" in err for err in missing_errors), missing_errors
-    assert any("project.yml" in err for err in missing_errors), missing_errors
-    assert any("IosOnnxSpeechRuntime.swift" in err for err in missing_errors), missing_errors
-    assert any("IosPlatformAdapters.swift" in err for err in missing_errors), missing_errors
-    assert any("OnboardingFlowScreen.kt" in err for err in missing_errors), missing_errors
-    assert any("WordwayOnboardingView.swift" in err for err in missing_errors), missing_errors
-    assert any("PacksAndSettingsScreen.kt" in err for err in missing_errors), missing_errors
-    assert any("WordwaySettingsTabView.swift" in err for err in missing_errors), missing_errors
-    assert any("WordwayPlayTabView.swift" in err for err in missing_errors), missing_errors
-    assert any("THIRD_PARTY_NOTICE.txt" in err for err in missing_errors), missing_errors
-    assert any("third-party-licenses.md" in err for err in missing_errors), missing_errors
+    missing_errors = verifier.verify_adr0016_mobile_speech_compliance(tmp_path)
+    for expected_file in (
+        "libs.versions.toml",
+        "build.gradle.kts",
+        "proguard-rules.pro",
+        "ModelPackManager.kt",
+        "Supertonic3LiteRtTtsPipeline.kt",
+        "AndroidLiteRtSpeechRuntime.kt",
+        "AndroidMlKitSpeechRecognizerAdapter.kt",
+        "AndroidAudioRecorder.kt",
+        "project.yml",
+        "IosSpeechPackRuntime.swift",
+        "IosCoreMlSupertonic3TtsRunner.swift",
+        "IosPlatformAdapters.swift",
+        "OnboardingFlowScreen.kt",
+        "WordwayOnboardingView.swift",
+        "PacksAndSettingsScreen.kt",
+        "WordwaySettingsTabView.swift",
+        "WordwayPlayTabView.swift",
+        "THIRD_PARTY_NOTICE.txt",
+        "third-party-licenses.md",
+    ):
+        assert any(expected_file in err for err in missing_errors), (expected_file, missing_errors)
 
 
-def test_onnx_speech_compliance_rejects_mobile_espeak_in_builds_and_sources(
+def test_adr0016_rejects_mobile_espeak_in_builds_and_sources(
     tmp_path: Path,
 ) -> None:
     verifier = _load_verifier()
-    clean_root = _clone_onnx_speech_tree(tmp_path / "clean")
-    assert verifier.verify_onnx_speech_compliance(clean_root) == []
+    clean_root = _clone_adr0016_mobile_speech_tree(tmp_path / "clean")
+    assert verifier.verify_adr0016_mobile_speech_compliance(clean_root) == []
 
     # 1. espeak-ng added to libs.versions.toml
-    toml_root = _clone_onnx_speech_tree(tmp_path / "espeak_toml")
+    toml_root = _clone_adr0016_mobile_speech_tree(tmp_path / "espeak_toml")
     toml_path = toml_root / "mobile/gradle/libs.versions.toml"
     toml_path.write_text(
         toml_path.read_text(encoding="utf-8")
         + '\nespeak-ng = { module = "org.example:espeak-ng", version = "1.0.0" }\n',
         encoding="utf-8",
     )
-    toml_errors = verifier.verify_onnx_speech_compliance(toml_root)
+    toml_errors = verifier.verify_adr0016_mobile_speech_compliance(toml_root)
     assert any("espeak" in err.lower() and "libs.versions.toml" in err for err in toml_errors), (
         toml_errors
     )
 
     # 2. espeak-ng added to androidApp/build.gradle.kts
-    gradle_root = _clone_onnx_speech_tree(tmp_path / "espeak_gradle")
+    gradle_root = _clone_adr0016_mobile_speech_tree(tmp_path / "espeak_gradle")
     gradle_path = gradle_root / "mobile/androidApp/build.gradle.kts"
     gradle_path.write_text(
         gradle_path.read_text(encoding="utf-8") + '\n// implementation("org.example:espeak-ng")\n',
         encoding="utf-8",
     )
-    gradle_errors = verifier.verify_onnx_speech_compliance(gradle_root)
+    gradle_errors = verifier.verify_adr0016_mobile_speech_compliance(gradle_root)
     assert any("espeak" in err.lower() and "build.gradle.kts" in err for err in gradle_errors), (
         gradle_errors
     )
 
     # 3. espeak-ng added to iosApp/project.yml
-    proj_root = _clone_onnx_speech_tree(tmp_path / "espeak_ios_proj")
+    proj_root = _clone_adr0016_mobile_speech_tree(tmp_path / "espeak_ios_proj")
     proj_path = proj_root / "mobile/iosApp/project.yml"
     proj_path.write_text(
         proj_path.read_text(encoding="utf-8") + "\n# -lespeak-ng\n",
         encoding="utf-8",
     )
-    proj_errors = verifier.verify_onnx_speech_compliance(proj_root)
+    proj_errors = verifier.verify_adr0016_mobile_speech_compliance(proj_root)
     assert any("espeak" in err.lower() and "project.yml" in err for err in proj_errors), proj_errors
 
     # 4. espeak / eSpeak-NG leaked into Android, iOS, and KMP shared production source files
-    src_root = _clone_onnx_speech_tree(tmp_path / "espeak_sources")
+    src_root = _clone_adr0016_mobile_speech_tree(tmp_path / "espeak_sources")
     android_src = (
         src_root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/FakeEspeakBridge.kt"
     )
@@ -1409,7 +1414,7 @@ def test_onnx_speech_compliance_rejects_mobile_espeak_in_builds_and_sources(
     jni_lib.parent.mkdir(parents=True, exist_ok=True)
     jni_lib.write_bytes(b"\x7fELF")
 
-    src_errors = verifier.verify_onnx_speech_compliance(src_root)
+    src_errors = verifier.verify_adr0016_mobile_speech_compliance(src_root)
     assert any("FakeEspeakBridge.kt" in err and "espeak" in err.lower() for err in src_errors), (
         src_errors
     )
@@ -1424,67 +1429,94 @@ def test_onnx_speech_compliance_rejects_mobile_espeak_in_builds_and_sources(
     )
 
 
-def test_onnx_speech_compliance_rejects_onnxruntime_android_leak_in_ios_notice(
+def test_adr0016_rejects_android_only_tokens_leak_in_ios_notice(
     tmp_path: Path,
 ) -> None:
     verifier = _load_verifier()
 
-    # Caught by verify_ios_store_metadata via ANDROID_ONLY_NOTICE_TOKENS
     ios_store_root = _clone_ios_release_tree(tmp_path / "ios_store")
     ios_notice_store = ios_store_root / "mobile/iosApp/WordwayApp/THIRD_PARTY_NOTICE.txt"
     ios_notice_store.write_text(
         ios_notice_store.read_text(encoding="utf-8")
-        + "\ncom.microsoft.onnxruntime:onnxruntime-android\n",
+        + "\ncom.google.ai.edge.litert:litert\ncom.google.mlkit:genai-speech-recognition\n"
+        + "com.microsoft.onnxruntime:onnxruntime-android\n",
         encoding="utf-8",
     )
     store_errors = verifier.verify_ios_store_metadata(ios_store_root)
-    assert any(
-        "onnxruntime-android" in err and "iOS THIRD_PARTY_NOTICE.txt" in err for err in store_errors
-    ), store_errors
+    for token in (
+        "com.google.ai.edge.litert:litert",
+        "com.google.mlkit:genai-speech-recognition",
+        "onnxruntime-android",
+    ):
+        assert any(token in err and "iOS THIRD_PARTY_NOTICE.txt" in err for err in store_errors), (
+            token,
+            store_errors,
+        )
 
-    # Also caught directly by verify_onnx_speech_compliance
-    onnx_root = _clone_onnx_speech_tree(tmp_path / "onnx_notice")
-    ios_notice_onnx = onnx_root / "mobile/iosApp/WordwayApp/THIRD_PARTY_NOTICE.txt"
-    ios_notice_onnx.write_text(
-        ios_notice_onnx.read_text(encoding="utf-8")
+    speech_root = _clone_adr0016_mobile_speech_tree(tmp_path / "speech_notice")
+    ios_notice_speech = speech_root / "mobile/iosApp/WordwayApp/THIRD_PARTY_NOTICE.txt"
+    ios_notice_speech.write_text(
+        ios_notice_speech.read_text(encoding="utf-8")
         + "\ncom.microsoft.onnxruntime:onnxruntime-android\n",
         encoding="utf-8",
     )
-    onnx_errors = verifier.verify_onnx_speech_compliance(onnx_root)
+    speech_errors = verifier.verify_adr0016_mobile_speech_compliance(speech_root)
     assert any(
-        "onnxruntime-android" in err and "iOS THIRD_PARTY_NOTICE.txt" in err for err in onnx_errors
-    ), onnx_errors
+        "onnxruntime-android" in err and "THIRD_PARTY_NOTICE.txt" in err for err in speech_errors
+    ), speech_errors
 
 
-def test_onnx_speech_compliance_rejects_missing_android_runtime_and_ios_backup_exclusion(
+def test_adr0016_rejects_onnx_reintroduction_gpu_and_missing_litert_mlkit_coreml_backup(
     tmp_path: Path,
 ) -> None:
     verifier = _load_verifier()
-    root = _clone_onnx_speech_tree(tmp_path)
+    root = _clone_adr0016_mobile_speech_tree(tmp_path)
 
-    # Remove Android ONNX Runtime dependency and ProGuard keep rule
+    # Reintroduce removed mobile ONNX file
+    removed_pipe = (
+        root
+        / "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3OnnxTtsPipeline.kt"
+    )
+    removed_pipe.write_text("// legacy onnx\n", encoding="utf-8")
+
+    # Mutate libs.versions.toml & build.gradle.kts & proguard-rules.pro
     toml_path = root / "mobile/gradle/libs.versions.toml"
     toml_path.write_text(
-        toml_path.read_text(encoding="utf-8").replace(
-            "com.microsoft.onnxruntime:onnxruntime-android", "removed-runtime"
-        ),
+        toml_path.read_text(encoding="utf-8")
+        .replace("com.google.ai.edge.litert:litert", "com.removed:litert")
+        .replace("com.google.mlkit:genai-speech-recognition", "com.removed:mlkit-asr")
+        + '\nonnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version = "1.22.0" }\n'
+        + 'litert-gpu = { module = "com.google.ai.edge.litert:litert-gpu", version = "2.4.1" }\n',
         encoding="utf-8",
     )
     gradle_path = root / "mobile/androidApp/build.gradle.kts"
     gradle_path.write_text(
         gradle_path.read_text(encoding="utf-8")
-        .replace("libs.onnxruntime.android", "libs.removed.runtime")
-        .replace('"onnx"', '"removed_ext"'),
+        .replace("libs.litert", "libs.removed.litert")
+        .replace("libs.mlkit.genai.speech.recognition", "libs.removed.mlkit")
+        .replace('"tflite"', '"onnx"')
+        + '\n// implementation("com.microsoft.onnxruntime:onnxruntime-android")\n'
+        + "// implementation(libs.litert.gpu)\n",
         encoding="utf-8",
     )
     proguard_path = root / "mobile/androidApp/proguard-rules.pro"
     proguard_path.write_text(
-        proguard_path.read_text(encoding="utf-8").replace("ai.onnxruntime", "removed.runtime"),
+        proguard_path.read_text(encoding="utf-8") + "\n-keep class ai.onnxruntime.** { *; }\n",
         encoding="utf-8",
     )
 
-    # Remove isExcludedFromBackup = true from IosOnnxSpeechRuntime.swift
-    runtime_swift = root / "mobile/iosApp/WordwayApp/IosOnnxSpeechRuntime.swift"
+    # Enable forbidden Accelerator.GPU in Android Supertonic3LiteRtTtsPipeline.kt
+    pipe_kt = (
+        root
+        / "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3LiteRtTtsPipeline.kt"
+    )
+    pipe_kt.write_text(
+        pipe_kt.read_text(encoding="utf-8") + "\n// Accelerator.GPU forbidden for TTS\n",
+        encoding="utf-8",
+    )
+
+    # Disable backup exclusion, .float16/ANE target, and zip extractor/cleanup on iOS
+    runtime_swift = root / "mobile/iosApp/WordwayApp/IosSpeechPackRuntime.swift"
     runtime_swift.write_text(
         runtime_swift.read_text(encoding="utf-8").replace(
             "values.isExcludedFromBackup = true",
@@ -1492,17 +1524,23 @@ def test_onnx_speech_compliance_rejects_missing_android_runtime_and_ios_backup_e
         ),
         encoding="utf-8",
     )
-
-    # Remove IosZipArchiveExtractor wiring from IosModelPackStorageAdapter
-    adapters_swift = root / "mobile/iosApp/WordwayApp/IosPlatformAdapters.swift"
-    adapters_swift.write_text(
-        adapters_swift.read_text(encoding="utf-8").replace(
-            "IosZipArchiveExtractor", "RemovedExtractor"
-        ),
+    coreml_swift = root / "mobile/iosApp/WordwayApp/IosCoreMlSupertonic3TtsRunner.swift"
+    coreml_swift.write_text(
+        coreml_swift.read_text(encoding="utf-8")
+        .replace(".float16", ".float32")
+        .replace(".all", ".cpuOnly"),
         encoding="utf-8",
     )
-
-    # Add third-party SPM package to iOS project.yml
+    adapters_swift = root / "mobile/iosApp/WordwayApp/IosPlatformAdapters.swift"
+    adapters_swift.write_text(
+        adapters_swift.read_text(encoding="utf-8")
+        .replace(
+            "IosZipArchiveExtractor.extractArchiveAtomically(",
+            "RemovedExtractor.extractArchiveAtomically(",
+        )
+        .replace("deleteObsoletePackFiles(", "removedCleanup("),
+        encoding="utf-8",
+    )
     proj_yml = root / "mobile/iosApp/project.yml"
     proj_yml.write_text(
         proj_yml.read_text(encoding="utf-8")
@@ -1510,47 +1548,79 @@ def test_onnx_speech_compliance_rejects_missing_android_runtime_and_ios_backup_e
         encoding="utf-8",
     )
 
-    errors = verifier.verify_onnx_speech_compliance(root)
+    errors = verifier.verify_adr0016_mobile_speech_compliance(root)
+    assert any("Supertonic3OnnxTtsPipeline.kt" in err for err in errors), errors
     assert any("onnxruntime-android" in err and "libs.versions.toml" in err for err in errors), (
         errors
     )
+    assert any("litert-gpu" in err and "libs.versions.toml" in err for err in errors), errors
+    assert any(
+        "com.google.ai.edge.litert:litert" in err and "libs.versions.toml" in err for err in errors
+    ), errors
+    assert any(
+        "com.google.mlkit:genai-speech-recognition" in err and "libs.versions.toml" in err
+        for err in errors
+    ), errors
     assert any("onnxruntime" in err.lower() and "build.gradle.kts" in err for err in errors), errors
+    assert any("litert-gpu" in err and "build.gradle.kts" in err for err in errors), errors
+    assert any("libs.litert" in err and "build.gradle.kts" in err for err in errors), errors
+    assert any(
+        "libs.mlkit.genai.speech.recognition" in err and "build.gradle.kts" in err for err in errors
+    ), errors
     assert any("noCompress" in err and "onnx" in err for err in errors), errors
+    assert any("noCompress" in err and "tflite" in err for err in errors), errors
     assert any("ai.onnxruntime" in err and "proguard-rules.pro" in err for err in errors), errors
     assert any(
-        "isExcludedFromBackup" in err and "IosOnnxSpeechRuntime.swift" in err for err in errors
+        "Supertonic3LiteRtTtsPipeline.kt" in err and "Accelerator.GPU" in err for err in errors
     ), errors
     assert any(
-        "IosZipArchiveExtractor" in err and "IosPlatformAdapters.swift" in err for err in errors
+        "isExcludedFromBackup" in err and "IosSpeechPackRuntime.swift" in err for err in errors
     ), errors
+    assert any(
+        "IosCoreMlSupertonic3TtsRunner.swift" in err and ".float16" in err for err in errors
+    ), errors
+    assert any("IosPlatformAdapters.swift" in err for err in errors), errors
     assert any("SPM" in err and "project.yml" in err for err in errors), errors
 
 
-def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licenses(
+def test_adr0016_rejects_missing_settings_speech_packs_and_licenses(
     tmp_path: Path,
 ) -> None:
     verifier = _load_verifier()
-    root = _clone_onnx_speech_tree(tmp_path)
+    root = _clone_adr0016_mobile_speech_tree(tmp_path)
 
-    # Remove speechPackItems and section title from Android Settings
     settings_kt = (
         root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt"
     )
     settings_kt.write_text(
         settings_kt.read_text(encoding="utf-8")
         .replace("speechPackItems", "removedSpeechPacks")
-        .replace("Giọng đọc (TTS)", "Gói cũ"),
+        .replace("Giọng đọc (TTS)", "Gói cũ")
+        .replace('"Nghe thử"', '"Phát"'),
+        encoding="utf-8",
+    )
+    onboarding_kt = (
+        root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/OnboardingFlowScreen.kt"
+    )
+    onboarding_kt.write_text(
+        onboarding_kt.read_text(encoding="utf-8").replace("Giọng đọc (TTS)", "Âm thanh")
+        + '\nprivate val legacyAsr = "optionalOnboardingAsrPackId"\n',
         encoding="utf-8",
     )
 
-    # Remove speechPackItems, section title, and ONNX runtime link gate from iOS Settings,
-    # and speechRecognizer.isAvailable( from iOS Play view
     settings_swift = root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
     settings_swift.write_text(
         settings_swift.read_text(encoding="utf-8")
         .replace("speechPackItems", "removedSpeechPacks")
-        .replace("IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked", "true")
-        .replace("Giọng nói ngoại tuyến", "Gói cũ"),
+        .replace("Giọng nói ngoại tuyến", "Gói cũ")
+        .replace('"Nghe thử"', '"Phát"')
+        + "\nlet legacyLink = isNativeOnnxRuntimeLinked\n",
+        encoding="utf-8",
+    )
+    onboarding_swift = root / "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift"
+    onboarding_swift.write_text(
+        onboarding_swift.read_text(encoding="utf-8").replace("Giọng nói ngoại tuyến", "Âm thanh")
+        + '\nlet legacyOnboarding = "optionalOnboardingAsrPackId"\n',
         encoding="utf-8",
     )
     play_swift = root / "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift"
@@ -1561,20 +1631,24 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
         encoding="utf-8",
     )
 
-    # Strip Open RAIL-M and NVIDIA Open Model from notices & docs
+    # Strip Open RAIL-M, LiteRT, ML Kit, and NVIDIA Open Model from notices & docs
     root_notice = root / "THIRD_PARTY_NOTICE.txt"
     root_notice.write_text(
         root_notice.read_text(encoding="utf-8")
         .replace("Open RAIL-M", "RemovedLicense")
         .replace("OpenRAIL-M", "RemovedLicense")
-        .replace("NVIDIA Open Model", "RemovedNvidiaLicense"),
+        .replace("NVIDIA Open Model", "RemovedNvidiaLicense")
+        .replace("com.google.ai.edge.litert:litert", "com.removed:litert")
+        .replace("com.google.mlkit:genai-speech-recognition", "com.removed:mlkit-asr"),
         encoding="utf-8",
     )
     android_notice = root / "mobile/androidApp/src/main/assets/THIRD_PARTY_NOTICE.txt"
     android_notice.write_text(
         android_notice.read_text(encoding="utf-8")
         .replace("Open RAIL-M", "RemovedLicense")
-        .replace("OpenRAIL-M", "RemovedLicense"),
+        .replace("OpenRAIL-M", "RemovedLicense")
+        .replace("com.google.ai.edge.litert:litert", "com.removed:litert")
+        .replace("com.google.mlkit:genai-speech-recognition", "com.removed:mlkit-asr"),
         encoding="utf-8",
     )
     ios_notice = root / "mobile/iosApp/WordwayApp/THIRD_PARTY_NOTICE.txt"
@@ -1590,17 +1664,26 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
         .replace("Open RAIL-M", "RemovedLicense")
         .replace("OpenRAIL-M", "RemovedLicense")
         .replace("NVIDIA Open Model", "RemovedNvidiaLicense")
+        .replace("com.google.ai.edge.litert:litert", "com.removed:litert")
+        .replace("com.google.mlkit:genai-speech-recognition", "com.removed:mlkit-asr")
         .replace("espeak-ng", "removed-tool"),
         encoding="utf-8",
     )
 
-    errors = verifier.verify_onnx_speech_compliance(root)
+    errors = verifier.verify_adr0016_mobile_speech_compliance(root)
     assert any("PacksAndSettingsScreen.kt" in err and "speechPackItems" in err for err in errors), (
         errors
     )
     assert any("PacksAndSettingsScreen.kt" in err and "Giọng đọc (TTS)" in err for err in errors), (
         errors
     )
+    assert any("PacksAndSettingsScreen.kt" in err and "Nghe thử" in err for err in errors), errors
+    assert any("OnboardingFlowScreen.kt" in err and "Giọng đọc (TTS)" in err for err in errors), (
+        errors
+    )
+    assert any(
+        "OnboardingFlowScreen.kt" in err and "optionalOnboardingAsrPackId" in err for err in errors
+    ), errors
     assert any(
         "WordwaySettingsTabView.swift" in err and "speechPackItems" in err for err in errors
     ), errors
@@ -1611,6 +1694,16 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
     assert any(
         "WordwaySettingsTabView.swift" in err and "Giọng nói ngoại tuyến" in err for err in errors
     ), errors
+    assert any("WordwaySettingsTabView.swift" in err and "Nghe thử" in err for err in errors), (
+        errors
+    )
+    assert any(
+        "WordwayOnboardingView.swift" in err and "Giọng nói ngoại tuyến" in err for err in errors
+    ), errors
+    assert any(
+        "WordwayOnboardingView.swift" in err and "optionalOnboardingAsrPackId" in err
+        for err in errors
+    ), errors
     assert any(
         "WordwayPlayTabView.swift" in err and "speechRecognizer.isAvailable(" in err
         for err in errors
@@ -1618,6 +1711,12 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
     assert any("THIRD_PARTY_NOTICE.txt" in err and "Open RAIL-M" in err for err in errors), errors
     assert any("androidApp" in err and "Open RAIL-M" in err for err in errors), errors
     assert any("iosApp" in err and "Open RAIL-M" in err for err in errors), errors
+    assert any(
+        "androidApp" in err and "com.google.ai.edge.litert:litert" in err for err in errors
+    ), errors
+    assert any(
+        "androidApp" in err and "com.google.mlkit:genai-speech-recognition" in err for err in errors
+    ), errors
     assert any("THIRD_PARTY_NOTICE.txt" in err and "NVIDIA Open Model" in err for err in errors), (
         errors
     )
@@ -1627,92 +1726,92 @@ def test_onnx_speech_compliance_rejects_missing_settings_speech_packs_and_licens
     assert any("third-party-licenses.md" in err and "espeak-ng" in err for err in errors), errors
 
 
-def test_onnx_speech_compliance_rejects_missing_pipes_silent_catch_and_mobile_vieneu(
+def test_adr0016_rejects_silent_catch_legacy_packs_and_mobile_vieneu(
     tmp_path: Path,
 ) -> None:
     verifier = _load_verifier()
-    root = _clone_onnx_speech_tree(tmp_path)
+    root = _clone_adr0016_mobile_speech_tree(tmp_path)
 
-    # 1. Remove a real ONNX pipeline file and strip RmsVadEndpointDetector
     plat_dir = root / "mobile/androidApp/src/main/kotlin/com/wordway/android/platform"
-    (plat_dir / "WhisperOnnxAsrPipeline.kt").unlink()
-    feat_kt = plat_dir / "OnnxAudioFeatureExtractor.kt"
-    feat_kt.write_text(
-        feat_kt.read_text(encoding="utf-8").replace("class RmsVadEndpointDetector", "class OldVad"),
+    recorder_kt = plat_dir / "AndroidAudioRecorder.kt"
+    recorder_kt.write_text(
+        recorder_kt.read_text(encoding="utf-8").replace(
+            "class RmsVadEndpointDetector", "class OldVad"
+        ),
         encoding="utf-8",
     )
 
-    # 2. Inject silent catch (_: Throwable) into AndroidOnnxTtsRunner and AndroidOnnxAsrRunner
-    runtime_kt = plat_dir / "AndroidOnnxSpeechRuntime.kt"
-    runtime_text = runtime_kt.read_text(encoding="utf-8")
-    runtime_text = runtime_text.replace("RmsVadEndpointDetector", "RemovedVad")
-    runtime_text = runtime_text.replace("} catch (err: Throwable) {", "} catch (_: Throwable) {")
-    runtime_kt.write_text(runtime_text, encoding="utf-8")
-
-    # 3. Strip Settings "Nghe thử" & Onboarding ASR/TTS category headings
-    settings_kt = (
-        root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt"
-    )
-    settings_kt.write_text(
-        settings_kt.read_text(encoding="utf-8").replace('"Nghe thử"', '"Phát"'),
+    pipe_kt = plat_dir / "Supertonic3LiteRtTtsPipeline.kt"
+    pipe_kt.write_text(
+        pipe_kt.read_text(encoding="utf-8")
+        + "\nprivate fun silentSwallowPipe() { try {} catch (_: Throwable) {} }\n",
         encoding="utf-8",
     )
-    onboarding_kt = (
-        root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/OnboardingFlowScreen.kt"
-    )
-    onboarding_kt.write_text(
-        onboarding_kt.read_text(encoding="utf-8").replace("Nhận diện giọng nói (ASR)", "Âm thanh"),
+    runtime_kt = plat_dir / "AndroidLiteRtSpeechRuntime.kt"
+    runtime_kt.write_text(
+        runtime_kt.read_text(encoding="utf-8")
+        + "\nprivate fun silentSwallowRuntime() { try {} catch (_: Throwable) {} }\n",
         encoding="utf-8",
     )
-    settings_swift = root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
-    settings_swift.write_text(
-        settings_swift.read_text(encoding="utf-8").replace('"Nghe thử"', '"Phát"'),
-        encoding="utf-8",
-    )
-    onboarding_swift = root / "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift"
-    onboarding_swift.write_text(
-        onboarding_swift.read_text(encoding="utf-8").replace("Giọng nói ngoại tuyến", "Âm thanh"),
+    mlkit_kt = plat_dir / "AndroidMlKitSpeechRecognizerAdapter.kt"
+    mlkit_kt.write_text(
+        mlkit_kt.read_text(encoding="utf-8").replace(
+            "shouldFallbackToAudio = true", "shouldFallbackToAudio = false"
+        )
+        + "\nprivate fun silentSwallowMlKit() { try {} catch (_: Throwable) {} }\n",
         encoding="utf-8",
     )
 
-    # 4. Reintroduce removed mobile VieNeu-TTS notice into Android & iOS notices
+    manager_kt = (
+        root
+        / "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/packs/ModelPackManager.kt"
+    )
+    manager_kt.write_text(
+        manager_kt.read_text(encoding="utf-8")
+        + '\nprivate const val KOKORO_DOWNLOAD_URL = "https://example.com"\n'
+        + 'private const val SPEECH_ASR_ZIPFORMER_VI_PACK_ID = "asr-zipformer-vi-30m-v1"\n',
+        encoding="utf-8",
+    )
+
     android_notice = root / "mobile/androidApp/src/main/assets/THIRD_PARTY_NOTICE.txt"
     android_notice.write_text(
-        android_notice.read_text(encoding="utf-8") + "\n- VieNeu-TTS v3-Nano\n",
+        android_notice.read_text(encoding="utf-8") + "\n- VieNeu-TTS v3-Nano\n- ONNX Runtime\n",
         encoding="utf-8",
     )
     ios_notice = root / "mobile/iosApp/WordwayApp/THIRD_PARTY_NOTICE.txt"
     ios_notice.write_text(
-        ios_notice.read_text(encoding="utf-8") + "\n- tts-vieneu-v3-nano-vi-v1\n",
+        ios_notice.read_text(encoding="utf-8") + "\n- tts-vieneu-v3-nano-vi-v1\n- Zipformer ASR\n",
         encoding="utf-8",
     )
 
-    errors = verifier.verify_onnx_speech_compliance(root)
-    assert any("WhisperOnnxAsrPipeline.kt" in err for err in errors), errors
+    errors = verifier.verify_adr0016_mobile_speech_compliance(root)
     assert any(
-        "OnnxAudioFeatureExtractor.kt" in err and "RmsVadEndpointDetector" in err for err in errors
+        "AndroidAudioRecorder.kt" in err and "RmsVadEndpointDetector" in err for err in errors
     ), errors
     assert any(
-        "AndroidOnnxSpeechRuntime.kt" in err and "RmsVadEndpointDetector" in err for err in errors
+        "Supertonic3LiteRtTtsPipeline.kt" in err and "catch (_: Throwable)" in err for err in errors
     ), errors
-    assert any("AndroidOnnxTtsRunner" in err and "catch (_: Throwable)" in err for err in errors), (
+    assert any(
+        "AndroidLiteRtSpeechRuntime.kt" in err and "catch (_: Throwable)" in err for err in errors
+    ), errors
+    assert any(
+        "AndroidMlKitSpeechRecognizerAdapter.kt" in err and "catch (_: Throwable)" in err
+        for err in errors
+    ), errors
+    assert any(
+        "AndroidMlKitSpeechRecognizerAdapter.kt" in err and "shouldFallbackToAudio = true" in err
+        for err in errors
+    ), errors
+    assert any("ModelPackManager.kt" in err and "KOKORO_DOWNLOAD_URL" in err for err in errors), (
         errors
     )
-    assert any("AndroidOnnxAsrRunner" in err and "catch (_: Throwable)" in err for err in errors), (
-        errors
-    )
-    assert any("PacksAndSettingsScreen.kt" in err and "Nghe thử" in err for err in errors), errors
-    assert any("WordwaySettingsTabView.swift" in err and "Nghe thử" in err for err in errors), (
-        errors
-    )
     assert any(
-        "OnboardingFlowScreen.kt" in err and "Nhận diện giọng nói (ASR)" in err for err in errors
+        "ModelPackManager.kt" in err and "SPEECH_ASR_ZIPFORMER_VI_PACK_ID" in err for err in errors
     ), errors
-    assert any(
-        "WordwayOnboardingView.swift" in err and "Giọng nói ngoại tuyến" in err for err in errors
-    ), errors
-    assert any("androidApp" in err and "VieNeu-TTS" in err for err in errors), errors
-    assert any("iosApp" in err and "VieNeu-TTS" in err for err in errors), errors
+    assert any("androidApp" in err and "vieneu-tts" in err for err in errors), errors
+    assert any("androidApp" in err and "onnx runtime" in err for err in errors), errors
+    assert any("iosApp" in err and "tts-vieneu-v3-nano-vi-v1" in err for err in errors), errors
+    assert any("iosApp" in err and "zipformer" in err for err in errors), errors
 
 
 def _clone_direct_hf_duolingo_ux_tree(tmp_path: Path) -> Path:
@@ -1794,50 +1893,78 @@ def test_direct_hf_speech_packs_rejects_mirror_flag_zip_format_and_pending_check
     )
     text = manager_path.read_text(encoding="utf-8")
 
-    # 1. Supertonic 3 reverts to requiresCustomMirror = true
+    # 1. Both Android and iOS Supertonic 3 revert to requiresCustomMirror = true
     text = text.replace(
-        'licenseSpdx = "OpenRAIL-M",\n                requiresCustomMirror = false,',
-        'licenseSpdx = "OpenRAIL-M",\n                requiresCustomMirror = true,',
-        1,
+        "requiresCustomMirror = false,",
+        "requiresCustomMirror = true,",
     )
-    # 2. Zipformer VI reverts archiveFormat back to ZIP_ARCHIVE and pending- checksum placeholder
+    # 2. Android and iOS Supertonic 3 revert checksums to pending- placeholders
     text = text.replace(
-        "packRole = ModelPackRole.SPEECH_ASR,\n"
-        "                archiveFormat = ModelPackArchiveFormat.MULTI_FILE_MANIFEST,\n"
-        "                extractedSizeBytes = 77_371_172L,",
-        "packRole = ModelPackRole.SPEECH_ASR,\n"
-        "                archiveFormat = ModelPackArchiveFormat.ZIP_ARCHIVE,\n"
-        "                extractedSizeBytes = 77_371_172L,",
+        "checksumSha256 = ANDROID_SUPERTONIC3_BUNDLE_SHA256,",
+        'checksumSha256 = "pending-android-supertonic3",',
         1,
     )
     text = text.replace(
-        'checksumSha256 = "ec1df0ccc9265b95bdbe32026cd15c684cf40ec8eeb201e0ba7867b320615ab0",',
-        'checksumSha256 = "pending-zipformer-vi-v1",',
+        "checksumSha256 = IOS_SUPERTONIC3_ZIP_SHA256,",
+        'checksumSha256 = "pending-ios-supertonic3",',
         1,
     )
-    # 3. Whisper Base empties remoteFiles
+    # 3. Android Supertonic 3 empties remoteFiles and loses GitHub Release URL base
     text = text.replace(
-        "remoteFiles = whisperBaseRemoteFiles,",
+        "remoteFiles = androidSupertonic3RemoteFiles,",
         "remoteFiles = listOf(),",
         1,
     )
-    # 4. Reintroducing deleted mobile VieNeu-TTS constant must fail closed
-    text += '\nprivate const val SPEECH_TTS_VIENEU_NANO_PACK_ID = "tts-vieneu-v3-nano-vi-v1"\n'
+    text = text.replace(
+        '"https://github.com/phantatdung233/Wordway/releases/download/models-supertonic3-v1"',
+        '"https://example.com/unpinned-release"',
+        1,
+    )
+    # 4. Reintroducing deleted mobile VieNeu-TTS constant & descriptor must fail closed
+    text += (
+        '\nprivate const val SPEECH_TTS_VIENEU_NANO_PACK_ID = "tts-vieneu-v3-nano-vi-v1"\n'
+        'private val removedDesc = ModelPackDescriptor(id = "tts-vieneu-v3-nano-vi-v1")\n'
+    )
     manager_path.write_text(text, encoding="utf-8")
 
     errors = verifier.verify_hf_audio_ux_parity(bad_root)
     assert any(
-        "tts-supertonic3-multilang-v1" in err and "requiresCustomMirror = false" in err
+        "Android LiteRT speech pack 'tts-supertonic3-multilang-v1'" in err
+        and "requiresCustomMirror = false" in err
         for err in errors
     ), errors
     assert any(
-        "asr-zipformer-vi-30m-v1" in err and "MULTI_FILE_MANIFEST" in err for err in errors
+        "iOS CoreML speech pack 'tts-supertonic3-multilang-v1'" in err
+        and "requiresCustomMirror = false" in err
+        for err in errors
     ), errors
-    assert any("asr-zipformer-vi-30m-v1" in err and "pending-" in err for err in errors), errors
-    assert any("asr-whisper-base-multilang-v1" in err and "remoteFiles" in err for err in errors), (
+    assert any("tts-supertonic3-multilang-v1" in err and "pending-" in err for err in errors), (
         errors
     )
+    assert any("tts-supertonic3-multilang-v1" in err and "remoteFiles" in err for err in errors), (
+        errors
+    )
+    assert any("SUPERTONIC3_RELEASE_BASE" in err for err in errors), errors
     assert any("SPEECH_TTS_VIENEU_NANO_PACK_ID" in err for err in errors), errors
+    assert any("tts-vieneu-v3-nano-vi-v1" in err for err in errors), errors
+
+    # 5. Removing ZIP_ARCHIVE format from iOS descriptor fails closed
+    bad_zip_root = _clone_direct_hf_duolingo_ux_tree(tmp_path / "bad_ios_format")
+    bad_zip_manager = (
+        bad_zip_root
+        / "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/packs/ModelPackManager.kt"
+    )
+    bad_zip_manager.write_text(
+        bad_zip_manager.read_text(encoding="utf-8").replace(
+            "ModelPackArchiveFormat.ZIP_ARCHIVE",
+            "ModelPackArchiveFormat.MULTI_FILE_MANIFEST",
+        ),
+        encoding="utf-8",
+    )
+    zip_errors = verifier.verify_hf_audio_ux_parity(bad_zip_root)
+    assert any(
+        "ZIP_ARCHIVE" in err and "tts-supertonic3-multilang-v1" in err for err in zip_errors
+    ), zip_errors
 
 
 def test_gapless_bgm_and_soft_ducking_rejects_zero_ducking_mediaplayer_and_missing_lifecycle(
@@ -2355,14 +2482,14 @@ def test_espeak_guard_allows_benign_english_identifiers_while_blocking_real_espe
 ) -> None:
     """Regression test (#116): camelCase identifiers like exampleSpeaking must not false-positive."""
     verifier = _load_verifier()
-    root = _clone_onnx_speech_tree(tmp_path)
+    root = _clone_adr0016_mobile_speech_tree(tmp_path)
 
     benign_kt = root / "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/BenignSpeakerUi.kt"
     benign_kt.write_text(
         "val exampleSpeaking = true\nval useSpeaker = false\nval activeSpeakingKey = null\n",
         encoding="utf-8",
     )
-    assert verifier.verify_onnx_speech_compliance(root) == []
+    assert verifier.verify_adr0016_mobile_speech_compliance(root) == []
 
     for token in ("eSpeak", "espeak-ng", "FakeEspeakBridge", "-lespeak-ng", "libespeak.so"):
         assert verifier.ESPEAK_FORBIDDEN_PATTERN.search(token) is not None, token
@@ -2378,8 +2505,8 @@ def _clone_adr0014_tree(tmp_path: Path) -> Path:
         "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/speech/TtsOrchestrator.kt",
         "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidCameraController.kt",
         "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/AskScreen.kt",
-        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidOnnxSpeechRuntime.kt",
-        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3OnnxTtsPipeline.kt",
+        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidLiteRtSpeechRuntime.kt",
+        "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3LiteRtTtsPipeline.kt",
         "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/OnboardingFlowScreen.kt",
         "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt",
         "mobile/iosApp/WordwayApp/IosGuidedUxState.swift",
@@ -2406,8 +2533,8 @@ def test_adr0014_parity_passes_repo_and_fails_closed_on_missing_tree(tmp_path: P
         "TtsOrchestrator.kt",
         "AndroidCameraController.kt",
         "AskScreen.kt",
-        "AndroidOnnxSpeechRuntime.kt",
-        "Supertonic3OnnxTtsPipeline.kt",
+        "AndroidLiteRtSpeechRuntime.kt",
+        "Supertonic3LiteRtTtsPipeline.kt",
         "OnboardingFlowScreen.kt",
         "PacksAndSettingsScreen.kt",
         "IosGuidedUxState.swift",
@@ -2504,12 +2631,10 @@ def test_adr0014_rejects_surfaceview_camera_and_missing_fast_tts_or_cjk_chunking
 
     runtime_kt = (
         root
-        / "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidOnnxSpeechRuntime.kt"
+        / "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidLiteRtSpeechRuntime.kt"
     )
     runtime_kt.write_text(
         runtime_kt.read_text(encoding="utf-8")
-        .replace("OptLevel.ALL_OPT", "OptLevel.BASIC_OPT")
-        .replace("OrtProvider.XNNPACK", "OrtProvider.CPU")
         .replace("TtsPcmLruCache", "RemovedPcmCache")
         .replace("AtomicLong", "AtomicBoolean")
         .replace(
@@ -2521,10 +2646,11 @@ def test_adr0014_rejects_surfaceview_camera_and_missing_fast_tts_or_cjk_chunking
 
     supertonic_kt = (
         root
-        / "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3OnnxTtsPipeline.kt"
+        / "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3LiteRtTtsPipeline.kt"
     )
     supertonic_kt.write_text(
         supertonic_kt.read_text(encoding="utf-8")
+        .replace("Accelerator.CPU", "Accelerator.GPU")
         .replace("resolveDiffusionSteps", "removedStepCount")
         .replace("。", ".")
         .replace("！", "!")
@@ -2547,22 +2673,27 @@ def test_adr0014_rejects_surfaceview_camera_and_missing_fast_tts_or_cjk_chunking
     assert any("AskScreen.kt" in err and "capturePreviewSnapshotBitmap" in err for err in errors), (
         errors
     )
-    assert any("AndroidOnnxSpeechRuntime.kt" in err and "ALL_OPT" in err for err in errors), errors
-    assert any("AndroidOnnxSpeechRuntime.kt" in err and "XNNPACK" in err for err in errors), errors
+    assert any(
+        "Supertonic3LiteRtTtsPipeline.kt" in err and "Accelerator.CPU" in err for err in errors
+    ), errors
+    assert any(
+        "Supertonic3LiteRtTtsPipeline.kt" in err and "Accelerator.GPU" in err for err in errors
+    ), errors
     assert any("playStaticTrack()" in err and "STATE_UNINITIALIZED" in err for err in errors), (
         errors
     )
     assert any(
-        "AndroidOnnxSpeechRuntime.kt" in err and "TtsPcmLruCache" in err for err in errors
+        "AndroidLiteRtSpeechRuntime.kt" in err and "TtsPcmLruCache" in err for err in errors
     ), errors
-    assert any("AndroidOnnxSpeechRuntime.kt" in err and "AtomicLong" in err for err in errors), (
+    assert any("AndroidLiteRtSpeechRuntime.kt" in err and "AtomicLong" in err for err in errors), (
         errors
     )
     assert any(
-        "Supertonic3OnnxTtsPipeline.kt" in err and "resolveDiffusionSteps" in err for err in errors
+        "Supertonic3LiteRtTtsPipeline.kt" in err and "resolveDiffusionSteps" in err
+        for err in errors
     ), errors
-    assert any("Supertonic3OnnxTtsPipeline.kt" in err and "。" in err for err in errors), errors
-    assert any("Supertonic3OnnxTtsPipeline.kt" in err and "、" in err for err in errors), errors
+    assert any("Supertonic3LiteRtTtsPipeline.kt" in err and "。" in err for err in errors), errors
+    assert any("Supertonic3LiteRtTtsPipeline.kt" in err and "、" in err for err in errors), errors
 
 
 def test_adr0014_rejects_zh_exposure_in_android_and_ios_language_pickers(tmp_path: Path) -> None:

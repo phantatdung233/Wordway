@@ -192,7 +192,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("tflite", "task", "onnx")
+        noCompress += listOf("tflite", "task", "litertlm")
     }
 
     compileOptions {
@@ -241,9 +241,10 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
+    implementation(libs.litert)
     implementation(libs.litertlm.android)
     implementation(libs.mediapipe.tasks.vision)
-    implementation(libs.onnxruntime.android)
+    implementation(libs.mlkit.genai.speech.recognition)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
 

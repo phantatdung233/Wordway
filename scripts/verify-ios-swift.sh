@@ -15,18 +15,20 @@ else
 fi
 
 if [[ "$OS_NAME" != "Darwin" ]]; then
-  echo "NOTE: Apple CryptoKit/Security Swift typecheck and crypto suite run on macOS CI job (skipping on $OS_NAME)."
+  echo "NOTE: Apple CryptoKit/Security/CoreML Swift typecheck and verification suites run on macOS CI job (skipping on $OS_NAME)."
   exit 0
 fi
 
 swiftc -typecheck "$ROOT_DIR/mobile/iosApp/WordwayApp/IosMomentsAuthCrypto.swift"
 swiftc -typecheck "$ROOT_DIR/mobile/iosApp/WordwayApp/IosGuidedUxState.swift"
-swiftc -typecheck "$ROOT_DIR/mobile/iosApp/WordwayApp/IosOnnxSpeechRuntime.swift"
+swiftc -typecheck \
+  "$ROOT_DIR/mobile/iosApp/WordwayApp/IosSpeechPackRuntime.swift" \
+  "$ROOT_DIR/mobile/iosApp/WordwayApp/IosCoreMlSupertonic3TtsRunner.swift"
 
 SWIFT_AUTH_BIN="$(mktemp "${TMPDIR:-/tmp}/wordway-ios-auth-crypto.XXXXXX")"
 SWIFT_GUIDED_UX_BIN="$(mktemp "${TMPDIR:-/tmp}/wordway-ios-guided-ux.XXXXXX")"
-SWIFT_ONNX_SPEECH_BIN="$(mktemp "${TMPDIR:-/tmp}/wordway-ios-onnx-speech.XXXXXX")"
-trap 'rm -f "$SWIFT_AUTH_BIN" "$SWIFT_GUIDED_UX_BIN" "$SWIFT_ONNX_SPEECH_BIN"' EXIT INT TERM
+SWIFT_SPEECH_BIN="$(mktemp "${TMPDIR:-/tmp}/wordway-ios-speech.XXXXXX")"
+trap 'rm -f "$SWIFT_AUTH_BIN" "$SWIFT_GUIDED_UX_BIN" "$SWIFT_SPEECH_BIN"' EXIT INT TERM
 
 swiftc -parse-as-library \
   "$ROOT_DIR/mobile/iosApp/WordwayApp/IosMomentsAuthCrypto.swift" \
@@ -41,7 +43,8 @@ swiftc -parse-as-library \
 "$SWIFT_GUIDED_UX_BIN"
 
 swiftc -parse-as-library \
-  "$ROOT_DIR/mobile/iosApp/WordwayApp/IosOnnxSpeechRuntime.swift" \
-  "$ROOT_DIR/scripts/verify-ios-onnx-speech.swift" \
-  -o "$SWIFT_ONNX_SPEECH_BIN"
-"$SWIFT_ONNX_SPEECH_BIN" "$ROOT_DIR"
+  "$ROOT_DIR/mobile/iosApp/WordwayApp/IosSpeechPackRuntime.swift" \
+  "$ROOT_DIR/mobile/iosApp/WordwayApp/IosCoreMlSupertonic3TtsRunner.swift" \
+  "$ROOT_DIR/scripts/verify-ios-speech.swift" \
+  -o "$SWIFT_SPEECH_BIN"
+"$SWIFT_SPEECH_BIN" "$ROOT_DIR"

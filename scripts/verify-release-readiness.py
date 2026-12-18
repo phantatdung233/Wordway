@@ -312,6 +312,8 @@ def verify_release_docs(repo_root: Path = REPO_ROOT) -> list[str]:
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 ANDROID_ONLY_NOTICE_TOKENS = (
+    "com.google.ai.edge.litert:litert",
+    "com.google.mlkit:genai-speech-recognition",
     "com.google.mlkit:face-detection",
     "play-services-mlkit-subject-segmentation",
     "com.google.android.play:integrity",
@@ -1845,28 +1847,34 @@ MOBILE_SCAN_IGNORED_PARTS = frozenset({"build", ".gradle", ".git", ".venv"})
 
 REQUIRED_SPEECH_NOTICE_TOKENS = (
     "Supertone/supertonic-3",
-    "zipformer",
-    "Whisper-base",
-    "ONNX Runtime",
+    "LiteRT",
 )
-
-ANDROID_ONNX_PIPE_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (
-        "Supertonic3OnnxTtsPipeline.kt",
-        ("class Supertonic3OnnxTtsPipeline", "object Supertonic3TextProcessor"),
-    ),
-    (
-        "OnnxAudioFeatureExtractor.kt",
-        ("object OnnxAudioFeatureExtractor", "class RmsVadEndpointDetector"),
-    ),
-    ("ZipformerOnnxAsrPipeline.kt", ("class ZipformerOnnxAsrPipeline",)),
-    ("WhisperOnnxAsrPipeline.kt", ("class WhisperOnnxAsrPipeline",)),
+REMOVED_ONNX_MOBILE_FILES = (
+    "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/Supertonic3OnnxTtsPipeline.kt",
+    "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/ZipformerOnnxAsrPipeline.kt",
+    "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/WhisperOnnxAsrPipeline.kt",
+    "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/OnnxAudioFeatureExtractor.kt",
+    "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/AndroidOnnxSpeechRuntime.kt",
+    "mobile/iosApp/WordwayApp/IosOnnxSpeechRuntime.swift",
+    "mobile/iosApp/WordwayApp/IosOnnxSpeechBridges.swift",
+    "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/speech/OnnxSpeechPackManifest.kt",
+    "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/speech/OnnxSpeechPackRouter.kt",
+    "contracts/fixtures/onnx-speech-manifest.json",
+)
+REMOVED_LEGACY_MOBILE_PACK_TOKENS = (
+    "SPEECH_ASR_ZIPFORMER_VI_PACK_ID",
+    "SPEECH_ASR_WHISPER_BASE_PACK_ID",
+    "SPEECH_TTS_VIENEU_NANO_PACK_ID",
+    "KOKORO_DOWNLOAD_URL",
+    "pocket_tts",
+    "optionalOnboardingAsrPackId",
+    "targetLanguagePackId",
 )
 SILENT_THROW_CATCH_RE = re.compile(r"catch\s*\(\s*_\s*:\s*Throwable\s*\)")
 
 SPEECH_SETTINGS_HEADING = "Giọng nói ngoại tuyến"
 ONBOARDING_SPEECH_HEADING = "Giọng nói ngoại tuyến"
-ANDROID_AI_MODEL_HEADINGS = ("Trợ lý AI", "Giọng đọc (TTS)", "Nhận diện giọng nói (ASR)")
+ANDROID_AI_MODEL_HEADINGS = ("Trợ lý AI", "Giọng đọc (TTS)")
 
 
 def _verify_zero_mobile_espeak(repo_root: Path, errors: list[str]) -> None:
@@ -1924,119 +1932,195 @@ def _verify_zero_mobile_espeak(repo_root: Path, errors: list[str]) -> None:
                 )
 
 
-def _verify_android_onnx_speech(repo_root: Path, errors: list[str]) -> None:
+def _verify_zero_mobile_onnx_speech(repo_root: Path, errors: list[str]) -> None:
+    for rel in REMOVED_ONNX_MOBILE_FILES:
+        if (repo_root / rel).exists():
+            errors.append(
+                f"Removed mobile ONNX speech artifact must not exist under ADR-0016: {rel}"
+            )
+
     catalog_path = repo_root / "mobile/gradle/libs.versions.toml"
     if not catalog_path.is_file():
-        errors.append("Missing mobile/gradle/libs.versions.toml for ONNX Runtime check")
+        errors.append("Missing mobile/gradle/libs.versions.toml for LiteRT / ML Kit check")
     else:
         catalog_text = catalog_path.read_text(encoding="utf-8")
-        if "com.microsoft.onnxruntime:onnxruntime-android" not in catalog_text:
+        if "onnxruntime" in catalog_text.lower():
             errors.append(
-                "mobile/gradle/libs.versions.toml must declare MIT "
-                "com.microsoft.onnxruntime:onnxruntime-android (ADR-0010)"
+                "mobile/gradle/libs.versions.toml must not declare onnxruntime-android (ADR-0016)"
+            )
+        if "litert-gpu" in catalog_text.lower():
+            errors.append(
+                "mobile/gradle/libs.versions.toml must not declare litert-gpu for TTS (ADR-0016)"
+            )
+        if not re.search(r"com\.google\.ai\.edge\.litert:litert(?![\w-])", catalog_text):
+            errors.append(
+                "mobile/gradle/libs.versions.toml must declare Apache-2.0 "
+                "com.google.ai.edge.litert:litert (ADR-0016)"
+            )
+        if not re.search(r"com\.google\.mlkit:genai-speech-recognition(?![\w-])", catalog_text):
+            errors.append(
+                "mobile/gradle/libs.versions.toml must declare "
+                "com.google.mlkit:genai-speech-recognition (ADR-0016)"
             )
 
     gradle_path = repo_root / "mobile/androidApp/build.gradle.kts"
     if not gradle_path.is_file():
-        errors.append("Missing mobile/androidApp/build.gradle.kts for ONNX Runtime check")
+        errors.append("Missing mobile/androidApp/build.gradle.kts for LiteRT / ML Kit check")
     else:
         gradle_text = gradle_path.read_text(encoding="utf-8")
-        if (
-            "libs.onnxruntime.android" not in gradle_text
-            and "com.microsoft.onnxruntime:onnxruntime-android" not in gradle_text
+        if "onnxruntime" in gradle_text.lower():
+            errors.append(
+                "mobile/androidApp/build.gradle.kts must not depend on onnxruntime-android "
+                "(ADR-0016)"
+            )
+        if "litert-gpu" in gradle_text.lower() or "libs.litert.gpu" in gradle_text:
+            errors.append(
+                "mobile/androidApp/build.gradle.kts must not depend on litert-gpu (ADR-0016)"
+            )
+        if not re.search(r"libs\.litert(?![\w.])", gradle_text) and not re.search(
+            r"com\.google\.ai\.edge\.litert:litert(?![\w-])",
+            gradle_text,
         ):
             errors.append(
-                "mobile/androidApp/build.gradle.kts must depend on libs.onnxruntime.android "
-                "(ADR-0010)"
+                "mobile/androidApp/build.gradle.kts must depend on libs.litert (ADR-0016)"
             )
-        if not re.search(r'noCompress[^\n]*"onnx"', gradle_text):
+        if not re.search(
+            r"libs\.mlkit\.genai\.speech\.recognition(?![\w.])", gradle_text
+        ) and not re.search(
+            r"com\.google\.mlkit:genai-speech-recognition(?![\w-])",
+            gradle_text,
+        ):
             errors.append(
-                'mobile/androidApp/build.gradle.kts androidResources.noCompress must include "onnx"'
+                "mobile/androidApp/build.gradle.kts must depend on "
+                "libs.mlkit.genai.speech.recognition (ADR-0016)"
+            )
+        if re.search(r'noCompress[^\n]*"onnx"', gradle_text):
+            errors.append(
+                'mobile/androidApp/build.gradle.kts androidResources.noCompress must remove "onnx" '
+                "(ADR-0016)"
+            )
+        if not re.search(r'noCompress[^\n]*"tflite"', gradle_text):
+            errors.append(
+                'mobile/androidApp/build.gradle.kts androidResources.noCompress must include "tflite"'
             )
 
     proguard_path = repo_root / "mobile/androidApp/proguard-rules.pro"
     if not proguard_path.is_file():
-        errors.append("Missing mobile/androidApp/proguard-rules.pro for ONNX Runtime check")
+        errors.append("Missing mobile/androidApp/proguard-rules.pro for ADR-0016 check")
     else:
         proguard_text = proguard_path.read_text(encoding="utf-8")
-        if not re.search(r"-keep\s+class\s+ai\.onnxruntime\.\*", proguard_text):
+        if "ai.onnxruntime" in proguard_text:
             errors.append(
-                "mobile/androidApp/proguard-rules.pro must include '-keep class ai.onnxruntime.**' "
-                "keep rule"
+                "mobile/androidApp/proguard-rules.pro must remove ai.onnxruntime rules (ADR-0016)"
             )
 
-    _check_android_onnx_pipes(repo_root, errors)
+    manager_path = (
+        repo_root
+        / "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/packs/ModelPackManager.kt"
+    )
+    if not manager_path.is_file():
+        errors.append("Missing ModelPackManager.kt for legacy catalog removal check")
+    else:
+        manager_text = manager_path.read_text(encoding="utf-8")
+        for token in REMOVED_LEGACY_MOBILE_PACK_TOKENS:
+            if token in manager_text:
+                errors.append(
+                    f"ModelPackManager.kt must not retain removed legacy token: {token} (ADR-0016)"
+                )
 
 
-def _check_android_onnx_pipes(repo_root: Path, errors: list[str]) -> None:
+def _verify_android_litert_and_mlkit_speech(repo_root: Path, errors: list[str]) -> None:
     platform_dir = repo_root / "mobile/androidApp/src/main/kotlin/com/wordway/android/platform"
-    for filename, required_tokens in ANDROID_ONNX_PIPE_SPECS:
-        pipe_path = platform_dir / filename
-        if not pipe_path.is_file():
-            errors.append(
-                f"Missing Android multi-model ONNX speech pipeline: "
-                f"mobile/androidApp/src/main/kotlin/com/wordway/android/platform/{filename}"
-            )
-            continue
+
+    pipe_path = platform_dir / "Supertonic3LiteRtTtsPipeline.kt"
+    if not pipe_path.is_file():
+        errors.append(
+            "Missing Android LiteRT Supertonic 3 pipeline: "
+            "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/"
+            "Supertonic3LiteRtTtsPipeline.kt"
+        )
+    else:
         pipe_text = pipe_path.read_text(encoding="utf-8")
-        for token in required_tokens:
+        for token in (
+            "class Supertonic3LiteRtTtsPipeline",
+            "object Supertonic3TextProcessor",
+            "Accelerator.CPU",
+            "CpuOptions",
+            "fun resolveDiffusionSteps(",
+        ):
             if token not in pipe_text:
-                errors.append(f"{filename} missing required ONNX pipeline symbol: {token}")
+                errors.append(f"Supertonic3LiteRtTtsPipeline.kt missing required symbol: {token}")
+        if "Accelerator.GPU" in pipe_text:
+            errors.append(
+                "Supertonic3LiteRtTtsPipeline.kt must NEVER enable Accelerator.GPU for TTS "
+                "(Mali-G57 incompatibility, ADR-0016)"
+            )
         if SILENT_THROW_CATCH_RE.search(pipe_text):
             errors.append(
-                f"{filename} must not silently swallow errors via catch (_: Throwable) (ADR-0013)"
+                "Supertonic3LiteRtTtsPipeline.kt must not silently swallow errors via "
+                "catch (_: Throwable)"
             )
 
-    runtime_path = platform_dir / "AndroidOnnxSpeechRuntime.kt"
+    runtime_path = platform_dir / "AndroidLiteRtSpeechRuntime.kt"
     if not runtime_path.is_file():
         errors.append(
-            "Missing Android ONNX speech runtime: "
+            "Missing Android LiteRT speech runtime: "
             "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/"
-            "AndroidOnnxSpeechRuntime.kt"
+            "AndroidLiteRtSpeechRuntime.kt"
         )
-        return
-
-    runtime_text = runtime_path.read_text(encoding="utf-8")
-    if "RmsVadEndpointDetector" not in runtime_text:
-        errors.append(
-            "AndroidOnnxSpeechRuntime.kt must wire RmsVadEndpointDetector for ASR endpointing"
-        )
-    for runner_cls, entry_method, required_refs in (
-        (
-            "class AndroidOnnxTtsRunner",
-            "override suspend fun speak(",
-            ("Supertonic3OnnxTtsPipeline", "logOnnxSpeechWarning("),
-        ),
-        (
-            "class AndroidOnnxAsrRunner",
-            "override suspend fun listenOnce(",
-            ("ZipformerOnnxAsrPipeline", "WhisperOnnxAsrPipeline", "logOnnxSpeechWarning("),
-        ),
-    ):
-        runner_block = _extract_class_body(runtime_text, runner_cls)
-        if runner_block is None:
-            errors.append(f"AndroidOnnxSpeechRuntime.kt missing {runner_cls}")
-            continue
-        for ref in required_refs:
-            if ref not in runner_block:
-                errors.append(
-                    f"AndroidOnnxSpeechRuntime.kt {runner_cls} missing required pipeline ref: {ref}"
-                )
-        entry_body = _extract_function_body(runner_block, entry_method)
-        if entry_body is None:
-            errors.append(f"AndroidOnnxSpeechRuntime.kt {runner_cls} missing {entry_method}")
-            continue
-        if SILENT_THROW_CATCH_RE.search(runner_block):
+    else:
+        runtime_text = runtime_path.read_text(encoding="utf-8")
+        for token in (
+            "class AndroidAudioTrackPlayer",
+            "class AndroidLiteRtTtsRunner",
+            "class TtsPcmLruCache",
+            "Supertonic3LiteRtTtsPipeline",
+            "SpeechPackManifest",
+        ):
+            if token not in runtime_text:
+                errors.append(f"AndroidLiteRtSpeechRuntime.kt missing required symbol: {token}")
+        if SILENT_THROW_CATCH_RE.search(runtime_text):
             errors.append(
-                f"AndroidOnnxSpeechRuntime.kt {runner_cls} must not silently swallow "
-                "OrtException via catch (_: Throwable) (ADR-0013)"
+                "AndroidLiteRtSpeechRuntime.kt must not silently swallow errors via "
+                "catch (_: Throwable)"
             )
 
+    mlkit_path = platform_dir / "AndroidMlKitSpeechRecognizerAdapter.kt"
+    if not mlkit_path.is_file():
+        errors.append(
+            "Missing Android ML Kit GenAI ASR adapter: "
+            "mobile/androidApp/src/main/kotlin/com/wordway/android/platform/"
+            "AndroidMlKitSpeechRecognizerAdapter.kt"
+        )
+    else:
+        mlkit_text = mlkit_path.read_text(encoding="utf-8")
+        for token in (
+            "class AndroidMlKitSpeechRecognizerAdapter",
+            "DiagnosticSpeechRecognizerPort",
+            "AndroidSpeechRecognizerPortAdapter",
+            "shouldFallbackToAudio = true",
+        ):
+            if token not in mlkit_text:
+                errors.append(
+                    f"AndroidMlKitSpeechRecognizerAdapter.kt missing required symbol: {token}"
+                )
+        if SILENT_THROW_CATCH_RE.search(mlkit_text):
+            errors.append(
+                "AndroidMlKitSpeechRecognizerAdapter.kt must not silently swallow errors via "
+                "catch (_: Throwable)"
+            )
 
-def _verify_ios_onnx_speech(repo_root: Path, errors: list[str]) -> None:
+    recorder_path = platform_dir / "AndroidAudioRecorder.kt"
+    if not recorder_path.is_file():
+        errors.append("Missing AndroidAudioRecorder.kt for VAD endpoint detector check")
+    elif "class RmsVadEndpointDetector" not in recorder_path.read_text(encoding="utf-8"):
+        errors.append("AndroidAudioRecorder.kt must define class RmsVadEndpointDetector")
+
+
+def _verify_ios_coreml_speech(repo_root: Path, errors: list[str]) -> None:
     project_yml = repo_root / "mobile/iosApp/project.yml"
     if not project_yml.is_file():
-        errors.append("Missing mobile/iosApp/project.yml for iOS zero-SPM ONNX check")
+        errors.append("Missing mobile/iosApp/project.yml for iOS zero-SPM check")
     else:
         try:
             proj = yaml.safe_load(project_yml.read_text(encoding="utf-8"))
@@ -2052,7 +2136,7 @@ def _verify_ios_onnx_speech(repo_root: Path, errors: list[str]) -> None:
                 if disallowed_pkgs:
                     errors.append(
                         "mobile/iosApp/project.yml must only declare approved SPM packages "
-                        f"(found disallowed: {disallowed_pkgs}; ADR-0009, ADR-0010)"
+                        f"(found disallowed: {disallowed_pkgs}; ADR-0009, ADR-0010, ADR-0016)"
                     )
                 for target_name, target_cfg in _as_dict(proj.get("targets")).items():
                     for dep in _as_list(_as_dict(target_cfg).get("dependencies")):
@@ -2066,13 +2150,15 @@ def _verify_ios_onnx_speech(repo_root: Path, errors: list[str]) -> None:
                                 f"SPM package {dep.get('package')!r}"
                             )
 
-    runtime_swift = repo_root / "mobile/iosApp/WordwayApp/IosOnnxSpeechRuntime.swift"
+    runtime_swift = repo_root / "mobile/iosApp/WordwayApp/IosSpeechPackRuntime.swift"
     if not runtime_swift.is_file():
-        errors.append("Missing mobile/iosApp/WordwayApp/IosOnnxSpeechRuntime.swift")
+        errors.append("Missing mobile/iosApp/WordwayApp/IosSpeechPackRuntime.swift")
     else:
         runtime_text = runtime_swift.read_text(encoding="utf-8")
         if "enum IosZipArchiveExtractor" not in runtime_text:
-            errors.append("IosOnnxSpeechRuntime.swift must declare enum IosZipArchiveExtractor")
+            errors.append("IosSpeechPackRuntime.swift must declare enum IosZipArchiveExtractor")
+        if "struct IosSpeechPackManifest" not in runtime_text:
+            errors.append("IosSpeechPackRuntime.swift must declare struct IosSpeechPackManifest")
         extract_body = _extract_function_body(runtime_text, "static func extractArchiveAtomically(")
         exclude_body = _extract_function_body(
             runtime_text, "private static func excludeFromBackup("
@@ -2084,8 +2170,31 @@ def _verify_ios_onnx_speech(repo_root: Path, errors: list[str]) -> None:
             or not re.search(r"isExcludedFromBackup\s*=\s*true", exclude_body)
         ):
             errors.append(
-                "IosOnnxSpeechRuntime.swift must set isExcludedFromBackup = true on extracted "
-                "ONNX speech directories (Apple Guideline 2.23)"
+                "IosSpeechPackRuntime.swift must set isExcludedFromBackup = true on extracted "
+                "speech pack directories (Apple Guideline 2.23)"
+            )
+
+    coreml_swift = repo_root / "mobile/iosApp/WordwayApp/IosCoreMlSupertonic3TtsRunner.swift"
+    if not coreml_swift.is_file():
+        errors.append("Missing mobile/iosApp/WordwayApp/IosCoreMlSupertonic3TtsRunner.swift")
+    else:
+        coreml_text = coreml_swift.read_text(encoding="utf-8")
+        for token in (
+            "class IosCoreMlSupertonic3TtsRunner",
+            "enum CoreMlMultiArraySupport",
+            "resolveDiffusionSteps",
+            "class TtsPcmLruCache",
+            "AVAudioEngine",
+            "IosNeuralTtsBridge",
+        ):
+            if token not in coreml_text:
+                errors.append(
+                    f"IosCoreMlSupertonic3TtsRunner.swift missing required symbol: {token}"
+                )
+        if ".all" not in coreml_text or ".float16" not in coreml_text:
+            errors.append(
+                "IosCoreMlSupertonic3TtsRunner.swift must target ANE (.all) and handle "
+                ".float16 outputs (ADR-0016)"
             )
 
     adapters_swift = repo_root / "mobile/iosApp/WordwayApp/IosPlatformAdapters.swift"
@@ -2098,10 +2207,11 @@ def _verify_ios_onnx_speech(repo_root: Path, errors: list[str]) -> None:
             storage_block is None
             or "IosZipArchiveExtractor.extractArchiveAtomically(" not in storage_block
             or "IosZipArchiveExtractor.verifiedDirectoryPath(" not in storage_block
+            or "deleteObsoletePackFiles(" not in storage_block
         ):
             errors.append(
                 "IosPlatformAdapters.swift IosModelPackStorageAdapter must delegate ZIP archive "
-                "extraction and marker verification to IosZipArchiveExtractor"
+                "extraction, marker verification, and obsolete pack cleanup"
             )
 
 
@@ -2112,14 +2222,14 @@ def _verify_speech_packs_settings_ui_parity(repo_root: Path, errors: list[str]) 
     )
     if not settings_kt.is_file():
         errors.append(
-            "Missing Android Settings screen for ONNX speech packs check: "
+            "Missing Android Settings screen for speech packs check: "
             "mobile/androidApp/src/main/kotlin/com/wordway/android/ui/PacksAndSettingsScreen.kt"
         )
     else:
         android_text = settings_kt.read_text(encoding="utf-8")
         if "speechPackItems" not in android_text:
             errors.append(
-                "PacksAndSettingsScreen.kt must render modelPacksState.speechPackItems (ADR-0010)"
+                "PacksAndSettingsScreen.kt must render modelPacksState.speechPackItems (ADR-0016)"
             )
         for heading in ANDROID_AI_MODEL_HEADINGS:
             if heading not in android_text:
@@ -2147,11 +2257,16 @@ def _verify_speech_packs_settings_ui_parity(repo_root: Path, errors: list[str]) 
                 errors.append(
                     f"OnboardingFlowScreen.kt missing AI model category heading: {heading}"
                 )
+        if "optionalOnboardingAsrPackId" in onboarding_text:
+            errors.append(
+                "OnboardingFlowScreen.kt must not reference removed optionalOnboardingAsrPackId "
+                "(ADR-0016)"
+            )
 
     settings_swift = repo_root / "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
     if not settings_swift.is_file():
         errors.append(
-            "Missing iOS settings view for ONNX speech packs check: "
+            "Missing iOS settings view for speech packs check: "
             "mobile/iosApp/WordwayApp/WordwaySettingsTabView.swift"
         )
     else:
@@ -2164,13 +2279,14 @@ def _verify_speech_packs_settings_ui_parity(repo_root: Path, errors: list[str]) 
         if "speechPackItems" not in ios_settings_text:
             errors.append(
                 "WordwaySettingsTabView.swift Settings must render modelPacksState.speechPackItems "
-                "(ADR-0010)"
+                "(ADR-0016)"
             )
-        if "IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked" not in ios_settings_text:
-            errors.append(
-                "WordwaySettingsTabView.swift Settings must gate ONNX speechPackItems behind "
-                "IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked"
-            )
+        for legacy_ref in ("isNativeOnnxRuntimeLinked", "CompositeNeuralSpeechRecognizerPort"):
+            if legacy_ref in settings_swift_text:
+                errors.append(
+                    f"WordwaySettingsTabView.swift must not reference removed ONNX symbol: "
+                    f"{legacy_ref} (ADR-0016)"
+                )
         if SPEECH_SETTINGS_HEADING not in ios_settings_text:
             errors.append(
                 f"WordwaySettingsTabView.swift Settings missing offline speech packs heading: "
@@ -2185,13 +2301,13 @@ def _verify_speech_packs_settings_ui_parity(repo_root: Path, errors: list[str]) 
     play_swift = repo_root / "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift"
     if not play_swift.is_file():
         errors.append(
-            "Missing iOS play view for composite offline ASR check: "
+            "Missing iOS play view for native offline ASR check: "
             "mobile/iosApp/WordwayApp/WordwayPlayTabView.swift"
         )
     elif "speechRecognizer.isAvailable(" not in play_swift.read_text(encoding="utf-8"):
         errors.append(
-            "WordwayPlayTabView.swift must query speechRecognizer.isAvailable( for composite "
-            "offline ASR availability (ADR-0010)"
+            "WordwayPlayTabView.swift must query speechRecognizer.isAvailable( for honest "
+            "offline ASR availability (ADR-0016)"
         )
 
     onboarding_swift = repo_root / "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift"
@@ -2200,55 +2316,74 @@ def _verify_speech_packs_settings_ui_parity(repo_root: Path, errors: list[str]) 
             "Missing iOS Onboarding view for speech packs check: "
             "mobile/iosApp/WordwayApp/WordwayOnboardingView.swift"
         )
-    elif ONBOARDING_SPEECH_HEADING not in onboarding_swift.read_text(encoding="utf-8"):
-        errors.append(
-            f"WordwayOnboardingView.swift missing Onboarding speech heading: "
-            f"{ONBOARDING_SPEECH_HEADING} (ADR-0015)"
-        )
+    else:
+        ob_swift_text = onboarding_swift.read_text(encoding="utf-8")
+        if ONBOARDING_SPEECH_HEADING not in ob_swift_text:
+            errors.append(
+                f"WordwayOnboardingView.swift missing Onboarding speech heading: "
+                f"{ONBOARDING_SPEECH_HEADING} (ADR-0016)"
+            )
+        if "optionalOnboardingAsrPackId" in ob_swift_text:
+            errors.append(
+                "WordwayOnboardingView.swift must not reference removed "
+                "optionalOnboardingAsrPackId (ADR-0016)"
+            )
 
 
-def _verify_onnx_speech_licenses_and_notices(repo_root: Path, errors: list[str]) -> None:
+def _verify_adr0016_licenses_and_notices(repo_root: Path, errors: list[str]) -> None:
     doc_paths = (*THIRD_PARTY_NOTICE_PATHS, "docs/release/third-party-licenses.md")
     texts: dict[str, str] = {}
     for rel in doc_paths:
         path = repo_root / rel
         if not path.is_file() or path.stat().st_size == 0:
-            errors.append(f"Missing or empty ONNX speech license/notice file: {rel}")
+            errors.append(f"Missing or empty speech license/notice file: {rel}")
             continue
         texts[rel] = path.read_text(encoding="utf-8")
 
     for rel, text in texts.items():
         for token in REQUIRED_SPEECH_NOTICE_TOKENS:
             if token.lower() not in text.lower():
-                errors.append(f"{rel} missing required ONNX speech attribution: {token}")
+                errors.append(f"{rel} missing required speech attribution: {token}")
         if OPEN_RAIL_M_PATTERN.search(text) is None:
             errors.append(f"{rel} missing BigScience Open RAIL-M attribution for supertonic-3")
 
     android_notice_rel = "mobile/androidApp/src/main/assets/THIRD_PARTY_NOTICE.txt"
-    if (
-        android_notice_rel in texts
-        and "com.microsoft.onnxruntime:onnxruntime-android" not in texts[android_notice_rel]
-    ):
-        errors.append(
-            "Android THIRD_PARTY_NOTICE.txt must attribute "
-            "com.microsoft.onnxruntime:onnxruntime-android (MIT)"
-        )
-
     ios_notice_rel = "mobile/iosApp/WordwayApp/THIRD_PARTY_NOTICE.txt"
-    if ios_notice_rel in texts and "onnxruntime-android" in texts[ios_notice_rel]:
-        errors.append(
-            "iOS THIRD_PARTY_NOTICE.txt must not leak Android Maven coordinate onnxruntime-android"
-        )
+    for android_doc_rel in (
+        "THIRD_PARTY_NOTICE.txt",
+        android_notice_rel,
+        "docs/release/third-party-licenses.md",
+    ):
+        if android_doc_rel not in texts:
+            continue
+        doc_text = texts[android_doc_rel]
+        if "com.google.ai.edge.litert:litert" not in doc_text:
+            errors.append(
+                f"{android_doc_rel} must attribute Apache-2.0 com.google.ai.edge.litert:litert"
+            )
+        if "com.google.mlkit:genai-speech-recognition" not in doc_text:
+            errors.append(
+                f"{android_doc_rel} must attribute ML Kit GenAI Speech Recognition "
+                "(com.google.mlkit:genai-speech-recognition)"
+            )
 
     for mobile_notice_rel in (android_notice_rel, ios_notice_rel):
-        if mobile_notice_rel in texts and (
-            "vieneu-tts" in texts[mobile_notice_rel].lower()
-            or "tts-vieneu-v3-nano-vi-v1" in texts[mobile_notice_rel].lower()
+        if mobile_notice_rel not in texts:
+            continue
+        mobile_lower = texts[mobile_notice_rel].lower()
+        for removed_mobile in (
+            "onnxruntime-android",
+            "onnx runtime",
+            "zipformer",
+            "whisper-base",
+            "vieneu-tts",
+            "tts-vieneu-v3-nano-vi-v1",
         ):
-            errors.append(
-                f"{mobile_notice_rel} must not retain removed mobile VieNeu-TTS attribution "
-                "(ADR-0013)"
-            )
+            if removed_mobile in mobile_lower:
+                errors.append(
+                    f"{mobile_notice_rel} must not retain removed mobile speech attribution: "
+                    f"{removed_mobile} (ADR-0016)"
+                )
 
     for cloud_doc_rel in ("THIRD_PARTY_NOTICE.txt", "docs/release/third-party-licenses.md"):
         if cloud_doc_rel not in texts:
@@ -2270,25 +2405,24 @@ def _verify_onnx_speech_licenses_and_notices(repo_root: Path, errors: list[str])
             )
 
 
-def verify_onnx_speech_compliance(repo_root: Path = REPO_ROOT) -> list[str]:
-    """Verify Spec B (#110) zero-espeak mobile isolation, ONNX runtimes, Settings UI & licenses."""
+def verify_adr0016_mobile_speech_compliance(repo_root: Path = REPO_ROOT) -> list[str]:
+    """Verify ADR-0016 (#121): zero espeak/ONNX on mobile, LiteRT CPU TTS + ML Kit / CoreML ANE + notices."""
     errors: list[str] = []
     _verify_zero_mobile_espeak(repo_root, errors)
-    _verify_android_onnx_speech(repo_root, errors)
-    _verify_ios_onnx_speech(repo_root, errors)
+    _verify_zero_mobile_onnx_speech(repo_root, errors)
+    _verify_android_litert_and_mlkit_speech(repo_root, errors)
+    _verify_ios_coreml_speech(repo_root, errors)
     _verify_speech_packs_settings_ui_parity(repo_root, errors)
-    _verify_onnx_speech_licenses_and_notices(repo_root, errors)
+    _verify_adr0016_licenses_and_notices(repo_root, errors)
     return errors
 
 
 # ---------------------------------------------------------------------------
-# Spec #112 (ADR-0011): Direct HF Speech Packs, Gapless Audio & Duolingo UX
+# Spec #112 / #121: Pinned Self-Hosted Supertonic 3 Speech Packs, Gapless Audio & UX
 # ---------------------------------------------------------------------------
 
-DIRECT_HF_SPEECH_PACKS: tuple[tuple[str, str], ...] = (
+PINNED_MOBILE_SPEECH_PACKS: tuple[tuple[str, str], ...] = (
     ("tts-supertonic3-multilang-v1", "SPEECH_TTS_SUPERTONIC3_PACK_ID"),
-    ("asr-zipformer-vi-30m-v1", "SPEECH_ASR_ZIPFORMER_VI_PACK_ID"),
-    ("asr-whisper-base-multilang-v1", "SPEECH_ASR_WHISPER_BASE_PACK_ID"),
 )
 FORBIDDEN_SCENARIO_TOKENS: tuple[str, ...] = (
     "Hội thoại tình huống",
@@ -2339,28 +2473,50 @@ def _verify_direct_hf_speech_packs(repo_root: Path, errors: list[str]) -> None:
     )
     if not manager_path.is_file():
         errors.append(
-            "Missing KMP ModelPack catalog for direct HF check: "
+            "Missing KMP ModelPack catalog for speech pack release check: "
             "mobile/shared/src/commonMain/kotlin/com/wordway/shared/core/packs/ModelPackManager.kt"
         )
         return
 
     text = manager_path.read_text(encoding="utf-8")
-    for removed_token in ("SPEECH_TTS_VIENEU_NANO_PACK_ID", "tts-vieneu-v3-nano-vi-v1"):
+    descriptors = _iter_call_blocks(text, "ModelPackDescriptor")
+    for removed_token in (
+        "SPEECH_TTS_VIENEU_NANO_PACK_ID",
+        "SPEECH_ASR_ZIPFORMER_VI_PACK_ID",
+        "SPEECH_ASR_WHISPER_BASE_PACK_ID",
+        "KOKORO_DOWNLOAD_URL",
+        "pocket_tts",
+    ):
         if removed_token in text:
             errors.append(
-                f"ModelPackManager.kt must not reintroduce removed mobile VieNeu-TTS token: "
-                f"{removed_token} (ADR-0013)"
+                f"ModelPackManager.kt must not reintroduce removed legacy mobile pack token: "
+                f"{removed_token} (ADR-0016)"
             )
-    hf_base_consts: dict[str, str] = {
+    if any("tts-vieneu-v3-nano-vi-v1" in block for block in descriptors):
+        errors.append(
+            "ModelPackManager.kt must not reintroduce removed legacy mobile pack descriptor: "
+            "tts-vieneu-v3-nano-vi-v1 (ADR-0016)"
+        )
+
+    release_base_match = re.search(
+        r'const\s+val\s+SUPERTONIC3_RELEASE_BASE\s*=\s*"(https://github\.com/phantatdung233/Wordway/releases/download/models-supertonic3-v1)"',
+        text,
+    )
+    if release_base_match is None:
+        errors.append(
+            "ModelPackManager.kt missing SUPERTONIC3_RELEASE_BASE pointing to pinned "
+            "GitHub Releases tag models-supertonic3-v1 (ADR-0016)"
+        )
+
+    const_hex_hashes = {
         match.group(1): match.group(2)
         for match in re.finditer(
-            r'const\s+val\s+([A-Z0-9_]+)\s*=\s*"(https://huggingface\.co/[^"]+/resolve/main)"',
+            r'const\s+val\s+([A-Z0-9_]+)\s*=\s*"([0-9a-fA-F]{64})"',
             text,
         )
     }
-    descriptors = _iter_call_blocks(text, "ModelPackDescriptor")
 
-    for pack_id, pack_const in DIRECT_HF_SPEECH_PACKS:
+    for pack_id, pack_const in PINNED_MOBILE_SPEECH_PACKS:
         if not re.search(
             rf'const\s+val\s+{re.escape(pack_const)}\s*=\s*"{re.escape(pack_id)}"',
             text,
@@ -2369,92 +2525,102 @@ def _verify_direct_hf_speech_packs(repo_root: Path, errors: list[str]) -> None:
                 f"ModelPackManager.kt missing constant binding {pack_const} = {pack_id!r}"
             )
 
-        desc_block = next(
-            (
-                block
-                for block in descriptors
-                if re.search(
-                    rf'\bid\s*=\s*(?:{re.escape(pack_const)}|"{re.escape(pack_id)}")\b',
-                    block,
-                )
-            ),
+        matching_blocks = [
+            block
+            for block in descriptors
+            if re.search(
+                rf'\bid\s*=\s*(?:{re.escape(pack_const)}|"{re.escape(pack_id)}")\b',
+                block,
+            )
+        ]
+        if len(matching_blocks) < 2:
+            errors.append(
+                f"ModelPackManager.kt must define both Android LiteRT (MULTI_FILE_MANIFEST) "
+                f"and iOS CoreML (ZIP_ARCHIVE) ModelPackDescriptors for {pack_id} (ADR-0016)"
+            )
+            continue
+
+        android_block = next(
+            (b for b in matching_blocks if "ModelPackArchiveFormat.MULTI_FILE_MANIFEST" in b),
             None,
         )
-        if desc_block is None:
-            errors.append(f"ModelPackManager.kt missing ModelPackDescriptor for {pack_id}")
-            continue
+        ios_block = next(
+            (b for b in matching_blocks if "ModelPackArchiveFormat.ZIP_ARCHIVE" in b),
+            None,
+        )
+        if android_block is None:
+            errors.append(
+                f"ModelPackManager.kt missing MULTI_FILE_MANIFEST Android descriptor for {pack_id}"
+            )
+        if ios_block is None:
+            errors.append(f"ModelPackManager.kt missing ZIP_ARCHIVE iOS descriptor for {pack_id}")
 
-        if not re.search(
-            r"\barchiveFormat\s*=\s*ModelPackArchiveFormat\.MULTI_FILE_MANIFEST\b",
-            desc_block,
+        for target_label, desc_block in (
+            ("Android LiteRT", android_block),
+            ("iOS CoreML", ios_block),
         ):
-            errors.append(
-                f"ModelPackManager.kt speech pack '{pack_id}' must use "
-                "ModelPackArchiveFormat.MULTI_FILE_MANIFEST (ADR-0011)"
-            )
-        if not re.search(r"\brequiresCustomMirror\s*=\s*false\b", desc_block) or re.search(
-            r"\brequiresCustomMirror\s*=\s*true\b",
-            desc_block,
-        ):
-            errors.append(
-                f"ModelPackManager.kt speech pack '{pack_id}' must set "
-                "requiresCustomMirror = false for 1-tap HuggingFace downloads (ADR-0011)"
-            )
-        if "pending-" in desc_block.lower():
-            errors.append(
-                f"ModelPackManager.kt speech pack '{pack_id}' contains forbidden 'pending-' placeholder"
-            )
-        sha_match = re.search(r'\bchecksumSha256\s*=\s*"([^"]+)"', desc_block)
-        if sha_match is None or not HEX_SHA256_RE.match(sha_match.group(1)):
-            errors.append(
-                f"ModelPackManager.kt speech pack '{pack_id}' must declare a valid 64-char hex "
-                "SHA-256 checksum"
-            )
-
-        remote_block = _resolve_remote_files_block(text, desc_block)
-        if remote_block is None:
-            errors.append(
-                f"ModelPackManager.kt speech pack '{pack_id}' must declare non-empty remoteFiles"
-            )
-            continue
-        if "pending-" in remote_block.lower():
-            errors.append(
-                f"ModelPackManager.kt speech pack '{pack_id}' remoteFiles contains forbidden "
-                "'pending-' placeholder"
-            )
-
-        remote_entries = _iter_call_blocks(remote_block, "ModelPackRemoteFile")
-        if not remote_entries:
-            errors.append(
-                f"ModelPackManager.kt speech pack '{pack_id}' remoteFiles list must contain "
-                "at least one ModelPackRemoteFile entry"
-            )
-            continue
-
-        for idx, entry in enumerate(remote_entries, start=1):
-            file_sha = re.search(r'\bchecksumSha256\s*=\s*"([^"]+)"', entry)
-            if file_sha is None or not HEX_SHA256_RE.match(file_sha.group(1)):
-                errors.append(
-                    f"ModelPackManager.kt speech pack '{pack_id}' remoteFile #{idx} missing valid "
-                    "64-char hex SHA-256 checksum"
-                )
-            url_match = re.search(r'\bdownloadUrl\s*=\s*"([^"]+)"', entry)
-            if url_match is None:
-                errors.append(
-                    f"ModelPackManager.kt speech pack '{pack_id}' remoteFile #{idx} missing downloadUrl"
-                )
+            if desc_block is None:
                 continue
-            raw_url = url_match.group(1)
-            is_direct_hf = (
-                raw_url.startswith("https://huggingface.co/") and "/resolve/main/" in raw_url
-            )
-            var_url_match = re.match(r"^\$([A-Z0-9_]+)/.+", raw_url)
-            is_const_hf = var_url_match is not None and var_url_match.group(1) in hf_base_consts
-            if not is_direct_hf and not is_const_hf:
+            if not re.search(r"\brequiresCustomMirror\s*=\s*false\b", desc_block) or re.search(
+                r"\brequiresCustomMirror\s*=\s*true\b",
+                desc_block,
+            ):
                 errors.append(
-                    f"ModelPackManager.kt speech pack '{pack_id}' remoteFile #{idx} must target "
-                    f"public HuggingFace resolve/main URL (got {raw_url!r})"
+                    f"ModelPackManager.kt {target_label} speech pack '{pack_id}' must set "
+                    "requiresCustomMirror = false (ADR-0016)"
                 )
+            if "pending-" in desc_block.lower():
+                errors.append(
+                    f"ModelPackManager.kt {target_label} speech pack '{pack_id}' contains "
+                    "forbidden 'pending-' placeholder"
+                )
+            sha_match = re.search(r'\bchecksumSha256\s*=\s*"([^"]+)"', desc_block)
+            sha_const_match = re.search(r"\bchecksumSha256\s*=\s*([A-Z0-9_]+)\b", desc_block)
+            has_valid_sha = (
+                sha_match is not None and HEX_SHA256_RE.match(sha_match.group(1)) is not None
+            ) or (sha_const_match is not None and sha_const_match.group(1) in const_hex_hashes)
+            if not has_valid_sha:
+                errors.append(
+                    f"ModelPackManager.kt {target_label} speech pack '{pack_id}' must declare a "
+                    "valid 64-char hex SHA-256 checksum"
+                )
+
+        if android_block is not None:
+            remote_block = _resolve_remote_files_block(text, android_block)
+            remote_entries = (
+                _iter_call_blocks(remote_block, "ModelPackRemoteFile") if remote_block else []
+            )
+            if not remote_entries:
+                errors.append(
+                    f"ModelPackManager.kt Android speech pack '{pack_id}' must declare non-empty "
+                    "remoteFiles"
+                )
+            else:
+                if "pending-" in (remote_block or "").lower():
+                    errors.append(
+                        f"ModelPackManager.kt speech pack '{pack_id}' remoteFiles contains "
+                        "forbidden 'pending-' placeholder"
+                    )
+                for idx, entry in enumerate(remote_entries, start=1):
+                    file_sha = re.search(r'\bchecksumSha256\s*=\s*"([^"]+)"', entry)
+                    if file_sha is None or not HEX_SHA256_RE.match(file_sha.group(1)):
+                        errors.append(
+                            f"ModelPackManager.kt speech pack '{pack_id}' remoteFile #{idx} missing "
+                            "valid 64-char hex SHA-256 checksum"
+                        )
+                    url_match = re.search(r'\bdownloadUrl\s*=\s*"([^"]+)"', entry)
+                    if url_match is None:
+                        errors.append(
+                            f"ModelPackManager.kt speech pack '{pack_id}' remoteFile #{idx} "
+                            "missing downloadUrl"
+                        )
+                    else:
+                        raw_url = url_match.group(1)
+                        if not raw_url.startswith("$SUPERTONIC3_RELEASE_BASE/"):
+                            errors.append(
+                                f"ModelPackManager.kt speech pack '{pack_id}' remoteFile #{idx} "
+                                f"must target $SUPERTONIC3_RELEASE_BASE (got {raw_url!r})"
+                            )
 
 
 def _verify_gapless_bgm_ducking(repo_root: Path, errors: list[str]) -> None:
@@ -3138,65 +3304,72 @@ def _check_adr14_android_camera_and_fast_tts(repo_root: Path, errors: list[str])
             "shutter snapshot capture (ADR-0014)"
         )
 
-    runtime_kt = platform_dir / "AndroidOnnxSpeechRuntime.kt"
+    runtime_kt = platform_dir / "AndroidLiteRtSpeechRuntime.kt"
     if not runtime_kt.is_file():
-        errors.append(f"Missing {runtime_kt.relative_to(repo_root).as_posix()} (ADR-0014)")
+        errors.append(f"Missing {runtime_kt.relative_to(repo_root).as_posix()} (ADR-0016)")
     else:
         runtime_text = runtime_kt.read_text(encoding="utf-8")
         for token in (
-            "OptLevel.ALL_OPT",
-            "OrtProvider.XNNPACK",
             "class TtsPcmLruCache",
             "AtomicLong",
+            "AndroidLiteRtModelLoader",
         ):
             if token not in runtime_text:
                 errors.append(
-                    f"AndroidOnnxSpeechRuntime.kt missing fast TTS optimization primitive: "
-                    f"{token} (ADR-0014)"
+                    f"AndroidLiteRtSpeechRuntime.kt missing fast TTS optimization primitive: "
+                    f"{token} (ADR-0016)"
                 )
-        tts_runner_block = _extract_class_body(runtime_text, "class AndroidOnnxTtsRunner")
+        tts_runner_block = _extract_class_body(runtime_text, "class AndroidLiteRtTtsRunner")
         if tts_runner_block is None:
-            errors.append("AndroidOnnxSpeechRuntime.kt missing class AndroidOnnxTtsRunner")
+            errors.append("AndroidLiteRtSpeechRuntime.kt missing class AndroidLiteRtTtsRunner")
         else:
             for token in ("TtsPcmLruCache(", "AtomicLong(", "incrementAndGet()", "playbackMutex"):
                 if token not in tts_runner_block:
                     errors.append(
-                        f"AndroidOnnxSpeechRuntime.kt AndroidOnnxTtsRunner missing {token} "
-                        "(ADR-0014)"
+                        f"AndroidLiteRtSpeechRuntime.kt AndroidLiteRtTtsRunner missing {token} "
+                        "(ADR-0016)"
                     )
         static_play_body = _extract_function_body(runtime_text, "private fun playStaticTrack(")
         if static_play_body is None:
             errors.append(
-                "AndroidOnnxSpeechRuntime.kt missing private fun playStaticTrack( (ADR-0014)"
+                "AndroidLiteRtSpeechRuntime.kt missing private fun playStaticTrack( (ADR-0016)"
             )
         else:
             write_pos = static_play_body.find("track.write(")
             pre_write = static_play_body[:write_pos] if write_pos != -1 else static_play_body
             if "STATE_INITIALIZED" in pre_write or "STATE_UNINITIALIZED" not in pre_write:
                 errors.append(
-                    "AndroidOnnxSpeechRuntime.kt playStaticTrack() must check STATE_UNINITIALIZED "
-                    "(never STATE_INITIALIZED) before track.write() for MODE_STATIC (ADR-0014)"
+                    "AndroidLiteRtSpeechRuntime.kt playStaticTrack() must check "
+                    "STATE_UNINITIALIZED (never STATE_INITIALIZED) before track.write() for "
+                    "MODE_STATIC (ADR-0016)"
                 )
 
-    supertonic_kt = platform_dir / "Supertonic3OnnxTtsPipeline.kt"
+    supertonic_kt = platform_dir / "Supertonic3LiteRtTtsPipeline.kt"
     if not supertonic_kt.is_file():
-        errors.append(f"Missing {supertonic_kt.relative_to(repo_root).as_posix()} (ADR-0014)")
+        errors.append(f"Missing {supertonic_kt.relative_to(repo_root).as_posix()} (ADR-0016)")
     else:
         supertonic_text = supertonic_kt.read_text(encoding="utf-8")
+        if "Accelerator.CPU" not in supertonic_text or "CpuOptions" not in supertonic_text:
+            errors.append(
+                "Supertonic3LiteRtTtsPipeline.kt must execute via Accelerator.CPU + CpuOptions "
+                "(ADR-0016)"
+            )
+        if "Accelerator.GPU" in supertonic_text:
+            errors.append(
+                "Supertonic3LiteRtTtsPipeline.kt must not enable Accelerator.GPU (ADR-0016)"
+            )
         if "fun resolveDiffusionSteps(" not in supertonic_text:
             errors.append(
-                "Supertonic3OnnxTtsPipeline.kt must expose fun resolveDiffusionSteps( (ADR-0014)"
+                "Supertonic3LiteRtTtsPipeline.kt must expose fun resolveDiffusionSteps( (ADR-0014)"
             )
-        synth_body = _extract_function_body(supertonic_text, "fun synthesize(")
-        if synth_body is None or "resolveDiffusionSteps(" not in synth_body:
+        if "resolveDiffusionSteps(" not in supertonic_text:
             errors.append(
-                "Supertonic3OnnxTtsPipeline.kt synthesize() must invoke resolveDiffusionSteps( "
-                "(ADR-0014)"
+                "Supertonic3LiteRtTtsPipeline.kt must invoke resolveDiffusionSteps( (ADR-0014)"
             )
         for punct in ("。", "！", "？", "、"):
             if punct not in supertonic_text:
                 errors.append(
-                    f"Supertonic3OnnxTtsPipeline.kt missing CJK punctuation chunking delimiter "
+                    f"Supertonic3LiteRtTtsPipeline.kt missing CJK punctuation chunking delimiter "
                     f"{punct!r} (ADR-0014)"
                 )
 
@@ -3355,6 +3528,7 @@ FORBIDDEN_JARGON_COPY: tuple[str, ...] = (
     "Gói giọng nói ngoại tuyến (ONNX)",
     "Giọng nói ngoại tuyến (TTS & ASR)",
     "ONNX Supertonic 3",
+    "Cần tải gói Nghe đa ngôn ngữ",
     "sticker MagicTouch",
 )
 
@@ -3651,7 +3825,7 @@ def verify_all(repo_root: Path = REPO_ROOT) -> list[str]:
         *verify_ios_store_metadata(repo_root),
         *verify_moments_native_auth(repo_root),
         *verify_guided_ux_and_audio_parity(repo_root),
-        *verify_onnx_speech_compliance(repo_root),
+        *verify_adr0016_mobile_speech_compliance(repo_root),
         *verify_hf_audio_ux_parity(repo_root),
         *verify_unified_ux_parity(repo_root),
         *verify_adr0014_parity(repo_root),

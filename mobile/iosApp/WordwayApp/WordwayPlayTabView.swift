@@ -471,14 +471,13 @@ struct ProgressPlayTabView: View {
     var body: some View {
         let _ = store.cardsState.revision
         let _ = store.modelPacksState.packs
+        let _ = store.learnerState.processingMode
+        let _ = store.speechRecognizer.authorizationState
+        let _ = store.speechRecognizer.isOnDeviceAvailable
         let activeTargetLang = store.learnerState.activeTrack?.targetLanguage ?? TargetLanguageCode.en
         let activeLanguageCode = LanguageCode.companion.fromIsoCode(isoCode: activeTargetLang.isoCode)
         let asrLocale = WordwayDisplayLabels.shared.speechLocaleTag(language: activeTargetLang)
-        let isOnlineProcessing = store.learnerState.processingMode != ProcessingMode.offline
-        let isTargetAsrReady = store.speechRecognizer.isAvailable(
-            language: activeLanguageCode,
-            isOnline: isOnlineProcessing
-        )
+        let isTargetAsrReady = store.core.speechRecognizer.isAvailable(language: activeLanguageCode)
         let availability = store.core.cards.minigameAvailability(
             osOfflineAsrAvailable: isTargetAsrReady,
             remainingCloudAsks: nil,
@@ -894,6 +893,9 @@ struct ProgressPlayTabView: View {
             store.speechRecognizer.refreshAvailability(localeIdentifier: asrLocale)
             onImmersiveChanged(isImmersive)
             store.setBackgroundMusicActive(isBgmActive)
+        }
+        .onChange(of: asrLocale) { _, nextLocale in
+            store.speechRecognizer.refreshAvailability(localeIdentifier: nextLocale)
         }
         .onChange(of: isImmersive) { _, immersive in
             onImmersiveChanged(immersive)
@@ -2566,7 +2568,6 @@ private struct SayTheWordArena: View {
 
     private func verifyPermissionsAndStartSpeech() {
         let languageCode = LanguageCode.companion.fromIsoCode(isoCode: targetLanguage.isoCode)
-        let isOnline = store.learnerState.processingMode != ProcessingMode.offline
         let localeTag = WordwayDisplayLabels.shared.speechLocaleTag(language: targetLanguage)
         store.speechRecognizer.refreshAvailability(localeIdentifier: localeTag)
 
@@ -2574,7 +2575,7 @@ private struct SayTheWordArena: View {
             audioRecorder.requestPermission { granted in
                 Task { @MainActor in
                     if granted {
-                        verifySpeechAuthAndStart(languageCode: languageCode, isOnline: isOnline)
+                        verifySpeechAuthAndStart(languageCode: languageCode)
                     } else {
                         feedbackIsError = true
                         asrUnavailable = true
@@ -2592,16 +2593,16 @@ private struct SayTheWordArena: View {
             return
         }
 
-        verifySpeechAuthAndStart(languageCode: languageCode, isOnline: isOnline)
+        verifySpeechAuthAndStart(languageCode: languageCode)
     }
 
-    private func verifySpeechAuthAndStart(languageCode: LanguageCode, isOnline: Bool) {
+    private func verifySpeechAuthAndStart(languageCode: LanguageCode) {
         switch store.speechRecognizer.authorizationState {
         case .notDetermined:
             store.speechRecognizer.requestAuthorization { granted in
                 Task { @MainActor in
                     if granted {
-                        checkAvailabilityAndStart(languageCode: languageCode, isOnline: isOnline)
+                        checkAvailabilityAndStart(languageCode: languageCode)
                     } else {
                         feedbackIsError = true
                         asrUnavailable = true
@@ -2614,15 +2615,16 @@ private struct SayTheWordArena: View {
             asrUnavailable = true
             feedbackNotice = "Quyền Nhận dạng giọng nói đang tắt. Hãy bật trong Cài đặt iPhone hoặc bỏ qua."
         case .authorized, .unavailable:
-            checkAvailabilityAndStart(languageCode: languageCode, isOnline: isOnline)
+            checkAvailabilityAndStart(languageCode: languageCode)
         }
     }
 
-    private func checkAvailabilityAndStart(languageCode: LanguageCode, isOnline: Bool) {
-        guard store.speechRecognizer.isAvailable(language: languageCode, isOnline: isOnline) else {
+    private func checkAvailabilityAndStart(languageCode: LanguageCode) {
+        guard store.core.speechRecognizer.isAvailable(language: languageCode) else {
+            let langName = WordwayDisplayLabels.shared.targetLanguageNameVi(language: targetLanguage)
             feedbackIsError = true
             asrUnavailable = true
-            feedbackNotice = "Apple Speech chưa sẵn sàng cho ngôn ngữ này trên thiết bị. Kiểm tra Cài đặt hoặc bỏ qua."
+            feedbackNotice = "Apple Speech chưa sẵn sàng cho \(langName) trên thiết bị. Kiểm tra Cài đặt hoặc bỏ qua."
             return
         }
         startAsrCheck()

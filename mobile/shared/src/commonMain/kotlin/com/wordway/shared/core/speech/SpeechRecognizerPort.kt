@@ -1,9 +1,10 @@
 package com.wordway.shared.core.speech
 
 import com.wordway.shared.core.LanguageCode
+import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Outcome of a single speech recognition capture turn (ADR-0010).
+ * Outcome of a single speech recognition capture turn (ADR-0010, ADR-0016).
  */
 sealed interface SpeechRecognitionResult {
     data class Transcript(
@@ -23,8 +24,8 @@ sealed interface SpeechRecognitionResult {
 }
 
 /**
- * Narrow OS / ONNX ASR port satisfied by Android `SpeechRecognizer`, iOS `SFSpeechRecognizer`,
- * and Spec B ONNX speech engines (ADR-0008, ADR-0010).
+ * Narrow OS / ML Kit ASR port satisfied by Google ML Kit GenAI Speech Recognition + Android
+ * `SpeechRecognizer`, iOS `SFSpeechRecognizer`, and ADR-0007 Gemma 4 multimodal audio fallback.
  */
 interface SpeechRecognizerPort {
     fun isAvailable(language: LanguageCode): Boolean
@@ -38,6 +39,22 @@ interface SpeechRecognizerPort {
     fun stopListening()
 
     fun cancel()
+}
+
+/**
+ * Optional diagnostic surface for ASR adapters that track active backend engine selection
+ * (`mlkit-genai`, `system`, `gemma-audio`) and structured fallback reasons (ADR-0016).
+ */
+interface DiagnosticSpeechRecognizerPort : SpeechRecognizerPort {
+    val lastEngineUsed: StateFlow<String?>
+    val lastFallbackReason: StateFlow<String?>
+}
+
+object SpeechEngineIds {
+    const val ENGINE_SYSTEM_TTS = "system"
+    const val ENGINE_MLKIT_GENAI_ASR = "mlkit-genai"
+    const val ENGINE_SYSTEM_ASR = "system"
+    const val ENGINE_GEMMA_AUDIO_FALLBACK = "gemma-audio"
 }
 
 object NoOpSpeechRecognizerPort : SpeechRecognizerPort {

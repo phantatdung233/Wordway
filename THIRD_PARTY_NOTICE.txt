@@ -31,25 +31,26 @@ Copyright (c) Google LLC
 License: Apache License, Version 2.0
 Source: https://developers.google.com/mediapipe/solutions/vision/interactive_segmenter
 
-Optional Downloadable Offline Speech Models (ONNX — Android, iOS & Cloud;
-zero GPLv3 speech dependencies on mobile):
-- Supertone/supertonic-3 (Multilingual Neural TTS — Unicode text frontend)
+Optional Downloadable Mobile & Cloud Offline Speech Models (zero GPLv3 speech
+dependencies on mobile):
+- Supertone/supertonic-3 (Multilingual Neural TTS — Unicode text frontend;
+  Android LiteRT Hybrid .tflite, iOS CoreML FP16 .mlmodelc, Cloud ONNX)
   Copyright (c) Supertone Inc.
   License: BigScience Open RAIL-M License (OpenRAIL-M)
   Source: https://huggingface.co/Supertone/supertonic-3
+
+Cloud Inference Worker Only (NEVER bundled or downloaded into mobile binaries):
 - VieNeu-TTS v3-Nano (Vietnamese-English Neural TTS — sea-g2p frontend)
   Copyright (c) VieNeu-TTS contributors
   License: Apache License, Version 2.0
-- sherpa-onnx-zipformer-vi-30M-int8 (Vietnamese Streaming ASR)
+- sherpa-onnx-zipformer-vi-30M-int8 (Cloud Vietnamese Streaming ASR)
   Copyright (c) Xiaomi Corporation / Next-gen Kaldi (sherpa-onnx) contributors
   License: Apache License, Version 2.0
   Source: https://github.com/k2-fsa/sherpa-onnx
-- Whisper-base INT8 (Multilingual ASR)
+- Whisper-base INT8 (Cloud Multilingual ASR)
   Copyright (c) OpenAI and ONNX export contributors
   License: MIT License
   Source: https://github.com/openai/whisper
-
-Cloud Inference Worker Only (NEVER bundled or downloaded into mobile binaries):
 - NVIDIA Parakeet-CTC-0.6B-Vietnamese (Vietnamese Cloud ASR)
   Copyright (c) NVIDIA Corporation
   License: NVIDIA Open Model License
@@ -73,6 +74,8 @@ Shared KMP Core (Android & iOS):
   Copyright (c) Square, Inc. / Cash App
 
 Android Only:
+- Google AI Edge LiteRT (com.google.ai.edge.litert:litert)
+  Copyright (c) Google LLC
 - Google AI Edge LiteRT-LM (com.google.ai.edge.litertlm)
   Copyright (c) Google LLC
 - Google MediaPipe Tasks Vision (com.google.mediapipe:tasks-vision)
@@ -91,13 +94,7 @@ iOS Only:
 
 MIT License:
 
-Android Only:
-- ONNX Runtime for Android (com.microsoft.onnxruntime:onnxruntime-android)
-  Copyright (c) Microsoft Corporation
-  Source: https://github.com/microsoft/onnxruntime
-
-iOS Only (optional local XCFramework when enabled in native Xcode builds;
-zero third-party Swift Package Manager dependencies):
+Cloud Inference Worker Only (NEVER bundled into mobile binaries):
 - ONNX Runtime
   Copyright (c) Microsoft Corporation
   Source: https://github.com/microsoft/onnxruntime
@@ -107,6 +104,8 @@ zero third-party Swift Package Manager dependencies):
 ============================================================================
 
 Android Only:
+- Google ML Kit GenAI Speech Recognition (com.google.mlkit:genai-speech-recognition)
+  Subject to the Google APIs Terms of Service and ML Kit Terms.
 - Google ML Kit Face Detection (com.google.mlkit:face-detection)
   Subject to the Google APIs Terms of Service and ML Kit Terms.
 - Google ML Kit Subject Segmentation (com.google.android.gms:play-services-mlkit-subject-segmentation)
@@ -115,8 +114,8 @@ Android Only:
   Subject to the Google Play Integrity API Terms of Service.
 
 iOS Only:
-- Uses first-party Apple platform frameworks (SwiftUI, Vision, CoreImage,
-  AVFoundation, Speech, Compression, DeviceCheck / App Attest,
+- Uses first-party Apple platform frameworks (SwiftUI, CoreML, Vision,
+  CoreImage, AVFoundation, Speech, Compression, DeviceCheck / App Attest,
   AuthenticationServices, CryptoKit, Security, WidgetKit) with zero
   third-party Swift Package Manager dependencies.
 
@@ -125,8 +124,8 @@ Server-side Cloud and Inference workers run separately from the mobile
 application. Any GPLv3 components (such as espeak-ng for optional server
 phonemization) are strictly isolated to server containers and are NEVER
 linked or bundled into the Wordway Android APK/AAB or iOS IPA. Mobile
-offline speech execution uses MIT-licensed ONNX Runtime with Unicode or
-permissive text frontends only.
+offline speech synthesis executes solely via Apache-2.0 Google AI Edge
+LiteRT (Android) and Apple CoreML (iOS) with Unicode text frontends only.
 
 ============================================================================
 4. TYPEFACES (SIL OPEN FONT LICENSE 1.1)

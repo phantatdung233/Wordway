@@ -245,6 +245,12 @@ interface ModelPackStoragePort {
         deletePart: Boolean = true,
     )
 
+    /**
+     * Removes any leftover files/directories for an obsolete pack removed from [ModelPackCatalog]
+     * during startup upgrade reconciliation (ADR-0016).
+     */
+    fun deleteObsoletePackFiles(localFileName: String) = Unit
+
     companion object {
         const val VERIFIED_ARCHIVE_MARKER_FILE: String =
             com.wordway.shared.core.packs.VERIFIED_ARCHIVE_MARKER_FILE
@@ -351,4 +357,6 @@ object NoOpModelPackStoragePort : ModelPackStoragePort {
         deleteInstalled: Boolean,
         deletePart: Boolean,
     ) = Unit
+
+    override fun deleteObsoletePackFiles(localFileName: String) = Unit
 }

@@ -1,6 +1,6 @@
 package com.wordway.shared.core.packs
 
-import com.wordway.shared.core.speech.OnnxSpeechPackManifest
+import com.wordway.shared.core.speech.SpeechPackManifest
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -161,9 +161,9 @@ internal open class InMemoryModelPackStoragePort(
     ): PartFileWriter {
         val safePath =
             requireNotNull(
-                OnnxSpeechPackManifest.normalizeRelativePath(
+                SpeechPackManifest.normalizeRelativePath(
                     relativePath,
-                    requireOnnxExtension = false,
+                    requiredExtension = null,
                 ),
             ) {
                 "Unsafe staged file relative path: $relativePath"
@@ -220,7 +220,7 @@ internal open class InMemoryModelPackStoragePort(
             committed[path] = bytes.copyOf()
         }
         if (manifestJson.isNotBlank()) {
-            committed[OnnxSpeechPackManifest.MANIFEST_FILE_NAME] = manifestJson.encodeToByteArray()
+            committed[SpeechPackManifest.MANIFEST_FILE_NAME] = manifestJson.encodeToByteArray()
         }
         committed[VERIFIED_ARCHIVE_MARKER_FILE] = verifiedBundleSha256.trim().lowercase().encodeToByteArray()
         installedDirectories[descriptor.localFileName] = committed.toMap()
@@ -240,6 +240,16 @@ internal open class InMemoryModelPackStoragePort(
         if (deletePart) {
             partFiles.remove(descriptor.localFileName)
             stagedFiles.remove(descriptor.localFileName)
+        }
+    }
+
+    override fun deleteObsoletePackFiles(localFileName: String) {
+        val candidates = setOf(localFileName, "$localFileName.litertlm")
+        for (candidate in candidates) {
+            installedFiles.remove(candidate)
+            installedDirectories.remove(candidate)
+            partFiles.remove(candidate)
+            stagedFiles.remove(candidate)
         }
     }
 

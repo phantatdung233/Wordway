@@ -104,11 +104,10 @@ class ModelPackCatalogAndReconcileTest {
             }
         }
 
-        // All 5 target languages have descriptors; v1 production catalog exposes CORE_OFFLINE packs only.
-        TargetLanguage.entries.forEach { lang ->
-            val pack = ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(lang))
-            assertNotNull(pack, "Missing target-language pack for $lang")
-            assertEquals(lang, pack.targetLanguage)
+        // Supertonic 3 covers v1.0 target languages; legacy lang-* / KOKORO / pocket_tts / ONNX ASR packs are absent.
+        assertNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID))
+        ModelPackCatalog.OBSOLETE_PACK_IDS.forEach { obsoleteId ->
+            assertNull(ModelPackCatalog.descriptorFor(obsoleteId), "Obsolete pack $obsoleteId must not exist")
         }
         assertTrue(ModelPackCatalog.v1ProductionDescriptors().all { it.tier == ModelPackTier.CORE_OFFLINE })
 
@@ -163,42 +162,32 @@ class ModelPackCatalogAndReconcileTest {
         createInMemorySqlDriver().use { driver ->
             val clock = FakeClock(utcMs = 1_796_500_000_000L, tzOffsetMinutes = 420)
             val coreDesc = requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.CORE_OFFLINE_PACK_ID))
-            val enDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.EN)))
-            val jaDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.JA)))
-            val frDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.FR)))
-            val koDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.KO)))
-            val zhDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.ZH)))
-            val bigFreeSpace = 10L * 1024L * 1024L * 1024L
+            val e4bDesc = requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID))
+            val ttsDesc =
+                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID))
+            val pamDesc =
+                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.PRONUNCIATION_PAM_EN_PACK_ID))
+            val bigFreeSpace = 20L * 1024L * 1024L * 1024L
 
             WordwayCore(driver = driver, clock = clock).use { core ->
-                // Install core-offline-v1 and lang-en-v1.
+                // Install core-offline-v1 and tts-supertonic3-multilang-v1.
                 assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(coreDesc.id, bigFreeSpace))
                 assertIs<ModelPackMutationOutcome.Succeeded>(
                     core.modelPacks.completeDownload(coreDesc.id, coreDesc.checksumSha256),
                 )
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(enDesc.id, bigFreeSpace))
+                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(ttsDesc.id, bigFreeSpace))
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.completeDownload(enDesc.id, enDesc.checksumSha256),
+                    core.modelPacks.completeDownload(ttsDesc.id, ttsDesc.checksumSha256),
                 )
 
-                // Leave 4 downloads actively DOWNLOADING as if app process was killed mid-transfer.
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(jaDesc.id, bigFreeSpace))
+                // Leave E4B & PAM actively DOWNLOADING as if app process was killed mid-transfer.
+                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(e4bDesc.id, bigFreeSpace))
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.updateDownloadProgress(jaDesc.id, 10_000_000L),
+                    core.modelPacks.updateDownloadProgress(e4bDesc.id, 42_000_000L),
                 )
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(frDesc.id, bigFreeSpace))
+                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(pamDesc.id, bigFreeSpace))
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.updateDownloadProgress(frDesc.id, 5_000_000L),
-                )
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(koDesc.id, bigFreeSpace))
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(zhDesc.id, bigFreeSpace))
-                assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.updateDownloadProgress(zhDesc.id, 12_000_000L),
+                    core.modelPacks.updateDownloadProgress(pamDesc.id, 5_000_000L),
                 )
             }
 
@@ -206,13 +195,12 @@ class ModelPackCatalogAndReconcileTest {
             clock.advanceMinutes(3)
             val diskStorage =
                 FakeReconcileStoragePort(
-                    installedPackIds = setOf(enDesc.id),
+                    installedPackIds = setOf(ttsDesc.id),
+                    sha256ByPackId = mapOf(ttsDesc.id to ttsDesc.checksumSha256),
                     partialBytesByPackId =
                         mapOf(
-                            jaDesc.id to 42_000_000L,
-                            frDesc.id to 999_999_999_999L,
-                            koDesc.id to -128L,
-                            // zhDesc intentionally omitted -> no .part file on disk -> 0L
+                            e4bDesc.id to 42_000_000L,
+                            pamDesc.id to 999_999_999_999L,
                         ),
                 )
             WordwayCore(driver = driver, clock = clock, modelPackStoragePort = diskStorage).use { restartedCore ->
@@ -229,37 +217,29 @@ class ModelPackCatalogAndReconcileTest {
                 assertFalse(restartedCore.modelPacks.isOfflineCoreReady())
                 assertFalse(restartedCore.modelPacks.state.value.isOfflineCoreReady)
 
-                // lang-en-v1 still on disk -> stays INSTALLED.
-                val reconciledEn = requireNotNull(catalogById[enDesc.id])
-                assertEquals(ModelPackStatus.INSTALLED, reconciledEn.status)
-                assertEquals(enDesc.sizeBytes, reconciledEn.downloadedBytes)
+                // Supertonic 3 still on disk with matching marker -> stays INSTALLED.
+                val reconciledTts = requireNotNull(catalogById[ttsDesc.id])
+                assertEquals(ModelPackStatus.INSTALLED, reconciledTts.status)
+                assertEquals(ttsDesc.sizeBytes, reconciledTts.downloadedBytes)
                 assertTrue(restartedCore.modelPacks.isTargetLanguagePackReady(TargetLanguage.EN))
 
-                // lang-ja-v1 interrupted -> PAUSED at exact .part byte offset, and resume preserves offset.
-                val reconciledJa = requireNotNull(catalogById[jaDesc.id])
-                assertEquals(ModelPackStatus.PAUSED, reconciledJa.status)
-                assertEquals(42_000_000L, reconciledJa.downloadedBytes)
+                // E4B interrupted -> PAUSED at exact .part byte offset, and resume preserves offset.
+                val reconciledE4b = requireNotNull(catalogById[e4bDesc.id])
+                assertEquals(ModelPackStatus.PAUSED, reconciledE4b.status)
+                assertEquals(42_000_000L, reconciledE4b.downloadedBytes)
 
-                // Oversized & negative .part offsets clamped safely into 0..sizeBytes.
-                val reconciledFr = requireNotNull(catalogById[frDesc.id])
-                assertEquals(ModelPackStatus.PAUSED, reconciledFr.status)
-                assertEquals(frDesc.sizeBytes, reconciledFr.downloadedBytes)
+                // Oversized .part offset clamped safely into 0..sizeBytes.
+                val reconciledPam = requireNotNull(catalogById[pamDesc.id])
+                assertEquals(ModelPackStatus.PAUSED, reconciledPam.status)
+                assertEquals(pamDesc.sizeBytes, reconciledPam.downloadedBytes)
 
-                val reconciledKo = requireNotNull(catalogById[koDesc.id])
-                assertEquals(ModelPackStatus.PAUSED, reconciledKo.status)
-                assertEquals(0L, reconciledKo.downloadedBytes)
-
-                val reconciledZh = requireNotNull(catalogById[zhDesc.id])
-                assertEquals(ModelPackStatus.PAUSED, reconciledZh.status)
-                assertEquals(0L, reconciledZh.downloadedBytes)
-
-                // Resuming lang-ja-v1 picks up cleanly from 42_000_000L.
-                val resumedJa =
+                // Resuming E4B picks up cleanly from 42_000_000L.
+                val resumedE4b =
                     assertIs<ModelPackMutationOutcome.Succeeded>(
-                        restartedCore.modelPacks.startDownload(jaDesc.id, bigFreeSpace),
+                        restartedCore.modelPacks.startDownload(e4bDesc.id, bigFreeSpace),
                     ).pack
-                assertEquals(ModelPackStatus.DOWNLOADING, resumedJa.status)
-                assertEquals(42_000_000L, resumedJa.downloadedBytes)
+                assertEquals(ModelPackStatus.DOWNLOADING, resumedE4b.status)
+                assertEquals(42_000_000L, resumedE4b.downloadedBytes)
             }
 
             // Verify reconciliation persisted in SQLite across another restart.
@@ -267,9 +247,9 @@ class ModelPackCatalogAndReconcileTest {
                 val persistedById = verifyCore.modelPacks.packs().associateBy { pack -> pack.id }
                 assertEquals(ModelPackStatus.NOT_DOWNLOADED, persistedById[coreDesc.id]?.status)
                 assertEquals(0L, persistedById[coreDesc.id]?.downloadedBytes)
-                assertEquals(ModelPackStatus.INSTALLED, persistedById[enDesc.id]?.status)
-                assertEquals(ModelPackStatus.PAUSED, persistedById[frDesc.id]?.status)
-                assertEquals(frDesc.sizeBytes, persistedById[frDesc.id]?.downloadedBytes)
+                assertEquals(ModelPackStatus.INSTALLED, persistedById[ttsDesc.id]?.status)
+                assertEquals(ModelPackStatus.PAUSED, persistedById[pamDesc.id]?.status)
+                assertEquals(pamDesc.sizeBytes, persistedById[pamDesc.id]?.downloadedBytes)
             }
         }
     }
@@ -279,21 +259,21 @@ class ModelPackCatalogAndReconcileTest {
         createInMemorySqlDriver().use { driver ->
             val clock = FakeClock(utcMs = 1_796_600_000_000L, tzOffsetMinutes = 420)
             WordwayCore(driver = driver, clock = clock).use { core ->
-                val zhDesc =
+                val ttsDesc =
                     requireNotNull(
-                        ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.ZH)),
+                        ModelPackCatalog.descriptorFor(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID),
                     )
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.startDownload(zhDesc.id, 1024L * 1024L * 1024L),
+                    core.modelPacks.startDownload(ttsDesc.id, 1024L * 1024L * 1024L),
                 )
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.updateDownloadProgress(zhDesc.id, 20_000_000L),
+                    core.modelPacks.updateDownloadProgress(ttsDesc.id, 20_000_000L),
                 )
 
                 val failed =
                     assertIs<ModelPackMutationOutcome.Succeeded>(
                         core.modelPacks.failDownload(
-                            packId = zhDesc.id,
+                            packId = ttsDesc.id,
                             reason = "HTTP 503 Service Unavailable",
                         ),
                     ).pack
@@ -302,7 +282,7 @@ class ModelPackCatalogAndReconcileTest {
 
                 val failedEntry =
                     core.modelPacks.state.value.catalog
-                        .first { entry -> entry.descriptor.id == zhDesc.id }
+                        .first { entry -> entry.descriptor.id == ttsDesc.id }
                 assertEquals(ModelPackStatus.FAILED, failedEntry.status)
                 assertEquals("HTTP 503 Service Unavailable", failedEntry.lastErrorReason)
 
@@ -311,7 +291,7 @@ class ModelPackCatalogAndReconcileTest {
                     val reloadedPacks = reloadedCore.modelPacks.packs()
                     assertEquals(
                         ModelPackStatus.FAILED,
-                        reloadedPacks.first { pack -> pack.id == zhDesc.id }.status,
+                        reloadedPacks.first { pack -> pack.id == ttsDesc.id }.status,
                     )
                 }
 
@@ -325,36 +305,36 @@ class ModelPackCatalogAndReconcileTest {
                 // Retrying resumes from preserved byte offset and clears lastErrorReason.
                 val resumed =
                     assertIs<ModelPackMutationOutcome.Succeeded>(
-                        core.modelPacks.startDownload(zhDesc.id, 1024L * 1024L * 1024L),
+                        core.modelPacks.startDownload(ttsDesc.id, 1024L * 1024L * 1024L),
                     ).pack
                 assertEquals(ModelPackStatus.DOWNLOADING, resumed.status)
                 assertEquals(20_000_000L, resumed.downloadedBytes)
                 assertNull(
                     core.modelPacks.state.value.catalog
                         .first { entry ->
-                            entry.descriptor.id == zhDesc.id
+                            entry.descriptor.id == ttsDesc.id
                         }.lastErrorReason,
                 )
 
                 // Checksum mismatch persists FAILED with 0 bytes and a non-blank reason, cleared once installed.
                 val badChecksum =
                     assertIs<ModelPackMutationOutcome.Failed>(
-                        core.modelPacks.completeDownload(zhDesc.id, "deadbeef"),
+                        core.modelPacks.completeDownload(ttsDesc.id, "deadbeef"),
                     )
                 assertIs<CoreError.ModelPackChecksumMismatch>(badChecksum.error)
                 val mismatchedEntry =
                     core.modelPacks.state.value.catalog
-                        .first { entry -> entry.descriptor.id == zhDesc.id }
+                        .first { entry -> entry.descriptor.id == ttsDesc.id }
                 assertEquals(ModelPackStatus.FAILED, mismatchedEntry.status)
                 assertEquals(0L, mismatchedEntry.downloadedBytes)
                 assertNotNull(mismatchedEntry.lastErrorReason)
 
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.completeDownload(zhDesc.id, zhDesc.checksumSha256),
+                    core.modelPacks.completeDownload(ttsDesc.id, ttsDesc.checksumSha256),
                 )
                 val installedEntry =
                     core.modelPacks.state.value.catalog
-                        .first { entry -> entry.descriptor.id == zhDesc.id }
+                        .first { entry -> entry.descriptor.id == ttsDesc.id }
                 assertEquals(ModelPackStatus.INSTALLED, installedEntry.status)
                 assertNull(installedEntry.lastErrorReason)
             }
@@ -365,61 +345,61 @@ class ModelPackCatalogAndReconcileTest {
     fun reconcileOnStartupResetsPausedAndFailedPacksToNotDownloadedWhenPartFileIsDeleted() {
         createInMemorySqlDriver().use { driver ->
             val clock = FakeClock(utcMs = 1_796_650_000_000L, tzOffsetMinutes = 420)
-            val jaDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.JA)))
-            val koDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.KO)))
-            val frDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.FR)))
-            val zhDesc =
-                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.targetLanguagePackId(TargetLanguage.ZH)))
-            val bigFreeSpace = 10L * 1024L * 1024L * 1024L
+            val coreDesc = requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.CORE_OFFLINE_PACK_ID))
+            val e4bDesc = requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.CORE_OFFLINE_E4B_PACK_ID))
+            val ttsDesc =
+                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.SPEECH_TTS_SUPERTONIC3_PACK_ID))
+            val pamDesc =
+                requireNotNull(ModelPackCatalog.descriptorFor(ModelPackCatalog.PRONUNCIATION_PAM_EN_PACK_ID))
+            val bigFreeSpace = 20L * 1024L * 1024L * 1024L
             val diskStorage =
                 FakeReconcileStoragePort(
                     installedPackIds = emptySet(),
                     partialBytesByPackId =
                         mapOf(
-                            jaDesc.id to 30_000_000L,
-                            koDesc.id to 15_000_000L,
-                            frDesc.id to 25_000_000L,
-                            zhDesc.id to 18_000_000L,
+                            coreDesc.id to 30_000_000L,
+                            e4bDesc.id to 15_000_000L,
+                            ttsDesc.id to 25_000_000L,
+                            pamDesc.id to 18_000_000L,
                         ),
                 )
 
             WordwayCore(driver = driver, clock = clock, modelPackStoragePort = diskStorage).use { core ->
                 // PAUSED pack whose .part file will be deleted externally -> must reset to NOT_DOWNLOADED (0 bytes).
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(jaDesc.id, bigFreeSpace))
+                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(coreDesc.id, bigFreeSpace))
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.updateDownloadProgress(jaDesc.id, 30_000_000L),
+                    core.modelPacks.updateDownloadProgress(coreDesc.id, 30_000_000L),
                 )
-                assertIs<PackPauseOutcome.Paused>(core.modelPacks.pauseDownload(jaDesc.id))
+                assertIs<PackPauseOutcome.Paused>(core.modelPacks.pauseDownload(coreDesc.id))
 
                 // PAUSED pack whose .part file still exists with updated disk size -> stays PAUSED at disk size.
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(koDesc.id, bigFreeSpace))
+                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(e4bDesc.id, bigFreeSpace))
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.updateDownloadProgress(koDesc.id, 15_000_000L),
+                    core.modelPacks.updateDownloadProgress(e4bDesc.id, 15_000_000L),
                 )
-                assertIs<PackPauseOutcome.Paused>(core.modelPacks.pauseDownload(koDesc.id))
+                assertIs<PackPauseOutcome.Paused>(core.modelPacks.pauseDownload(e4bDesc.id))
 
                 // FAILED pack whose .part file will be deleted externally -> must reset to NOT_DOWNLOADED (0 bytes).
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(frDesc.id, bigFreeSpace))
+                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(ttsDesc.id, bigFreeSpace))
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.updateDownloadProgress(frDesc.id, 25_000_000L),
+                    core.modelPacks.updateDownloadProgress(ttsDesc.id, 25_000_000L),
                 )
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.failDownload(frDesc.id, "Network timeout"))
+                assertIs<ModelPackMutationOutcome.Succeeded>(
+                    core.modelPacks.failDownload(ttsDesc.id, "Network timeout"),
+                )
 
                 // FAILED pack whose .part file still exists -> stays FAILED with clamped disk bytes and error.
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(zhDesc.id, bigFreeSpace))
+                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.startDownload(pamDesc.id, bigFreeSpace))
                 assertIs<ModelPackMutationOutcome.Succeeded>(
-                    core.modelPacks.updateDownloadProgress(zhDesc.id, 18_000_000L),
+                    core.modelPacks.updateDownloadProgress(pamDesc.id, 18_000_000L),
                 )
-                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.failDownload(zhDesc.id, "HTTP 502"))
+                assertIs<ModelPackMutationOutcome.Succeeded>(core.modelPacks.failDownload(pamDesc.id, "HTTP 502"))
 
-                // Simulate external OS purge of ja & fr .part files and disk byte updates on ko & zh.
+                // Simulate external OS purge of core & tts .part files and disk byte updates on e4b & pam.
                 diskStorage.partialBytesByPackId =
                     mapOf(
-                        koDesc.id to 20_000_000L,
-                        zhDesc.id to 19_000_000L,
+                        e4bDesc.id to 20_000_000L,
+                        pamDesc.id to 19_000_000L,
                     )
                 core.modelPacks.reconcileOnStartup()
 
@@ -427,33 +407,33 @@ class ModelPackCatalogAndReconcileTest {
                     core.modelPacks.state.value.catalog
                         .associateBy { entry -> entry.descriptor.id }
 
-                val jaEntry = requireNotNull(byId[jaDesc.id])
-                assertEquals(ModelPackStatus.NOT_DOWNLOADED, jaEntry.status)
-                assertEquals(0L, jaEntry.downloadedBytes)
-                assertNull(jaEntry.lastErrorReason)
+                val coreEntry = requireNotNull(byId[coreDesc.id])
+                assertEquals(ModelPackStatus.NOT_DOWNLOADED, coreEntry.status)
+                assertEquals(0L, coreEntry.downloadedBytes)
+                assertNull(coreEntry.lastErrorReason)
 
-                val koEntry = requireNotNull(byId[koDesc.id])
-                assertEquals(ModelPackStatus.PAUSED, koEntry.status)
-                assertEquals(20_000_000L, koEntry.downloadedBytes)
+                val e4bEntry = requireNotNull(byId[e4bDesc.id])
+                assertEquals(ModelPackStatus.PAUSED, e4bEntry.status)
+                assertEquals(20_000_000L, e4bEntry.downloadedBytes)
 
-                val frEntry = requireNotNull(byId[frDesc.id])
-                assertEquals(ModelPackStatus.NOT_DOWNLOADED, frEntry.status)
-                assertEquals(0L, frEntry.downloadedBytes)
-                assertNull(frEntry.lastErrorReason)
+                val ttsEntry = requireNotNull(byId[ttsDesc.id])
+                assertEquals(ModelPackStatus.NOT_DOWNLOADED, ttsEntry.status)
+                assertEquals(0L, ttsEntry.downloadedBytes)
+                assertNull(ttsEntry.lastErrorReason)
 
-                val zhEntry = requireNotNull(byId[zhDesc.id])
-                assertEquals(ModelPackStatus.FAILED, zhEntry.status)
-                assertEquals(19_000_000L, zhEntry.downloadedBytes)
-                assertEquals("HTTP 502", zhEntry.lastErrorReason)
+                val pamEntry = requireNotNull(byId[pamDesc.id])
+                assertEquals(ModelPackStatus.FAILED, pamEntry.status)
+                assertEquals(19_000_000L, pamEntry.downloadedBytes)
+                assertEquals("HTTP 502", pamEntry.lastErrorReason)
             }
 
             // Verify persistence across cold reload.
             WordwayCore(driver = driver, clock = clock, modelPackStoragePort = diskStorage).use { reloadedCore ->
                 val persistedById = reloadedCore.modelPacks.packs().associateBy { pack -> pack.id }
-                assertEquals(ModelPackStatus.NOT_DOWNLOADED, persistedById[jaDesc.id]?.status)
-                assertEquals(0L, persistedById[jaDesc.id]?.downloadedBytes)
-                assertEquals(ModelPackStatus.NOT_DOWNLOADED, persistedById[frDesc.id]?.status)
-                assertEquals(0L, persistedById[frDesc.id]?.downloadedBytes)
+                assertEquals(ModelPackStatus.NOT_DOWNLOADED, persistedById[coreDesc.id]?.status)
+                assertEquals(0L, persistedById[coreDesc.id]?.downloadedBytes)
+                assertEquals(ModelPackStatus.NOT_DOWNLOADED, persistedById[ttsDesc.id]?.status)
+                assertEquals(0L, persistedById[ttsDesc.id]?.downloadedBytes)
             }
         }
     }

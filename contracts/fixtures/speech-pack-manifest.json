@@ -1,0 +1,19 @@
+{
+  "pack_id": "tts-supertonic3-multilang-v1",
+  "runtime": "litert",
+  "model_files": [
+    "litert/duration_predictor.tflite",
+    "litert/text_encoder.tflite",
+    "litert/vector_estimator.tflite",
+    "litert/vocoder.tflite"
+  ],
+  "sample_rate_hz": 44100,
+  "buckets": [
+    32,
+    64,
+    96,
+    160
+  ],
+  "tokens_file": "unicode_indexer.json",
+  "entry_model": "litert/text_encoder.tflite"
+}

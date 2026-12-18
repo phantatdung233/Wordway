@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Platform-specific neural TTS runner backed by ONNX Runtime (Android & iOS).
+ * Platform-specific neural TTS runner backed by LiteRT (Android) or CoreML (iOS) (ADR-0016).
  */
 interface NeuralTtsRunner {
     suspend fun speak(
@@ -32,27 +32,8 @@ interface NeuralTtsRunner {
 }
 
 /**
- * Platform-specific neural ASR runner backed by ONNX Runtime (Android & iOS).
- */
-interface NeuralAsrRunner {
-    suspend fun listenOnce(
-        pack: ResolvedSpeechPack,
-        language: LanguageCode,
-        languageTag: String,
-        onPartial: (String) -> Unit = {},
-        onRmsChanged: (Float) -> Unit = {},
-    ): SpeechRecognitionResult
-
-    fun stopListening()
-
-    fun cancel()
-
-    fun evictSessions()
-}
-
-/**
- * Shared KMP composite TTS adapter (ADR-0010, ADR-0013) combining:
- * 1. Installed ONNX pack routing via [OnnxSpeechPackRouter.resolveTtsPack].
+ * Shared KMP composite TTS adapter (ADR-0010, ADR-0016) combining:
+ * 1. Installed neural TTS pack routing via [SpeechPackRouter.resolveTtsPack].
  * 2. RAM-safe eviction & low-RAM mid-inference gating via [SpeechMemoryGate].
  * 3. Instant fallback to OS [fallbackPort] with explicit diagnostic telemetry (never silent swallow).
  */
@@ -64,8 +45,8 @@ class CompositeNeuralTextToSpeechPort(
     private val preferredPackIdProvider: () -> String? = { null },
     private val onFallbackDiagnostic: ((String) -> Unit)? = null,
 ) : TextToSpeechPort {
-    private val _lastOnnxTtsFallbackReason = MutableStateFlow<String?>(null)
-    val lastOnnxTtsFallbackReason: StateFlow<String?> = _lastOnnxTtsFallbackReason.asStateFlow()
+    private val _lastNeuralTtsFallbackReason = MutableStateFlow<String?>(null)
+    val lastNeuralTtsFallbackReason: StateFlow<String?> = _lastNeuralTtsFallbackReason.asStateFlow()
 
     private val _lastTtsEngineUsed = MutableStateFlow<String?>(null)
     val lastTtsEngineUsed: StateFlow<String?> = _lastTtsEngineUsed.asStateFlow()
@@ -92,7 +73,7 @@ class CompositeNeuralTextToSpeechPort(
             var spokenByNeural = false
             try {
                 val resolved =
-                    OnnxSpeechPackRouter.resolveTtsPack(
+                    SpeechPackRouter.resolveTtsPack(
                         language = language,
                         preferredPackId = preferredPackIdProvider(),
                         directoryLookup = directoryLookup,
@@ -106,7 +87,7 @@ class CompositeNeuralTextToSpeechPort(
                             speechRate = speechRate,
                             voiceId = voiceId,
                         )
-                        _lastOnnxTtsFallbackReason.value = null
+                        _lastNeuralTtsFallbackReason.value = null
                         _lastTtsEngineUsed.value = resolved.packId
                         spokenByNeural = true
                     } catch (cancelled: CancellationException) {
@@ -154,7 +135,7 @@ class CompositeNeuralTextToSpeechPort(
             var handled = false
             try {
                 val resolved =
-                    OnnxSpeechPackRouter.resolveTtsPack(
+                    SpeechPackRouter.resolveTtsPack(
                         language = language,
                         preferredPackId = preferredPackIdProvider(),
                         directoryLookup = directoryLookup,
@@ -194,15 +175,15 @@ class CompositeNeuralTextToSpeechPort(
     }
 
     private fun recordFallback(reason: String?) {
-        _lastOnnxTtsFallbackReason.value = reason
+        _lastNeuralTtsFallbackReason.value = reason
         if (reason != null) {
             runCatching { onFallbackDiagnostic?.invoke(reason) }
         }
     }
 
     private fun resolveIfAllowed(language: LanguageCode): ResolvedSpeechPack? {
-        if (!speechMemoryGate.canLoadOnnxSpeech()) return null
-        return OnnxSpeechPackRouter.resolveTtsPack(
+        if (!speechMemoryGate.canLoadNeuralSpeech()) return null
+        return SpeechPackRouter.resolveTtsPack(
             language = language,
             preferredPackId = preferredPackIdProvider(),
             directoryLookup = directoryLookup,
@@ -210,143 +191,11 @@ class CompositeNeuralTextToSpeechPort(
     }
 
     companion object {
-        const val ENGINE_SYSTEM_TTS = "system"
+        const val ENGINE_SYSTEM_TTS = SpeechEngineIds.ENGINE_SYSTEM_TTS
         const val LOW_RAM_TTS_FALLBACK_REASON_VI =
             "RAM đang ưu tiên AI trên máy — tạm dùng giọng hệ thống."
         const val LOW_RAM_TTS_BLOCKED_REASON_VI =
             "RAM đang ưu tiên AI trên máy — tạm dừng giọng đọc."
-    }
-}
-
-/**
- * Shared KMP composite ASR adapter (ADR-0010, ADR-0013) combining:
- * 1. Installed ONNX pack routing via [OnnxSpeechPackRouter.resolveAsrPack].
- * 2. RAM-safe eviction & low-RAM mid-inference gating via [SpeechMemoryGate].
- * 3. Instant fallback to OS [fallbackPort] with explicit diagnostic telemetry (never silent swallow).
- */
-class CompositeNeuralSpeechRecognizerPort(
-    private val neuralRunner: NeuralAsrRunner,
-    private val fallbackPort: SpeechRecognizerPort,
-    private val directoryLookup: (packId: String) -> String?,
-    private val speechMemoryGate: SpeechMemoryGate,
-    private val onFallbackDiagnostic: ((String) -> Unit)? = null,
-) : SpeechRecognizerPort {
-    private val _lastOnnxAsrFallbackReason = MutableStateFlow<String?>(null)
-    val lastOnnxAsrFallbackReason: StateFlow<String?> = _lastOnnxAsrFallbackReason.asStateFlow()
-
-    private val _lastAsrEngineUsed = MutableStateFlow<String?>(null)
-    val lastAsrEngineUsed: StateFlow<String?> = _lastAsrEngineUsed.asStateFlow()
-
-    init {
-        speechMemoryGate.registerEvictionListener {
-            neuralRunner.evictSessions()
-        }
-    }
-
-    override fun isAvailable(language: LanguageCode): Boolean {
-        val resolved = resolveIfAllowed(language)
-        return resolved != null || fallbackPort.isAvailable(language)
-    }
-
-    override suspend fun listenOnce(
-        languageTag: String,
-        onPartial: (String) -> Unit,
-        onRmsChanged: (Float) -> Unit,
-    ): SpeechRecognitionResult {
-        val language = OnnxSpeechPackRouter.parseLanguageTag(languageTag)
-        var fallbackDiagnostic: String? = null
-        if (language != null) {
-            if (speechMemoryGate.tryAcquireSpeechExecution()) {
-                var resolvedPackId: String? = null
-                val neuralOutcome =
-                    try {
-                        val resolved =
-                            OnnxSpeechPackRouter.resolveAsrPack(
-                                language = language,
-                                directoryLookup = directoryLookup,
-                            )
-                        resolvedPackId = resolved?.packId
-                        if (resolved == null) {
-                            null
-                        } else {
-                            try {
-                                neuralRunner.listenOnce(
-                                    pack = resolved,
-                                    language = language,
-                                    languageTag = languageTag,
-                                    onPartial = onPartial,
-                                    onRmsChanged = onRmsChanged,
-                                )
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Throwable) {
-                                fallbackDiagnostic = formatThrowableDiagnostic(resolved.packId, error)
-                                runCatching { neuralRunner.evictSessions() }
-                                null
-                            }
-                        }
-                    } finally {
-                        speechMemoryGate.releaseSpeechExecution()
-                    }
-                when (neuralOutcome) {
-                    is SpeechRecognitionResult.Transcript,
-                    SpeechRecognitionResult.Cancelled,
-                    is SpeechRecognitionResult.Failed,
-                    -> {
-                        _lastOnnxAsrFallbackReason.value = null
-                        _lastAsrEngineUsed.value = resolvedPackId
-                        return neuralOutcome
-                    }
-
-                    is SpeechRecognitionResult.Unavailable -> {
-                        val packLabel = resolvedPackId ?: "onnx-asr"
-                        fallbackDiagnostic = "$packLabel: Unavailable — ${neuralOutcome.reason}"
-                    }
-
-                    null -> Unit
-                }
-            } else {
-                fallbackDiagnostic = LOW_RAM_ASR_FALLBACK_REASON_VI
-            }
-        }
-        recordFallback(fallbackDiagnostic)
-        _lastAsrEngineUsed.value = ENGINE_SYSTEM_ASR
-        return fallbackPort.listenOnce(
-            languageTag = languageTag,
-            onPartial = onPartial,
-            onRmsChanged = onRmsChanged,
-        )
-    }
-
-    override fun stopListening() {
-        runCatching { neuralRunner.stopListening() }
-        runCatching { fallbackPort.stopListening() }
-    }
-
-    override fun cancel() {
-        runCatching { neuralRunner.cancel() }
-        runCatching { fallbackPort.cancel() }
-    }
-
-    private fun recordFallback(reason: String?) {
-        _lastOnnxAsrFallbackReason.value = reason
-        if (reason != null) {
-            runCatching { onFallbackDiagnostic?.invoke(reason) }
-        }
-    }
-
-    private fun resolveIfAllowed(language: LanguageCode): ResolvedSpeechPack? {
-        if (!speechMemoryGate.canLoadOnnxSpeech()) return null
-        return OnnxSpeechPackRouter.resolveAsrPack(
-            language = language,
-            directoryLookup = directoryLookup,
-        )
-    }
-
-    companion object {
-        const val ENGINE_SYSTEM_ASR = "system"
-        const val LOW_RAM_ASR_FALLBACK_REASON_VI =
-            "RAM đang ưu tiên AI trên máy — tạm dùng nhận dạng giọng nói hệ thống."
     }
 }
 

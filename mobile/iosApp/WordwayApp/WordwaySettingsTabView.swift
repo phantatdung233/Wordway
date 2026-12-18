@@ -15,16 +15,16 @@ private enum SettingsPickerKind: Identifiable {
 private func ttsEngineDisplayLabelVi(_ engineId: String?) -> String? {
     guard let engineId else { return nil }
     if engineId == ModelPackCatalog.shared.SPEECH_TTS_SUPERTONIC3_PACK_ID {
-        return "Giọng ngoại tuyến"
+        return "Supertonic 3 (CoreML ANE)"
     }
-    if engineId == CompositeNeuralTextToSpeechPort.companion.ENGINE_SYSTEM_TTS {
+    if engineId == SpeechEngineIds.shared.ENGINE_SYSTEM_TTS {
         return "Apple Speech (hệ thống)"
     }
     return WordwayDisplayLabels.shared.offlinePackFriendlyTitleVi(packId: engineId)
 }
 
 /// Settings & Offline ModelPack manager matching Android `PacksAndSettingsScreen.kt` 1:1
-/// with Apple Speech built-in readiness card when native ONNX runtime is not linked.
+/// with CoreML FP16 Supertonic 3 TTS management and Apple SFSpeech ASR readiness.
 struct PacksSettingsTabView: View {
     var store: WordwayStore
     var onSheetPresentedChanged: (Bool) -> Void = { _ in }
@@ -445,37 +445,30 @@ struct PacksSettingsTabView: View {
                             }
 
                             let isTargetAsrReady = store.core.speechRecognizer.isAvailable(language: activeLang.languageCode)
-                            let ttsEngineLabel: String = {
-                                if let label = ttsEngineDisplayLabelVi(store.lastTtsEngineUsed) {
-                                    return label
-                                }
-                                return IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked
-                                    ? "Chưa chạy"
-                                    : "Apple Speech (hệ thống)"
-                            }()
+                            let ttsEngineLabel = ttsEngineDisplayLabelVi(store.lastTtsEngineUsed) ?? "Chưa chạy"
                             let asrEngineLabel: String = {
                                 if let engineId = store.lastAsrEngineUsed {
-                                    if engineId == CompositeNeuralSpeechRecognizerPort.companion.ENGINE_SYSTEM_ASR {
-                                        return "Apple Speech (hệ thống)"
+                                    if engineId == SpeechEngineIds.shared.ENGINE_SYSTEM_ASR {
+                                        return "Apple SFSpeech"
+                                    }
+                                    if engineId == SpeechEngineIds.shared.ENGINE_GEMMA_AUDIO_FALLBACK {
+                                        return "Gemma 4 Audio (dự phòng)"
                                     }
                                     return WordwayDisplayLabels.shared.offlinePackFriendlyTitleVi(packId: engineId)
                                 }
-                                if !IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked {
-                                    return isTargetAsrReady
-                                        ? "Apple Speech (hệ thống)"
-                                        : "Apple Speech (hệ thống — chưa sẵn sàng ngoại tuyến)"
-                                }
-                                return "Chưa chạy"
+                                return isTargetAsrReady
+                                    ? "Apple SFSpeech"
+                                    : "Apple SFSpeech (chưa sẵn sàng ngoại tuyến)"
                             }()
 
                             Text("Giọng đọc gần nhất: \(ttsEngineLabel)\nNhận giọng gần nhất: \(asrEngineLabel)")
                                 .font(WordwayFonts.bodySmall)
                                 .foregroundColor(WordwayColors.inkSecondary)
 
-                            if let reason = store.lastOnnxTtsFallbackReason {
+                            if let reason = store.lastNeuralTtsFallbackReason {
                                 PackNoticeBox(text: "TTS dự phòng: \(reason)", isError: true)
                             }
-                            if let reason = store.lastOnnxAsrFallbackReason {
+                            if let reason = store.lastAsrFallbackReason {
                                 PackNoticeBox(text: "ASR dự phòng: \(reason)", isError: true)
                             }
 
@@ -994,158 +987,129 @@ private struct ModelPackSettingsSectionView: View {
             }
         }
 
-        if IosNeuralTtsBridgeAdapter.isNativeOnnxRuntimeLinked {
-            let activeLang = store.learnerState.activeTrack?.targetLanguage ?? TargetLanguageCode.en
-            let onboardingSpeechIds = Set(
-                store.core.modelPacks.onboardingSpeechPackIds(targetLanguage: activeLang)
-            )
-            let allSpeechItems = store.modelPacksState.speechPackItems
-            let allTts = allSpeechItems.filter { $0.descriptor.packRole == ModelPackRole.speechTts }
-            let ttsPackItems = allTts.filter { onboardingSpeechIds.contains($0.descriptor.id) }
-                + allTts.filter { !onboardingSpeechIds.contains($0.descriptor.id) }
-            let allAsr = allSpeechItems.filter { $0.descriptor.packRole == ModelPackRole.speechAsr }
-            let asrPackItems = allAsr.filter { onboardingSpeechIds.contains($0.descriptor.id) }
-                + allAsr.filter { !onboardingSpeechIds.contains($0.descriptor.id) }
+        let activeLang = store.learnerState.activeTrack?.targetLanguage ?? TargetLanguageCode.en
+        let onboardingSpeechIds = Set(
+            store.core.modelPacks.onboardingSpeechPackIds(targetLanguage: activeLang)
+        )
+        let allSpeechItems = store.modelPacksState.speechPackItems
+        let allTts = allSpeechItems.filter { $0.descriptor.packRole == ModelPackRole.speechTts }
+        let ttsPackItems = allTts.filter { onboardingSpeechIds.contains($0.descriptor.id) }
+            + allTts.filter { !onboardingSpeechIds.contains($0.descriptor.id) }
+        let isTargetAsrReady = store.core.speechRecognizer.isAvailable(language: activeLang.languageCode)
 
-            if !ttsPackItems.isEmpty || !asrPackItems.isEmpty {
-                Text("Giọng nói ngoại tuyến")
-                    .font(WordwayFonts.labelChip)
-                    .foregroundColor(WordwayColors.inkSecondary)
+        Text("Giọng nói ngoại tuyến")
+            .font(WordwayFonts.labelChip)
+            .foregroundColor(WordwayColors.inkSecondary)
+
+        if !ttsPackItems.isEmpty {
+            let hasInstalledTts = ttsPackItems.contains {
+                if case .installed = onEnum(of: $0.stage) { return true }
+                return false
             }
-
-            if !ttsPackItems.isEmpty {
-                let hasInstalledTts = ttsPackItems.contains {
-                    if case .installed = onEnum(of: $0.stage) { return true }
-                    return false
-                }
-                let isDownloadingTts = ttsPackItems.contains {
-                    switch onEnum(of: $0.stage) {
-                    case .downloading, .verifying: return true
-                    default: return false
-                    }
-                }
-                let recommendedTtsId = ttsPackItems.count > 1 ? ttsPackItems.first?.descriptor.id : nil
-                SettingsModelCategoryCard(
-                    title: "Giọng đọc (TTS)",
-                    badgeText: hasInstalledTts ? "Đã cài" : (isDownloadingTts ? "Đang tải" : "Cần tải trước"),
-                    badgeIcon: hasInstalledTts ? .check : nil,
-                    badgeBg: hasInstalledTts ? WordwayColors.actionGreenSoft : (isDownloadingTts ? WordwayColors.heroPeachBg : WordwayColors.surfaceWarmActive),
-                    badgeInk: hasInstalledTts ? WordwayColors.pamGoodInk : WordwayColors.actionOrangeInk
-                ) {
-                    ForEach(ttsPackItems, id: \.descriptor.id) { speechItem in
-                        WordwayDivider()
-                        let isPreferred = store.learnerState.learner.preferredTtsPackId == speechItem.descriptor.id
-                        let isTesting = lastTestedTtsPackId == speechItem.descriptor.id && store.isPreviewTtsActive()
-                        OfflineModelPackRowCard(
-                            item: speechItem,
-                            recommendedLabel: speechItem.descriptor.id == recommendedTtsId ? "Khuyên dùng" : nil,
-                            isPreferredTts: isPreferred,
-                            allowCellularDownload: store.modelPacksState.allowCellularDownload,
-                            isTestingTts: isTesting,
-                            onTestSpeak: {
-                                store.playSoundEffect(.tap)
-                                WordwayHaptics.selection(enabled: store.learnerState.learner.hapticsEnabled)
-                                lastTestedTtsPackId = speechItem.descriptor.id
-                                store.previewInstalledTtsPack(packId: speechItem.descriptor.id)
-                            },
-                            onDownload: { startDownload(speechItem.descriptor.id) },
-                            onPause: { pauseDownload(speechItem.descriptor.id) },
-                            onActivate: {
-                                store.playSoundEffect(.tap)
-                                _ = store.core.learner.setPreferredTtsPackId(packId: speechItem.descriptor.id)
-                                store.statusNotice = "Đã chọn giọng đọc ngoại tuyến."
-                            },
-                            onRemove: { removePack(speechItem.descriptor.id) }
-                        )
-                    }
+            let isDownloadingTts = ttsPackItems.contains {
+                switch onEnum(of: $0.stage) {
+                case .downloading, .verifying: return true
+                default: return false
                 }
             }
-
-            if !asrPackItems.isEmpty {
-                let hasInstalledAsr = asrPackItems.contains {
-                    if case .installed = onEnum(of: $0.stage) { return true }
-                    return false
-                }
-                let isDownloadingAsr = asrPackItems.contains {
-                    switch onEnum(of: $0.stage) {
-                    case .downloading, .verifying: return true
-                    default: return false
-                    }
-                }
-                let recommendedAsrId = asrPackItems.count > 1 ? asrPackItems.first?.descriptor.id : nil
-                SettingsModelCategoryCard(
-                    title: "Nhận diện giọng nói (ASR)",
-                    badgeText: hasInstalledAsr ? "Đã cài" : (isDownloadingAsr ? "Đang tải" : "Cần tải trước"),
-                    badgeIcon: hasInstalledAsr ? .check : nil,
-                    badgeBg: hasInstalledAsr ? WordwayColors.actionGreenSoft : (isDownloadingAsr ? WordwayColors.heroPeachBg : WordwayColors.surfaceWarmActive),
-                    badgeInk: hasInstalledAsr ? WordwayColors.pamGoodInk : WordwayColors.actionOrangeInk
-                ) {
-                    ForEach(asrPackItems, id: \.descriptor.id) { speechItem in
-                        WordwayDivider()
-                        OfflineModelPackRowCard(
-                            item: speechItem,
-                            recommendedLabel: speechItem.descriptor.id == recommendedAsrId ? "Khuyên dùng" : nil,
-                            isPreferredTts: false,
-                            allowCellularDownload: store.modelPacksState.allowCellularDownload,
-                            isTestingTts: false,
-                            onTestSpeak: nil,
-                            onDownload: { startDownload(speechItem.descriptor.id) },
-                            onPause: { pauseDownload(speechItem.descriptor.id) },
-                            onActivate: {},
-                            onRemove: { removePack(speechItem.descriptor.id) }
-                        )
-                    }
-                }
-            }
-        } else {
+            let recommendedTtsId = ttsPackItems.count > 1 ? ttsPackItems.first?.descriptor.id : nil
             SettingsModelCategoryCard(
-                title: "Giọng nói ngoại tuyến",
-                badgeText: "Sẵn sàng",
-                badgeIcon: .check,
-                badgeBg: WordwayColors.actionGreenSoft,
-                badgeInk: WordwayColors.pamGoodInk
+                title: "Giọng đọc (TTS)",
+                badgeText: hasInstalledTts ? "Đã cài" : (isDownloadingTts ? "Đang tải" : "Tùy chọn"),
+                badgeIcon: hasInstalledTts ? .check : nil,
+                badgeBg: hasInstalledTts ? WordwayColors.actionGreenSoft : (isDownloadingTts ? WordwayColors.heroPeachBg : WordwayColors.surfaceTonal),
+                badgeInk: hasInstalledTts ? WordwayColors.pamGoodInk : (isDownloadingTts ? WordwayColors.actionOrangeInk : WordwayColors.inkSecondary)
             ) {
-                WordwayDivider()
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Giọng đọc & Nhận dạng giọng nói")
-                                .font(WordwayFonts.titleSmall)
-                                .foregroundColor(WordwayColors.inkPrimary)
-                            Text("Dùng Apple Speech tích hợp sẵn trên iPhone")
-                                .font(WordwayFonts.labelNav)
-                                .foregroundColor(WordwayColors.inkSecondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        ActiveGreenCheckCircle()
-                    }
-
-                    let isTesting = store.isPreviewTtsActive()
-                    WordwaySecondaryButton(
-                        text: isTesting ? "Đang phát..." : "Nghe thử",
-                        icon: .speaker,
-                        compact: true,
-                        borderColor: isTesting ? WordwayColors.actionOrangePrimary : WordwayColors.borderCrisp,
-                        inkColor: isTesting ? WordwayColors.actionOrangePrimary : WordwayColors.inkPrimary
-                    ) {
-                        store.playSoundEffect(.tap)
-                        WordwayHaptics.selection(enabled: store.learnerState.learner.hapticsEnabled)
-                        let lang = store.learnerState.activeTrack?.targetLanguage.languageCode ?? LanguageCode.vi
-                        let sampleText = WordwayDisplayLabels.shared.ttsSamplePhrase(language: lang)
-                        store.speakText(sampleText, language: lang)
-                    }
-                    .overlay(
-                        WordwayTtsPulseRing(
-                            active: isTesting,
-                            shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
-                            tint: WordwayColors.actionOrangePrimary
-                        )
-                        .padding(.bottom, 3)
+                ForEach(ttsPackItems, id: \.descriptor.id) { speechItem in
+                    WordwayDivider()
+                    let isPreferred = store.learnerState.learner.preferredTtsPackId == speechItem.descriptor.id
+                    let isTesting = lastTestedTtsPackId == speechItem.descriptor.id && store.isPreviewTtsActive()
+                    OfflineModelPackRowCard(
+                        item: speechItem,
+                        recommendedLabel: speechItem.descriptor.id == recommendedTtsId ? "Khuyên dùng" : nil,
+                        isPreferredTts: isPreferred,
+                        allowCellularDownload: store.modelPacksState.allowCellularDownload,
+                        isTestingTts: isTesting,
+                        onTestSpeak: {
+                            store.playSoundEffect(.tap)
+                            WordwayHaptics.selection(enabled: store.learnerState.learner.hapticsEnabled)
+                            lastTestedTtsPackId = speechItem.descriptor.id
+                            store.previewInstalledTtsPack(packId: speechItem.descriptor.id)
+                        },
+                        onDownload: { startDownload(speechItem.descriptor.id) },
+                        onPause: { pauseDownload(speechItem.descriptor.id) },
+                        onActivate: {
+                            store.playSoundEffect(.tap)
+                            _ = store.core.learner.setPreferredTtsPackId(packId: speechItem.descriptor.id)
+                            store.statusNotice = "Đã chọn giọng đọc ngoại tuyến."
+                        },
+                        onRemove: { removePack(speechItem.descriptor.id) }
                     )
                 }
-                .padding(.vertical, 2)
+
+                if !hasInstalledTts {
+                    WordwayDivider()
+                    let isTesting = store.isPreviewTtsActive()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Khi chưa tải Supertonic 3 (CoreML ANE), ứng dụng tự dùng Apple Speech (hệ thống).")
+                            .font(WordwayFonts.labelNav)
+                            .foregroundColor(WordwayColors.inkSecondary)
+
+                        WordwaySecondaryButton(
+                            text: isTesting ? "Đang phát..." : "Nghe thử",
+                            icon: .speaker,
+                            compact: true,
+                            borderColor: isTesting ? WordwayColors.actionOrangePrimary : WordwayColors.borderCrisp,
+                            inkColor: isTesting ? WordwayColors.actionOrangePrimary : WordwayColors.inkPrimary
+                        ) {
+                            store.playSoundEffect(.tap)
+                            WordwayHaptics.selection(enabled: store.learnerState.learner.hapticsEnabled)
+                            let lang = store.learnerState.activeTrack?.targetLanguage.languageCode ?? LanguageCode.vi
+                            let sampleText = WordwayDisplayLabels.shared.ttsSamplePhrase(language: lang)
+                            store.speakText(sampleText, language: lang)
+                        }
+                        .overlay(
+                            WordwayTtsPulseRing(
+                                active: isTesting,
+                                shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                                tint: WordwayColors.actionOrangePrimary
+                            )
+                            .padding(.bottom, 3)
+                        )
+                    }
+                    .padding(.vertical, 2)
+                }
             }
+        }
+
+        SettingsModelCategoryCard(
+            title: "Nhận diện giọng nói (ASR)",
+            badgeText: isTargetAsrReady ? "Sẵn sàng" : "Chưa sẵn sàng",
+            badgeIcon: isTargetAsrReady ? .check : nil,
+            badgeBg: isTargetAsrReady ? WordwayColors.actionGreenSoft : WordwayColors.surfaceWarmActive,
+            badgeInk: isTargetAsrReady ? WordwayColors.pamGoodInk : WordwayColors.actionOrangeInk
+        ) {
+            WordwayDivider()
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Apple SFSpeech")
+                        .font(WordwayFonts.titleSmall)
+                        .foregroundColor(WordwayColors.inkPrimary)
+                    Text(
+                        isTargetAsrReady
+                            ? "Nhận dạng giọng nói trên thiết bị đang sẵn sàng cho ngôn ngữ hiện tại."
+                            : "Chưa có gói nhận giọng ngoại tuyến cho ngôn ngữ này — tự chuyển sang Gemma 4 Audio hoặc kiểm tra Cài đặt iPhone."
+                    )
+                    .font(WordwayFonts.labelNav)
+                    .foregroundColor(WordwayColors.inkSecondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isTargetAsrReady {
+                    ActiveGreenCheckCircle()
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 }
